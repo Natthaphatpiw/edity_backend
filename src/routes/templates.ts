@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { contains, sql, tx, type Q } from "../db/sql";
 import { byKey, fromRow, fromRows, insert, save, TEMPLATES } from "../db/tables";
-import { blobReady, deleteBlob, putDataUrl } from "../lib/blob";
+import { blobPath, blobPathname, blobReady, deleteBlob, putDataUrl } from "../lib/blob";
 import { requireUser, type Env } from "../lib/auth";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import type { Template, TemplateSort } from "../shared/api/types";
@@ -15,15 +15,16 @@ import { logMemoryEvent } from "./memory";
 const visible = (t: Template, userId?: string) => t.status === "published" || t.author.id === userId;
 
 const MAX_COVER = 400_000;
-const BLOB_URL = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i;
+/** a template's own folder in the store; its cover is only ever read from or deleted in here */
+const coverFolder = (templateId: string) => blobPath("templates", templateId);
 
 /**
- * Turns whatever cover the client sent into something safe to store:
- * a data URL is uploaded to Blob, a Blob URL or a site path is kept, anything else is refused (undefined).
+ * Turns whatever cover the client sent into something safe to store: a data URL is uploaded to
+ * Blob, a site path or this template's own stored cover is kept, anything else is refused (undefined).
  */
 async function storeCover(templateId: string, cover: unknown): Promise<string | undefined> {
   if (typeof cover !== "string" || !cover) return undefined;
-  if (cover.startsWith("/") || BLOB_URL.test(cover)) return cover.slice(0, 500);
+  if (/^\/(?!\/)/.test(cover) || blobPathname(cover)?.startsWith(`${coverFolder(templateId)}/`)) return cover.slice(0, 500);
   if (!cover.startsWith("data:image/") || cover.length > MAX_COVER) return undefined;
   if (!blobReady()) {
     // local development without a Blob store: keep the small image inline
@@ -171,6 +172,8 @@ export const templates = new Hono<Env>()
       const b = (await c.req.json()) as { title?: string; description?: string; price?: number; publish?: boolean; spec?: TemplateSpec; cover?: string };
       // upload before taking the row lock: Blob can take a second
       const newCover = b.cover && !b.cover.startsWith("/") ? await storeCover(tid, b.cover) : undefined;
+      // only a cover uploaded by this request may be cleaned up if the save fails
+      const uploaded = newCover && newCover !== b.cover ? newCover : undefined;
       let oldCover: string | undefined;
       const t = await tx(async (q) => {
         const t = await byKey(q, TEMPLATES, tid, true);
@@ -194,10 +197,10 @@ export const templates = new Hono<Env>()
         }
         return save(q, TEMPLATES, t);
       }).catch(async (e) => {
-        if (newCover) await deleteBlob(newCover);
+        await deleteBlob(uploaded, coverFolder(tid));
         throw e;
       });
-      await deleteBlob(oldCover);
+      await deleteBlob(oldCover, coverFolder(tid));
       return c.json({ template: (await viewer(sql, u.id))(t) });
     } catch (e) {
       return toResponse(e);
@@ -210,8 +213,8 @@ export const templates = new Hono<Env>()
       if (!t) throw notFound("เทมเพลต");
       if (t.author.id !== u.id) throw forbidden();
       await sql`delete from templates where id = ${t.id}`;
-      await deleteBlob(t.cover);
-      await deleteBlob(t.previewVideo);
+      await deleteBlob(t.cover, coverFolder(t.id));
+      await deleteBlob(t.previewVideo, coverFolder(t.id));
       return c.json({ ok: true });
     } catch (e) {
       return toResponse(e);

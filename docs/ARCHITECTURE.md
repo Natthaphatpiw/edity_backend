@@ -48,7 +48,8 @@ Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The 
 
 Files go to Vercel Blob; rows keep only the URL.
 
-- **Template covers.** The web app sends a small data URL; the backend uploads it (`src/lib/blob.ts`) and stores the Blob URL. Replacing or deleting a template deletes the old blob.
+- **Public or private store.** Both work; the access mode comes from `BLOB_ACCESS` or one probe write per server start. A private store's URLs do not open in a browser, so `GET /v1/files/<pathname>` (`src/routes/files.ts`) streams those files with Range support. Covers there are public and CDN-cached. Order files need the signed link that `orderView` puts in place of the stored blob URL: HMAC over pathname and expiry, rounded to 12-hour windows so the link stays the same between polls.
+- **Template covers.** The web app sends a small data URL; the backend uploads it (`src/lib/blob.ts`) and stores the Blob URL, or the `/v1/files/` URL on a private store. A cover URL from the client is kept only if it is in that template's own folder. Replacing or deleting a template deletes the old blob, and deletes never leave the folder they were meant for.
 - **Draft clips attached to orders.** The browser uploads straight to Blob with `@vercel/blob/client`. `POST /v1/uploads` only checks that the user is a party to the order and issues a short-lived client token for `${BLOB_PREFIX}/orders/<orderId>/…`. Large files never pass through this server.
 - **Clips for the AI.** Same direct upload, under `${BLOB_PREFIX}/ai/`. `POST /v1/ai/upload` with `{ blobUrl }` checks the URL belongs to this store, streams it into a resumable Gemini upload 8 MB at a time (`src/ai/files.ts`), and deletes the blob. A 1-day expiry removes clips that never got that far. This is how clips over 4.5 MB get past Vercel's request limit.
 - **Reference clips for AI analysis** still go to the Gemini Files API (kept 48 hours) and are not stored by Edity.

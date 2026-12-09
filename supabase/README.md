@@ -29,7 +29,7 @@ Backend เก็บข้อมูลทั้งหมดใน Supabase (Post
 
 ## 3. ที่เก็บไฟล์ Vercel Blob
 
-1. ที่ [vercel.com](https://vercel.com) → **Storage** → **Create** → **Blob** ตั้งชื่อ store (เช่น `edity-files`) เลือก access แบบ **Public**
+1. ที่ [vercel.com](https://vercel.com) → **Storage** → **Create** → **Blob** ตั้งชื่อ store (เช่น `edity-files`) เลือก access แบบ **Private** (แนะนำ: ร่างคลิปของแบรนด์ไม่หลุดเป็นลิงก์สาธารณะ) หรือ **Public** ก็ใช้ได้ backend ตรวจเองว่า store เป็นแบบไหน
 2. เปิด store → แท็บ **.env.local** → คัดลอกค่า `BLOB_READ_WRITE_TOKEN`
 3. ใส่ใน `.env` ของ backend (ไม่ใช่ของเว็บ):
 
@@ -39,6 +39,8 @@ Backend เก็บข้อมูลทั้งหมดใน Supabase (Post
    ```
 
    `BLOB_PREFIX` คือโฟลเดอร์ใน store ใช้ store เดียวกันได้ทั้ง dev และ production โดยตั้งคนละชื่อ
+
+   store แบบ Private เปิดไฟล์ตรง ๆ ไม่ได้ backend จึงเปิดให้ผ่าน `/v1/files/...` แทน (ปกเทมเพลตเปิดได้ทุกคน ไฟล์ในออเดอร์ใช้ลิงก์ที่มีลายเซ็นและหมดอายุ) ลิงก์เหล่านี้ใช้โดเมน production ของ backend บน Vercel ให้เอง ถ้าใช้โดเมนของตัวเองให้ตั้ง `PUBLIC_URL`
 
 เมื่อมี token แล้ว:
 

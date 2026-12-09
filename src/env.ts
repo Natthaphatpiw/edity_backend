@@ -51,4 +51,16 @@ export const ENV = {
   blobToken: process.env.BLOB_READ_WRITE_TOKEN || "",
   /** folder prefix inside the Blob store, so several environments can share one store */
   blobPrefix: (process.env.BLOB_PREFIX || "edity").replace(/^\/+|\/+$/g, ""),
+  /** "public" or "private", as chosen when the store was created; detected when unset */
+  blobAccess: (["public", "private"].includes(process.env.BLOB_ACCESS || "") ? process.env.BLOB_ACCESS : undefined) as "public" | "private" | undefined,
+  /** signs links to private order files; defaults to a key derived from the Blob token */
+  fileSecret: process.env.FILE_URL_SECRET || "",
+  /**
+   * This API's own address, for file links it hands out (private stores). On Vercel the
+   * production domain is known automatically; set PUBLIC_URL for a custom domain.
+   */
+  publicUrl: (
+    process.env.PUBLIC_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${process.env.PORT || 8787}`)
+  ).replace(/\/+$/, ""),
 };

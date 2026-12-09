@@ -90,6 +90,12 @@ Base URL: `http://localhost:8787` in development.
 | POST 🔒 | `/jobs/:id/proposals` | Creator accounts only: `{ message, price, days }` |
 | POST 🔒 | `/jobs/:id/proposals/:pid/accept` | Poster only; creates an order |
 
+## Files in a private store: `/v1/files`
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/<pathname>` | Streams a file from a private Blob store; forwards `Range`. Covers (`${prefix}/templates/…`) are public and cached. Other files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it |
+
 ## File uploads: `/v1/uploads`
 
 Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route and the Bearer token (if any) in `headers`. `clientPayload` says what the file is for:
@@ -99,5 +105,5 @@ Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/status` | `{ ready, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set |
+| GET | `/status` | `{ ready, access, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set. Pass `access` (`public` or `private`) to `upload()`: it must match the store |
 | POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft`. With `{ kind: "ai" }`: pathname under `${prefix}/ai/`, video only, up to 500 MB, expires after 1 day |

@@ -55,7 +55,7 @@ import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
 import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
 import type { Env } from "../lib/auth";
 import { str, toResponse } from "../lib/http";
-import { deleteBlob, openStagedClip } from "../lib/blob";
+import { blobPath, deleteBlob, openStagedClip } from "../lib/blob";
 import { settle, streamToGemini, type GeminiFile } from "../ai/files";
 import { compactMemory } from "./memory";
 
@@ -145,7 +145,7 @@ export const ai = new Hono<Env>()
           const name = str(body.name, 120) || "clip";
           file = await streamToGemini(clip.body, clip.size, videoMime(name, body.mimeType || clip.contentType), name);
         } finally {
-          await deleteBlob(clip.url);
+          await deleteBlob(clip.url, blobPath("ai"));
         }
       } else {
         const form = await c.req.formData();

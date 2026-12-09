@@ -15,6 +15,7 @@ import { auth } from "./routes/auth";
 import { market } from "./routes/market";
 import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
+import { files } from "./routes/files";
 import { uploads } from "./routes/uploads";
 
 export const app = new Hono<Env>()
@@ -48,8 +49,10 @@ export const app = new Hono<Env>()
         blob: blobReady(),
         // web app origins allowed to call this API (CORS_ORIGINS, normalized)
         corsOrigins: ENV.corsOrigins,
+        // where links to files in a private Blob store point (PUBLIC_URL or the Vercel production domain)
+        publicUrl: ENV.publicUrl,
         service: "edity-backend",
-        version: "0.3.0",
+        version: "0.3.1",
       },
       db ? 200 : 503,
     );
@@ -60,6 +63,7 @@ export const app = new Hono<Env>()
   .route("/v1/templates", templates)
   .route("/v1/market", market)
   .route("/v1/uploads", uploads)
+  .route("/v1/files", files)
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))
   .onError((e, c) => {
     console.error("[api] unhandled", e);

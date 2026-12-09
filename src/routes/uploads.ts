@@ -15,14 +15,18 @@ import { Hono } from "hono";
 import { sql } from "../db/sql";
 import { ENV } from "../env";
 import { requireUser, type Env } from "../lib/auth";
-import { blobPath, blobReady } from "../lib/blob";
+import { blobAccess, blobPath, blobReady } from "../lib/blob";
 import { bad, HttpError, notFound, toResponse } from "../lib/http";
 
 const MAX_BYTES = 500 * 1024 * 1024;
 
 export const uploads = new Hono<Env>()
   /** the web app uploads to Blob only when ready; see the header for where files go */
-  .get("/status", (c) => c.json({ ready: blobReady(), maxBytes: MAX_BYTES, prefix: ENV.blobPrefix }))
+  // `access` is the store's mode; browser uploads must use the same one
+  .get("/status", async (c) => {
+    const access = blobReady() ? await blobAccess().catch(() => null) : null;
+    return c.json({ ready: !!access, access, maxBytes: MAX_BYTES, prefix: ENV.blobPrefix });
+  })
   .post("/", async (c) => {
     try {
       if (!blobReady()) throw new HttpError(503, "ยังไม่ได้ตั้งค่าที่เก็บไฟล์ แนบเป็นลิงก์แทนได้");

@@ -10,6 +10,7 @@
  * so two tabs pressing buttons at once cannot both win.
  */
 import { Hono } from "hono";
+import { blobPath, viewableUrl } from "../lib/blob";
 import { contains, sql, tx, type Q } from "../db/sql";
 import { byKey, CREATORS, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
@@ -141,8 +142,11 @@ async function sweepDue(orders: Order[]) {
 
 function orderView(ctx: Ctx, u: User) {
   const { o, c } = ctx;
+  // files attached from a private Blob store open through signed links that expire
+  const folder = blobPath("orders", o.id);
+  const deliveries = o.deliveries.map((d) => ({ ...d, link: viewableUrl(d.link, folder) }));
   return {
-    order: o,
+    order: { ...o, deliveries },
     party: partyOf(ctx, u),
     actingAsDemoCreator: !!c?.demo && !c.userId && o.buyerId === u.id,
     creator: c ? creatorPublic(c) : undefined,
