@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
-import { ENV } from "./env";
+import { ENV, originAllowed } from "./env";
 import { sql } from "./db/sql";
 import { session, type Env } from "./lib/auth";
 import { blobReady } from "./lib/blob";
@@ -22,13 +22,17 @@ export const app = new Hono<Env>()
   .use(
     "*",
     cors({
-      origin: (origin) => (ENV.corsOrigins.includes("*") || ENV.corsOrigins.includes(origin) ? origin : null),
+      origin: (origin) => (originAllowed(origin) ? origin : null),
       allowHeaders: ["Content-Type", "Authorization"],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
       maxAge: 600,
     }),
   )
   .use("*", session)
+  // opening the API's address in a browser shows this instead of a 404
+  .get("/", (c) =>
+    c.json({ ok: true, service: "edity-backend", health: "/health", docs: "https://github.com/Natthaphatpiw/edity_backend/blob/main/docs/API.md" }),
+  )
   .get("/health", async (c) => {
     // `db: false` means the API is up but Supabase is unreachable (wrong DATABASE_URL, paused project…)
     const db = await sql`select 1`.then(
@@ -42,8 +46,10 @@ export const app = new Hono<Env>()
         // false = the variable is missing in this environment (check Vercel → Settings → Environment Variables)
         dbConfigured: !!ENV.databaseUrl,
         blob: blobReady(),
+        // web app origins allowed to call this API (CORS_ORIGINS, normalized)
+        corsOrigins: ENV.corsOrigins,
         service: "edity-backend",
-        version: "0.2.1",
+        version: "0.2.2",
       },
       db ? 200 : 503,
     );

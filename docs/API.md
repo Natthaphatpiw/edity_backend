@@ -10,7 +10,8 @@ Base URL: `http://localhost:8787` in development.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/health` | `{ ok, db, service, version }`; 503 with `db: false` when Supabase is unreachable |
+| GET | `/` | `{ ok, service, health, docs }` |
+| GET | `/health` | `{ ok, db, dbConfigured, blob, corsOrigins, service, version }`; 503 with `db: false` when Supabase is unreachable |
 
 ## AI pipeline: `/v1/ai`
 

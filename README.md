@@ -90,7 +90,7 @@ See `docs/ARCHITECTURE.md` for the checklist before production.
 `vercel.json` makes Vercel run `npm run build:vercel`. That script bundles `src/vercel.ts` and every dependency into one function under `.vercel/output` (Build Output API). Without it, Vercel's Hono preset compiles `src/` file by file and every request fails with `FUNCTION_INVOCATION_FAILED`.
 
 1. Import the repository in Vercel. The framework preset in the dashboard does not matter; `vercel.json` overrides it.
-2. Under Settings → Environment Variables, add the same variables as `.env`: `DATABASE_URL`, `GEMINI_API_KEY`, the `GEMINI_MODEL_*` lines, `BLOB_READ_WRITE_TOKEN`, `BLOB_PREFIX`, and `CORS_ORIGINS`. `CORS_ORIGINS` must include the web app's URL, for example `https://edity.vercel.app`.
+2. Under Settings → Environment Variables, add the same variables as `.env`: `DATABASE_URL`, `GEMINI_API_KEY`, the `GEMINI_MODEL_*` lines, `BLOB_READ_WRITE_TOKEN`, `BLOB_PREFIX`, and `CORS_ORIGINS`. `CORS_ORIGINS` must include the web app's URL, for example `https://edity-five.vercel.app,https://edity-*.vercel.app` (the second entry covers preview deployments). `/health` shows the origins it parsed.
 3. Redeploy after changing variables, then open `/health`. It should show `"db": true`. `"dbConfigured": false` means `DATABASE_URL` is missing for that environment.
 
 The function runs in `sin1` (Singapore, next to a Supabase project there) with a 300-second limit. Set `FUNCTION_REGION` or `FUNCTION_MAX_DURATION` as build-time variables to change them.
