@@ -11,5 +11,12 @@ export const ENV = {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
-  dataFile: process.env.DATA_FILE || "data/db.json",
+  /** Supabase Postgres connection string (Transaction pooler, port 6543) */
+  databaseUrl: process.env.DATABASE_URL || "",
+  /** max connections this process opens; keep small on the Supabase pooler */
+  dbPoolMax: Number(process.env.DB_POOL_MAX || 5),
+  /** Vercel Blob read-write token; without it uploads are refused (and covers stay inline in dev) */
+  blobToken: process.env.BLOB_READ_WRITE_TOKEN || "",
+  /** folder prefix inside the Blob store, so several environments can share one store */
+  blobPrefix: (process.env.BLOB_PREFIX || "edity").replace(/^\/+|\/+$/g, ""),
 };

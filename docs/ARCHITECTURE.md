@@ -35,16 +35,22 @@ When these conflict, the prompts resolve them in this order:
 
 ## Data
 
-`src/db/store.ts` keeps one JSON document (`data/db.json`). It writes atomically (tmp + rename) and debounces saves by 150 ms. Every route goes through `db.data` and `db.save()`.
+Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The backend connects with `DATABASE_URL` (Transaction pooler, port 6543) through `postgres.js` with prepared statements off, as the pooler requires.
 
-**Collections:**
+- `src/db/sql.ts`: the client, `tx()` for transactions.
+- `src/db/tables.ts`: one column list per table, mapping snake_case rows to the camelCase API types in both directions. Nested data (template specs, packages, order events/deliveries/messages, style DNA) is JSONB.
+- **Writes that read first** (order actions, proposals, saves, memory updates) run in one transaction and lock the row with `select … for update`, so two tabs cannot both apply a step.
+- **Row Level Security** is on for every table with no policies. Only the backend (the `postgres` role) can read or write. The Supabase anon key sees nothing.
 
-- users, sessions, memory (keyed by user);
-- templates, savedTemplates, purchases;
-- creators, services, reviews;
-- jobs, proposals, orders.
+**Tables:** users, sessions; creator_memory, style_profiles; templates, saved_templates, template_purchases; creators, services, reviews; jobs, proposals, orders.
 
-**Moving to Postgres** means replacing `store.ts` with a repository layer. The route logic stays the same. Each collection maps one-to-one to a table. Orders keep events, deliveries and messages as JSONB, or as child tables if they need querying.
+## Files
+
+Files go to Vercel Blob; rows keep only the URL.
+
+- **Template covers.** The web app sends a small data URL; the backend uploads it (`src/lib/blob.ts`) and stores the Blob URL. Replacing or deleting a template deletes the old blob.
+- **Draft clips attached to orders.** The browser uploads straight to Blob with `@vercel/blob/client`. `POST /v1/uploads` only checks that the user is a party to the order and issues a short-lived client token for `${BLOB_PREFIX}/orders/<orderId>/…`. Large files never pass through this server.
+- **Reference clips for AI analysis** still go to the Gemini Files API (kept 48 hours) and are not stored by Edity.
 
 ## Marketplace rules
 
@@ -65,7 +71,8 @@ The marketplace follows Fastwork's model, adapted for creator work:
 ## Before launch
 
 - [ ] Real auth: LINE Login, Google, or email OTP. Expire sessions, hash tokens at rest, and rate-limit sign-in.
-- [ ] Postgres, and object storage for template covers. Covers are currently inline data URLs, capped at 400 KB.
+- [x] Postgres (Supabase) and object storage (Vercel Blob) for covers and order files.
+- [ ] Versioned migrations (`supabase/migrations/`) once the schema starts changing; `schema.sql` only creates what is missing.
 - [ ] Payment provider (Omise or 2C2P, with PromptPay plus cards) and an escrow ledger. Payouts need KYC (Thai ID / bank book).
 - [ ] A dispute desk and admin tools.
 - [ ] Move the order sweep to a scheduled job.

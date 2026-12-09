@@ -10,7 +10,7 @@ Base URL: `http://localhost:8787` in development.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/health` | `{ ok, service, version }` |
+| GET | `/health` | `{ ok, db, service, version }`; 503 with `db: false` when Supabase is unreachable |
 
 ## AI pipeline: `/v1/ai`
 
@@ -87,3 +87,12 @@ Base URL: `http://localhost:8787` in development.
 | POST 🔒 | `/jobs/:id/close` | |
 | POST 🔒 | `/jobs/:id/proposals` | Creator accounts only: `{ message, price, days }` |
 | POST 🔒 | `/jobs/:id/proposals/:pid/accept` | Poster only; creates an order |
+
+## File uploads: `/v1/uploads`
+
+Draft clips and images attached to an order go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route, the Bearer token in `headers`, and `clientPayload: JSON.stringify({ orderId })`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/status` | `{ ready, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set |
+| POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft` |

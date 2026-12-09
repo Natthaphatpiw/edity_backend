@@ -58,8 +58,8 @@ import { toResponse } from "../lib/http";
 import { compactMemory } from "./memory";
 
 /** styleReference comes from the request; creatorMemory is looked up from the session */
-function personal(c: { get: (k: "user") => { id: string } | null }, body: { styleReference?: unknown }): PersonalContext {
-  return { styleReference: body.styleReference || undefined, creatorMemory: compactMemory(c.get("user")?.id) };
+async function personal(c: { get: (k: "user") => { id: string } | null }, body: { styleReference?: unknown }): Promise<PersonalContext> {
+  return { styleReference: body.styleReference || undefined, creatorMemory: await compactMemory(c.get("user")?.id) };
 }
 
 /* -------- clarify helpers (unchanged from the Next.js route) -------- */
@@ -150,7 +150,7 @@ export const ai = new Hono<Env>()
       const { data, model } = await runJson<CreativeBrief>({
         stage: "refine",
         system: REFINE_SYSTEM,
-        input: refineInput(body.prompt, body.context, personal(c, body)),
+        input: refineInput(body.prompt, body.context, await personal(c, body)),
         schema: BRIEF_SCHEMA,
         tools: process.env.AI_DISABLE_SEARCH ? undefined : [{ type: "google_search" }],
       });
@@ -190,7 +190,7 @@ export const ai = new Hono<Env>()
   .post("/clarify", async (c) => {
     try {
       const body = (await c.req.json()) as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown };
-      const ctx = personal(c, body);
+      const ctx = await personal(c, body);
       const assessed = await runJson<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
       if (!assessed.data.needs?.length) {
         return c.json({ assessment: assessed.data, clarify: { intro: "", questions: [] }, models: { assess: assessed.model } });
@@ -226,7 +226,7 @@ export const ai = new Hono<Env>()
   .post("/plan", async (c) => {
     try {
       const body = (await c.req.json()) as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown };
-      const { data, model } = await runJson<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...personal(c, body) }), schema: EDIT_SCRIPT_SCHEMA });
+      const { data, model } = await runJson<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(c, body)) }), schema: EDIT_SCRIPT_SCHEMA });
       return c.json({ script: data, model });
     } catch (e) {
       return toResponse(e);
@@ -237,7 +237,7 @@ export const ai = new Hono<Env>()
   .post("/review", async (c) => {
     try {
       const body = (await c.req.json()) as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown };
-      const { data, model } = await runJson<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...personal(c, body) }), schema: EDIT_SCRIPT_SCHEMA });
+      const { data, model } = await runJson<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(c, body)) }), schema: EDIT_SCRIPT_SCHEMA });
       return c.json({ script: data, model });
     } catch (e) {
       return toResponse(e);

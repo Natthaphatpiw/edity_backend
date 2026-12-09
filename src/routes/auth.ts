@@ -4,18 +4,21 @@
  * the session token contract (Bearer token → user) stays the same.
  */
 import { Hono } from "hono";
-import { db } from "../db/store";
-import { requireUser, type Env } from "../lib/auth";
+import { sql, tx, type Q } from "../db/sql";
+import { byKey, CREATORS, fromRow, insert, save, SESSIONS, USERS } from "../db/tables";
+import { bearer, requireUser, type Env } from "../lib/auth";
 import { bad, id, now, str, toResponse } from "../lib/http";
 import type { CreatorProfile, Role, Session, User } from "../shared/api/types";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function creatorFor(user: User): CreatorProfile {
+/** a creator profile for a user who just became a creator, with a free handle */
+async function createCreatorFor(q: Q, user: User): Promise<CreatorProfile> {
   const base = user.email.split("@")[0].toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, 24) || "creator";
+  const taken = new Set((await q`select handle from creators where handle like ${`${base}%`}`).map((r) => r.handle as string));
   let handle = base;
-  for (let i = 2; db.data.creators.some((c) => c.handle === handle); i++) handle = `${base}${i}`;
-  return {
+  for (let i = 2; taken.has(handle); i++) handle = `${base}${i}`;
+  const cr: CreatorProfile = {
     id: id("cr"),
     userId: user.id,
     handle,
@@ -36,6 +39,9 @@ function creatorFor(user: User): CreatorProfile {
     joinedAt: now(),
     demo: false,
   };
+  await insert(q, CREATORS, cr);
+  user.creatorId = cr.id;
+  return cr;
 }
 
 export const auth = new Hono<Env>()
@@ -45,31 +51,29 @@ export const auth = new Hono<Env>()
       const email = str(b.email, 120).toLowerCase();
       if (!EMAIL.test(email)) throw bad("อีเมลไม่ถูกต้อง");
       const role: Role = b.role === "brand" ? "brand" : "creator";
-      let user = db.data.users.find((u) => u.email === email);
-      if (!user) {
-        user = { id: id("usr"), name: str(b.name, 60) || email.split("@")[0], email, role, createdAt: now(), demo: true };
-        db.data.users.push(user);
-      } else {
-        if (b.name) user.name = str(b.name, 60) || user.name;
-        user.role = role;
-      }
-      if (user.role === "creator" && !user.creatorId) {
-        const cr = creatorFor(user);
-        db.data.creators.push(cr);
-        user.creatorId = cr.id;
-      }
-      const session: Session = { token: `edt_${crypto.randomUUID().replace(/-/g, "")}`, user };
-      db.data.sessions.push({ token: session.token, userId: user.id, createdAt: now() });
-      db.save();
+      const session = await tx(async (q) => {
+        const fresh = { id: id("usr"), name: str(b.name, 60) || email.split("@")[0], email, role, demo: true };
+        await q`insert into users ${q(fresh)} on conflict (email) do nothing`;
+        const user = fromRow(USERS, (await q`select * from users where email = ${email} for update`)[0]);
+        if (user.id !== fresh.id) {
+          if (b.name) user.name = str(b.name, 60) || user.name;
+          user.role = role;
+        }
+        if (user.role === "creator" && !user.creatorId) await createCreatorFor(q, user);
+        await save(q, USERS, user);
+        const s: Session = { token: `edt_${crypto.randomUUID().replace(/-/g, "")}`, user };
+        await insert(q, SESSIONS, { token: s.token, userId: user.id, createdAt: now() });
+        return s;
+      });
       return c.json(session);
     } catch (e) {
       return toResponse(e);
     }
   })
-  .get("/me", (c) => {
+  .get("/me", async (c) => {
     try {
       const u = requireUser(c);
-      const creator = u.creatorId ? db.data.creators.find((x) => x.id === u.creatorId) : undefined;
+      const creator = await byKey(sql, CREATORS, u.creatorId);
       return c.json({ user: u, creator });
     } catch (e) {
       return toResponse(e);
@@ -77,32 +81,36 @@ export const auth = new Hono<Env>()
   })
   .patch("/me", async (c) => {
     try {
-      const u = requireUser(c);
+      const me = requireUser(c);
       const b = (await c.req.json()) as { name?: string; role?: Role; creator?: Partial<Pick<CreatorProfile, "bio" | "city" | "categories" | "platforms">> };
-      if (b.name) u.name = str(b.name, 60) || u.name;
-      if (b.role === "brand" || b.role === "creator") u.role = b.role;
-      if (u.role === "creator" && !u.creatorId) {
-        const cr = creatorFor(u);
-        db.data.creators.push(cr);
-        u.creatorId = cr.id;
-      }
-      const cr = u.creatorId ? db.data.creators.find((x) => x.id === u.creatorId) : undefined;
-      if (cr) {
-        cr.name = u.name;
-        if (b.creator?.bio !== undefined) cr.bio = str(b.creator.bio, 300);
-        if (b.creator?.city !== undefined) cr.city = str(b.creator.city, 60);
-        if (Array.isArray(b.creator?.categories)) cr.categories = b.creator.categories.slice(0, 5);
-        if (Array.isArray(b.creator?.platforms)) cr.platforms = b.creator.platforms.slice(0, 7);
-      }
-      db.save();
-      return c.json({ user: u, creator: cr });
+      const out = await tx(async (q) => {
+        const u = (await byKey(q, USERS, me.id, true))!;
+        if (b.name) u.name = str(b.name, 60) || u.name;
+        if (b.role === "brand" || b.role === "creator") u.role = b.role;
+        if (u.role === "creator" && !u.creatorId) await createCreatorFor(q, u);
+        await save(q, USERS, u);
+        const cr = await byKey(q, CREATORS, u.creatorId, true);
+        if (cr) {
+          cr.name = u.name;
+          if (b.creator?.bio !== undefined) cr.bio = str(b.creator.bio, 300);
+          if (b.creator?.city !== undefined) cr.city = str(b.creator.city, 60);
+          if (Array.isArray(b.creator?.categories)) cr.categories = b.creator.categories.slice(0, 5);
+          if (Array.isArray(b.creator?.platforms)) cr.platforms = b.creator.platforms.slice(0, 7);
+          await save(q, CREATORS, cr);
+        }
+        return { user: u, creator: cr };
+      });
+      return c.json(out);
     } catch (e) {
       return toResponse(e);
     }
   })
-  .post("/logout", (c) => {
-    const token = c.req.header("authorization")?.replace(/^Bearer\s+/i, "");
-    db.data.sessions = db.data.sessions.filter((s) => s.token !== token);
-    db.save();
-    return c.json({ ok: true });
+  .post("/logout", async (c) => {
+    try {
+      const token = bearer(c);
+      if (token) await sql`delete from sessions where token = ${token}`;
+      return c.json({ ok: true });
+    } catch (e) {
+      return toResponse(e);
+    }
   });

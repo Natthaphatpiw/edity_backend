@@ -1,0 +1,67 @@
+# ตั้งค่า Supabase และ Vercel Blob
+
+Backend เก็บข้อมูลทั้งหมดใน Supabase (Postgres) และเก็บไฟล์ (ปกเทมเพลต คลิปร่างที่แนบในออเดอร์) ใน Vercel Blob
+ทำตามขั้นตอนนี้ครั้งเดียวต่อหนึ่งสภาพแวดล้อม (dev / production)
+
+## 1. สร้างตารางใน Supabase
+
+1. สร้างโปรเจกต์ใหม่ที่ [supabase.com](https://supabase.com/dashboard) เลือก region **Southeast Asia (Singapore)** ให้ใกล้ผู้ใช้ไทย จดรหัสผ่านฐานข้อมูลไว้
+2. เมนูซ้าย **SQL Editor** → **New query** → วางทั้งไฟล์ [`schema.sql`](schema.sql) → **Run**
+3. (ไม่บังคับ) เปิด query ใหม่ วางทั้งไฟล์ [`seed.sql`](seed.sql) → **Run** เพื่อใส่ข้อมูลตัวอย่าง ได้แก่ ครีเอเตอร์ 11 คน บริการ เทมเพลต และประกาศงาน ทุกโปรไฟล์ตัวอย่างมี `demo = true` และเว็บแสดงป้าย "ตัวอย่าง"
+
+ทั้งสองไฟล์รันซ้ำได้โดยไม่เสียหาย (`create table if not exists`, `on conflict do nothing`)
+
+> ถ้าตั้ง `DATABASE_URL` แล้ว จะใส่ข้อมูลตัวอย่างจากเครื่องด้วย `npm run db:seed` แทนการวาง `seed.sql` ก็ได้
+
+## 2. ต่อ backend เข้ากับฐานข้อมูล
+
+1. ใน Supabase กดปุ่ม **Connect** แถบบน → แท็บ **Connection string** → เลือก **Transaction pooler** (พอร์ต 6543)
+2. คัดลอก URI แล้วแทน `[YOUR-PASSWORD]` ด้วยรหัสผ่านฐานข้อมูล
+3. ใส่ใน `.env` ของ backend:
+
+   ```
+   DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres
+   ```
+
+4. รัน `npm run dev` แล้วเปิด `http://localhost:8787/health` ต้องเห็น `"db": true`
+
+ถ้ารหัสผ่านมีอักขระพิเศษ (`@ : / ? #`) ให้เข้ารหัสแบบ URL ก่อน เช่น `@` เป็น `%40`
+
+## 3. ที่เก็บไฟล์ Vercel Blob
+
+1. ที่ [vercel.com](https://vercel.com) → **Storage** → **Create** → **Blob** ตั้งชื่อ store (เช่น `edity-files`) เลือก access แบบ **Public**
+2. เปิด store → แท็บ **.env.local** → คัดลอกค่า `BLOB_READ_WRITE_TOKEN`
+3. ใส่ใน `.env` ของ backend (ไม่ใช่ของเว็บ):
+
+   ```
+   BLOB_READ_WRITE_TOKEN=vercel_blob_rw_...
+   BLOB_PREFIX=edity-dev
+   ```
+
+   `BLOB_PREFIX` คือโฟลเดอร์ใน store ใช้ store เดียวกันได้ทั้ง dev และ production โดยตั้งคนละชื่อ
+
+เมื่อมี token แล้ว:
+
+- ปกเทมเพลตที่สร้างใหม่ถูกอัปโหลดไป Blob แถวในตาราง `templates` เก็บแค่ URL
+- ห้องออเดอร์มีปุ่ม "หรือแนบไฟล์คลิป" ไฟล์วิ่งจากเบราว์เซอร์ตรงไป Blob (ไม่ผ่าน backend) ขนาดไม่เกิน 500 MB
+
+ถ้ายังไม่ใส่ token ระบบยังใช้งานได้: ปกเทมเพลตเก็บแบบ inline ในฐานข้อมูล (เหมาะกับเครื่อง dev เท่านั้น) และปุ่มแนบไฟล์จะถูกซ่อน
+
+## ความปลอดภัย
+
+- Backend ต่อฐานข้อมูลด้วย role `postgres` ผ่าน `DATABASE_URL` ทุกตารางเปิด Row Level Security ไว้โดยไม่มี policy คีย์ `anon` และ `authenticated` ของ Supabase จึงอ่านเขียนตารางเหล่านี้ไม่ได้เลย
+- ห้ามใส่ `DATABASE_URL` หรือ `BLOB_READ_WRITE_TOKEN` ในเว็บ (`NEXT_PUBLIC_*`) และห้าม commit `.env`
+- ตอน deploy backend ให้ตั้งตัวแปรชุดเดียวกันใน host (Railway, Fly, Render ฯลฯ)
+
+## คำสั่งที่เกี่ยวข้อง
+
+| คำสั่ง | ทำอะไร |
+| --- | --- |
+| `npm run db:seed` | ใส่ข้อมูลตัวอย่างผ่าน `DATABASE_URL` แถวที่มีอยู่แล้วไม่ถูกแตะ |
+| `npm run db:seed:sql` | สร้าง `supabase/seed.sql` ใหม่จาก `src/db/seed.ts` |
+| `npm run db:reset` | **ลบข้อมูลทุกตารางของ Edity** แล้วใส่ข้อมูลตัวอย่างใหม่ ใช้กับฐานข้อมูล dev เท่านั้น |
+
+## แก้ schema ภายหลัง
+
+`schema.sql` สร้างตารางที่ยังไม่มีเท่านั้น ไม่แก้คอลัมน์ของตารางที่มีอยู่แล้ว
+เมื่อต้องเปลี่ยนโครงสร้าง ให้เขียนไฟล์ใหม่ใน `supabase/migrations/` (เช่น `002_add_avatar.sql`) ที่มีเฉพาะคำสั่ง `alter table …` แล้วรันใน SQL Editor ตามลำดับ
