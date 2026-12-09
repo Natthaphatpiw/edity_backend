@@ -6,3 +6,4 @@ dist
 data/db.json
 data/*.tmp
 .DS_Store
+.vercel

@@ -44,6 +44,7 @@ Without `GEMINI_API_KEY`, every `/v1/ai/*` call returns 503 and the web app fall
 | --- | --- |
 | `npm run dev` | Watch mode with tsx |
 | `npm run build` / `npm start` | Bundle to `dist/index.js` with esbuild, then run it |
+| `npm run build:vercel` | Bundle into `.vercel/output` for Vercel (run by Vercel itself) |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run sync:shared` | Copy shared contracts from the web app (`FRONTEND_DIR`, default `../etidy`) into `src/shared/` |
 | `npm run db:seed` | Insert the demo data through `DATABASE_URL` (existing rows are left alone) |
@@ -55,7 +56,9 @@ Without `GEMINI_API_KEY`, every `/v1/ai/*` call returns 503 and the web app fall
 
 ```
 src/
-  index.ts            app, CORS, session middleware, route mounting
+  app.ts              the Hono app: CORS, session middleware, route mounting
+  index.ts            long-running Node server (dev, start, Docker)
+  vercel.ts           Vercel Function entry (bundled by scripts/build-vercel.mjs)
   env.ts              loads .env first
   ai/                 Gemini client (fallbacks, cooldown, budgets) and prompts (backend-owned)
   routes/             ai, auth, memory, templates, market, uploads (Blob client tokens)
@@ -81,6 +84,18 @@ The UI says so wherever these show up:
 - **Disputes** are recorded, but nobody resolves them yet.
 
 See `docs/ARCHITECTURE.md` for the checklist before production.
+
+## Deploy on Vercel
+
+`vercel.json` makes Vercel run `npm run build:vercel`. That script bundles `src/vercel.ts` and every dependency into one function under `.vercel/output` (Build Output API). Without it, Vercel's Hono preset compiles `src/` file by file and every request fails with `FUNCTION_INVOCATION_FAILED`.
+
+1. Import the repository in Vercel. The framework preset in the dashboard does not matter; `vercel.json` overrides it.
+2. Under Settings → Environment Variables, add the same variables as `.env`: `DATABASE_URL`, `GEMINI_API_KEY`, the `GEMINI_MODEL_*` lines, `BLOB_READ_WRITE_TOKEN`, `BLOB_PREFIX`, and `CORS_ORIGINS`. `CORS_ORIGINS` must include the web app's URL, for example `https://edity.vercel.app`.
+3. Redeploy after changing variables, then open `/health`. It should show `"db": true`. `"dbConfigured": false` means `DATABASE_URL` is missing for that environment.
+
+The function runs in `sin1` (Singapore, next to a Supabase project there) with a 300-second limit. Set `FUNCTION_REGION` or `FUNCTION_MAX_DURATION` as build-time variables to change them.
+
+**Limit:** Vercel rejects request bodies over 4.5 MB, so `POST /v1/ai/upload` (multipart video) fails for real clips on Vercel. It works on Docker or any long-running Node host.
 
 ## Docker
 
