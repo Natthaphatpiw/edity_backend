@@ -1,0 +1,30 @@
+{
+  "name": "edity-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Edity API: AI editing pipeline (Gemini), templates, KOL marketplace, demo auth and creator memory",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/index.js",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "sync:shared": "node scripts/sync-shared.mjs",
+    "seed:reset": "node -e \"require('node:fs').rmSync('data/db.json',{force:true})\" && echo 'db reset — next start re-seeds'",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "@hono/node-server": "^1.19.19",
+    "hono": "^4.13.24"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

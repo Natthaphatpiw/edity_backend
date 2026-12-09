@@ -1,0 +1,25 @@
+{
+  "sfx": {
+    "whoosh": 0.5,
+    "swoosh-up": 0.7,
+    "pop": 0.16,
+    "ding": 1.1,
+    "sparkle": 1.2,
+    "boom": 1.4,
+    "click": 0.06,
+    "cash": 1,
+    "shutter": 0.28,
+    "riser": 2,
+    "bubble": 0.25,
+    "buzz": 0.45,
+    "scratch": 0.55,
+    "tung": 0.9,
+    "heartbeat": 1
+  },
+  "music": {
+    "upbeat-pop": 16,
+    "chill-lofi": 22.588,
+    "luxury-ambient": 20.571,
+    "hype-trap": 13.714
+  }
+}

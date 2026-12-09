@@ -1,0 +1,561 @@
+/**
+ * Contracts between the pipeline stages. Shared by client and server.
+ *
+ *   user prompt ─▶ LLM1 refine ─▶ CreativeBrief
+ *   video chunks ─▶ LLM1.5 analyze (parallel, per 2-min chunk) ─▶ ChunkAnalysis[] ─▶ merge ─▶ VideoUnderstanding
+ *   brief + understanding + tool catalog ─▶ LLM2 plan ─▶ EditScript (draft, with "why" per step)
+ *   draft + brief + understanding ─▶ LLM3 review/compile ─▶ EditScript (final) ─▶ validator ─▶ compiler ─▶ timeline
+ *
+ * All times inside analyses and plans are SOURCE seconds of a given asset unless
+ * timeRef says otherwise. The deterministic compiler maps them onto the timeline.
+ */
+
+export const STYLE_PRESETS = {
+  "kol-review": "ป้ายยา/รีวิวหลายตัวสไตล์ KOL — หัวข้อเลข+ชื่อรุ่น, คำเน้นเด้งทีละตัว/เอียงมุม, ซับสั้นจังหวะเร็ว, ป้ายโน้ต/แซว, เสียงพูดชัดนำเพลง",
+  "beauty-glam": "ป้ายยาบิวตี้/น้ำหอมหรู — ชื่อแบรนด์ฟอนต์มีหัว tracking-in คู่คำเน้นเด้งทีละตัวสลับตำแหน่ง, ป้ายโน้ตกลิ่น, ซูมโชว์ขวด, เสียงพูดคมชัด",
+  "teen-fast": "วัยรุ่น เร็ว ปัง — ตัดเงียบเข้ม ซับสั้นตัวใหญ่เน้นคำ SFX ถี่ ซูมบ่อย คำเด้งเอียงมุม จังหวะกระชับ",
+  "tiktok-shop": "ขายของ TikTok Shop — ฮุกปัญหา/ราคาใน 3 วิแรก ป้ายราคา CTA กดตะกร้า ตรวจคำเคลม",
+  "honest-review": "รีวิวจริงใจ — ตัดเฉพาะเงียบยาว เก็บจังหวะพูดธรรมชาติ ซับสะอาด ป้ายสรุปสั้น เพลงเบา SFX น้อย",
+  "lemon8-minimal": "มินิมอล Lemon8 — 3:4 ช็อตยาว 2–4 วิ ฟอนต์ลายมือ/บาง พาสเทล ไม่มี SFX เพลงชิล",
+  custom: "กำหนดเองตามคำสั่ง",
+} as const;
+export type StylePreset = keyof typeof STYLE_PRESETS;
+
+export interface CreativeBrief {
+  refinedPrompt: string;
+  contentType: "product-review" | "tiktok-shop" | "tutorial" | "vlog" | "unboxing" | "before-after" | "talking-head" | "other";
+  product: { name: string; category: string; keyBenefits: string[]; price: string; promo: string };
+  audience: string;
+  platform: "tiktok" | "lemon8" | "reels" | "shorts" | "facebook" | "shopee";
+  aspectRatio: "9:16" | "3:4" | "1:1" | "4:5" | "16:9";
+  tone: string;
+  stylePreset: StylePreset;
+  pacing: {
+    targetDurationSec: number; // 0 = keep natural length
+    cutAggressiveness: "low" | "medium" | "high";
+    minSilenceToCutSec: number;
+    removeFillers: boolean;
+    retakes: "keep-last" | "keep-best" | "keep-all";
+  };
+  hook: { strategy: string; titleIdeas: string[] };
+  captions: { enabled: boolean; mode: "selective-focus" | "full-punchy" | "full-clean" | "none"; preset: string; highlightKeywords: string[]; maxCharsPerLine: number };
+  overlays: { titlePreset: string; productHeaderPreset: string; showPrice: boolean; cta: string };
+  audio: { music: string; musicVolume: number; sfxDensity: "none" | "low" | "medium" | "high" };
+  visual: { filterPreset: string; zoomFrequency: "none" | "low" | "medium" | "high"; transitions: "none" | "subtle" | "energetic" };
+  compliance: { disclosure: boolean; riskyClaimsToAvoid: string[] };
+  assumptions: string[];
+}
+
+export interface TimedText {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface ChunkProduct {
+  start: number;
+  end: number;
+  index: number;
+  brand: string;
+  name: string;
+  notes: string[];
+  verdict: string;
+  note: string;
+}
+
+export interface ExistingTextRegion {
+  start: number;
+  end: number;
+  text: string;
+  region: "top" | "middle" | "bottom";
+}
+
+export interface ChunkAnalysis {
+  summary: string;
+  transcript: TimedText[];
+  products: ChunkProduct[];
+  existingText: ExistingTextRegion[];
+  scenes: {
+    start: number;
+    end: number;
+    description: string;
+    shot: "talking-head" | "product-closeup" | "demo" | "b-roll" | "screen" | "other";
+    productVisible: boolean;
+    faceRegion: "top" | "middle" | "bottom" | "none";
+  }[];
+  silenceReview: { start: number; end: number; verdict: "cut" | "keep" | "shorten"; reason: string }[];
+  fillers: TimedText[];
+  retakes: { start: number; end: number; reason: string }[];
+  highlights: { start: number; end: number; why: string; score: number; hook: boolean }[];
+  claims: { start: number; end: number; text: string; risk: "low" | "medium" | "high"; note: string }[];
+}
+
+export interface AssetUnderstanding extends ChunkAnalysis {
+  assetId: string;
+  assetName: string;
+  duration: number;
+  chunks: { start: number; end: number; ok: boolean }[];
+  /** deterministic signal pass */
+  signalSilences: { start: number; end: number }[];
+}
+
+export type VideoUnderstanding = AssetUnderstanding[];
+
+export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect";
+
+export interface PlanOp {
+  tool: OpTool;
+  why: string;
+  timeRef: "source" | "timeline" | "end";
+  assetId: string;
+  start: number;
+  end: number;
+  text?: string;
+  preset?: string;
+  position?: "top" | "upper" | "center" | "lower" | "bottom" | "custom";
+  x?: number;
+  y?: number;
+  rotation?: number;
+  font?: string;
+  size?: number;
+  color?: string;
+  background?: string;
+  highlights?: string[];
+  animationIn?: string;
+  animationOut?: string;
+  captionLines?: TimedText[];
+  maxCharsPerLine?: number;
+  soundId?: string;
+  volume?: number;
+  duck?: boolean;
+  scale?: number;
+  focusX?: number;
+  focusY?: number;
+  emoji?: string;
+  effect?: string;
+  intensity?: number;
+}
+
+export interface PlanSegment {
+  assetId: string;
+  from: number;
+  to: number;
+  speed: number;
+  transition: string;
+  why: string;
+}
+
+export interface EditScript {
+  version: 1;
+  summary: string;
+  aspectRatio: CreativeBrief["aspectRatio"];
+  filterPreset: string;
+  sourceVolume: number;
+  segments: PlanSegment[];
+  ops: PlanOp[];
+  review?: { issues: string[]; fixes: string[]; warnings: string[] };
+}
+
+/* ------------------------------------------------------------------ */
+/* JSON Schemas for Gemini structured output (subset of JSON Schema)   */
+/* ------------------------------------------------------------------ */
+
+const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
+const num = (description?: string) => ({ type: "number", ...(description ? { description } : {}) });
+const bool = (description?: string) => ({ type: "boolean", ...(description ? { description } : {}) });
+const en = (values: readonly string[], description?: string) => ({ type: "string", enum: [...values], ...(description ? { description } : {}) });
+const arr = (items: object, description?: string) => ({ type: "array", items, ...(description ? { description } : {}) });
+const obj = (properties: Record<string, object>, required: string[] = Object.keys(properties)) => ({ type: "object", properties, required });
+
+const timed = obj({ start: num("seconds"), end: num("seconds"), text: str() });
+
+export const BRIEF_SCHEMA = obj({
+  refinedPrompt: str("คำสั่งตัดต่อฉบับละเอียด ภาษาไทย 3-6 ประโยค"),
+  contentType: en(["product-review", "tiktok-shop", "tutorial", "vlog", "unboxing", "before-after", "talking-head", "other"]),
+  product: obj({ name: str(), category: str(), keyBenefits: arr(str()), price: str(), promo: str() }),
+  audience: str(),
+  platform: en(["tiktok", "lemon8", "reels", "shorts", "facebook", "shopee"]),
+  aspectRatio: en(["9:16", "3:4", "1:1", "4:5", "16:9"]),
+  tone: str(),
+  stylePreset: en(Object.keys(STYLE_PRESETS)),
+  pacing: obj({
+    targetDurationSec: num("0 = keep natural length"),
+    cutAggressiveness: en(["low", "medium", "high"]),
+    minSilenceToCutSec: num(),
+    removeFillers: bool(),
+    retakes: en(["keep-last", "keep-best", "keep-all"]),
+  }),
+  hook: obj({ strategy: str(), titleIdeas: arr(str()) }),
+  captions: obj({
+    enabled: bool(),
+    mode: en(
+      ["selective-focus", "full-punchy", "full-clean", "none"],
+      "selective-focus = ขึ้นข้อความเฉพาะคำเน้น/หัวข้อสินค้า/ป้ายขยายความสไตล์ KOL (ไม่รกทั้งคลิป), full-punchy = ซับสั้น 2-4 คำตลอดคลิป, full-clean = ซับเรียบอ่านสบายตลอดคลิป, none = ไม่ใส่ซับ",
+    ),
+    preset: str(),
+    highlightKeywords: arr(str()),
+    maxCharsPerLine: num(),
+  }),
+  overlays: obj({ titlePreset: str(), productHeaderPreset: str("product-header | product-luxury | title-pastel"), showPrice: bool(), cta: str() }),
+  audio: obj({ music: str("music id or 'none'"), musicVolume: num("0-1"), sfxDensity: en(["none", "low", "medium", "high"]) }),
+  visual: obj({ filterPreset: str(), zoomFrequency: en(["none", "low", "medium", "high"]), transitions: en(["none", "subtle", "energetic"]) }),
+  compliance: obj({ disclosure: bool(), riskyClaimsToAvoid: arr(str()) }),
+  assumptions: arr(str()),
+});
+
+export const CHUNK_SCHEMA = obj({
+  summary: str(),
+  transcript: arr(timed, "ทุกประโยคที่พูด แบ่งเป็นท่อนสั้นธรรมชาติ 1–2.8 วิตามจังหวะหายใจ เวลาเป็นวินาทีของไฟล์ต้นฉบับ"),
+  products: arr(
+    obj({
+      start: num(),
+      end: num(),
+      index: num("ลำดับสินค้า 1, 2, 3..."),
+      brand: str("ชื่อแบรนด์ที่อ่านได้จากฉลากขวดและเสียงพูด (แก้คำออกเสียงผิดให้ถูกตามฉลากถ้าเห็น)"),
+      name: str("ชื่อรุ่น/ชื่อกลิ่น เช่น Fairy Tale 246, Bonnie Bo, Paradoxe Intense EDP"),
+      notes: arr(str(), "โน้ตกลิ่น/จุดเด่นสั้นๆ เช่น กลิ่นแป้งสะอาด, กุหลาบ, ราสป์เบอร์รี, ติดทน"),
+      verdict: str("คำตัดสินสั้นๆ เช่น ซ้ำ / ไม่ซ้ำ / น่ารัก / หอมสะอาด หรือว่าง"),
+      note: str("รายละเอียดสำคัญ เช่น พูดชื่อผิดแล้วขอโทษ, ชูขวดใกล้กล้อง, ดมกลิ่น"),
+    }),
+    "สินค้าหรือหัวข้อย่อยแต่ละตัวที่รีวิวในช่วงนี้",
+  ),
+  existingText: arr(
+    obj({
+      start: num(),
+      end: num(),
+      text: str(),
+      region: en(["top", "middle", "bottom"]),
+    }),
+    "ข้อความ/ชื่อเรื่องที่ฝังอยู่ในฟุตเทจต้นฉบับอยู่แล้ว (เพื่อไม่ให้วางข้อความใหม่ทับซ้อน)",
+  ),
+  scenes: arr(
+    obj({
+      start: num(),
+      end: num(),
+      description: str(),
+      shot: en(["talking-head", "product-closeup", "demo", "b-roll", "screen", "other"]),
+      productVisible: bool(),
+      faceRegion: en(["top", "middle", "bottom", "none"]),
+    }),
+  ),
+  silenceReview: arr(obj({ start: num(), end: num(), verdict: en(["cut", "keep", "shorten"]), reason: str() })),
+  fillers: arr(timed),
+  retakes: arr(obj({ start: num(), end: num(), reason: str() })),
+  highlights: arr(obj({ start: num(), end: num(), why: str(), score: num("0-1"), hook: bool() })),
+  claims: arr(obj({ start: num(), end: num(), text: str(), risk: en(["low", "medium", "high"]), note: str() })),
+});
+
+export const OP_SCHEMA = obj(
+  {
+    tool: en(["text", "captions", "sfx", "music", "zoom", "sticker", "effect"]),
+    why: str("เหตุผลสั้น ๆ ภาษาไทย"),
+    timeRef: en(["source", "timeline", "end"], "source = วินาทีในไฟล์ต้นฉบับ (ต้องใส่ assetId), timeline = วินาทีของคลิปที่ตัดเสร็จ, end = นับถอยหลังจากท้ายคลิป"),
+    assetId: str(),
+    start: num(),
+    end: num(),
+    text: str(),
+    preset: str(),
+    position: en(["top", "upper", "center", "lower", "bottom", "custom"]),
+    x: num("0-100 % ของความกว้าง"),
+    y: num("0-100 % ของความสูง"),
+    rotation: num("องศาเอียง -25 ถึง +25 (ปกติ 0, ใช้ -10..+10 กับคำเด้งสนุกๆ หรือป้ายโน้ตเอียง)"),
+    font: str(),
+    size: num("px บนเฟรมกว้าง 1080"),
+    color: str(),
+    background: str(),
+    highlights: arr(str()),
+    animationIn: str(),
+    animationOut: str(),
+    captionLines: arr(timed, "ใส่เฉพาะเมื่ออยากเขียนซับเอง ถ้าว่างระบบใช้ transcript"),
+    maxCharsPerLine: num(),
+    soundId: str(),
+    volume: num(),
+    duck: bool(),
+    scale: num(),
+    focusX: num("0-100"),
+    focusY: num("0-100"),
+    emoji: str(),
+    effect: str(),
+    intensity: num(),
+  },
+  ["tool", "why", "timeRef", "assetId", "start", "end"],
+);
+
+export const EDIT_SCRIPT_SCHEMA = obj(
+  {
+    version: num(),
+    summary: str("สรุปสิ่งที่ตัดต่อ ภาษาไทย ให้ผู้ใช้อ่าน 2-4 ประโยค"),
+    aspectRatio: en(["9:16", "3:4", "1:1", "4:5", "16:9"]),
+    filterPreset: str(),
+    sourceVolume: num(),
+    segments: arr(
+      obj({
+        assetId: str(),
+        from: num("source seconds"),
+        to: num("source seconds"),
+        speed: num(),
+        transition: str(),
+        why: str(),
+      }),
+      "ลำดับช่วงที่เก็บไว้บนแทร็กหลัก (ช่วงที่ไม่อยู่ในนี้ = ถูกตัดออก)",
+    ),
+    ops: arr(OP_SCHEMA),
+    review: obj({ issues: arr(str()), fixes: arr(str()), warnings: arr(str()) }),
+  },
+  ["version", "summary", "aspectRatio", "filterPreset", "sourceVolume", "segments", "ops"],
+);
+
+/* ------------------------------------------------------------------ */
+/* LLM2 ↔ LLM_tool: Interactive Clarification before Final Planning   */
+/*   1) LLM2 Assess      → PlannerAssessment (what LLM2 needs to ask) */
+/*   2) LLM_tool #1 Ask  → ClarifyPayload (2-5 tap-to-choose cards)   */
+/*   3) LLM_tool #2 Synth→ UserPreferences (precise directives→LLM2)  */
+/* ------------------------------------------------------------------ */
+
+export interface PlannerAssessment {
+  videoInsightSummary: string;
+  needs: {
+    topic: string;
+    reason: string;
+    plannerQuestionGoal: string;
+    suggestedDefault: string;
+  }[];
+}
+
+export type ClarifyInputType = "choice" | "slider" | "toggle" | "multi";
+
+export interface ClarifyOption {
+  id: string;
+  label: string;
+  desc: string;
+  recommended: boolean;
+}
+
+export interface ClarifySliderZone {
+  min: number;
+  max: number;
+  label: string;
+  desc: string;
+  recommended: boolean;
+}
+
+export interface ClarifySliderConfig {
+  min: number;
+  max: number;
+  step: number;
+  defaultValue: number;
+  unit: string;
+  zones: ClarifySliderZone[];
+}
+
+export interface ClarifyQuestion {
+  id: string;
+  topic: string;
+  question: string;
+  hint: string;
+  inputType: ClarifyInputType;
+  /** Used for inputType "choice" | "toggle" | "multi" */
+  options?: ClarifyOption[];
+  /** Used for inputType "slider" */
+  slider?: ClarifySliderConfig;
+}
+
+export interface ClarifyPayload {
+  intro: string;
+  questions: ClarifyQuestion[];
+}
+
+export type ClarifyAnswers = Record<string, string[] | number>;
+
+export interface UserPreferences {
+  summaryForUser: string;
+  summaryForPlanner: string;
+  captionMode: "selective-focus" | "full-punchy" | "full-clean" | "none";
+  sfxIntensityPct: number;
+  sfxStyle: "none" | "subtle-smooth" | "balanced-kol" | "fun-energetic" | "extreme-viral";
+  textSfxSync: "none" | "key-headers" | "important-texts" | "almost-all-texts";
+  musicMode: "none" | "subtle-bed" | "upbeat";
+  pacingStyle: "natural" | "tight-kol" | "ultra-fast";
+  keepFunnyMoments: boolean;
+  directives: string[];
+}
+
+export const ASSESS_SCHEMA = obj({
+  videoInsightSummary: str("สรุปสั้นๆ 1-2 ประโยคภาษาไทยว่าเนื้อหาหลักในคลิปนี้คืออะไร (สินค้า โทน จุดเด่น) ห้ามใส่อีโมจิและห้ามพูดถึงขั้นตอนหลังบ้าน"),
+  needs: arr(
+    obj({
+      topic: str("หมวด เช่น captions, sfx, music, pacing, highlights"),
+      reason: str("ทำไมต้องรู้เรื่องนี้ก่อนวางแผนตัดคลิปนี้"),
+      plannerQuestionGoal: str("สิ่งที่อยากให้ llm_tool ไปถามผู้ใช้ให้ชัดเจน"),
+      suggestedInputType: en(
+        ["slider", "choice", "toggle", "multi"],
+        "ประเภท UX ที่เหมาะสุด: slider = ปรับระดับ/เปอร์เซ็นต์ต่อเนื่อง (เช่น SFX 0-100%), choice = เลือกสไตล์ 1 แบบ, toggle = ตัดสินใจ 2 ทาง ใช่/ไม่ใช่ หรือ เก็บ/ตัด, multi = เลือกหลายจุดที่อยากเน้น",
+      ),
+      suggestedDefault: str("ค่าเริ่มต้นที่มือโปรแนะนำสำหรับคลิปนี้"),
+    }),
+    "3-4 ประเด็นสำคัญที่สุดที่ส่งผลต่อผลลัพธ์ของคลิป (ต้องมีเรื่องรูปแบบข้อความ/ซับ และระดับเสียง SFX 0-100% แบบ slider เสมอถ้าผู้ใช้ยังไม่ได้ระบุชัด)",
+  ),
+});
+
+export const CLARIFY_SCHEMA = obj({
+  intro: str("ข้อความสั้นๆ 1 ประโยคชวนผู้ใช้ปรับแต่งสไตล์ (ห้ามใส่อีโมจิ)"),
+  questions: arr(
+    obj(
+      {
+        id: str("id สั้นๆ เช่น q_captions, q_sfx, q_music, q_keep_funny, q_focus"),
+        topic: str("captions | sfx | music | pacing | focus"),
+        question: str("คำถามภาษาไทยสั้น กระชับ อ่าน 2 วินาทีเข้าใจ (ห้ามใส่อีโมจิ)"),
+        hint: str("คำอธิบายสั้นๆ 1 บรรทัดว่าตัวเลือกนี้มีผลกับคลิปยังไง (ห้ามใส่อีโมจิ)"),
+        inputType: en(
+          ["choice", "slider", "toggle", "multi"],
+          "เลือกประเภทควบคุมให้เหมาะกับคำถาม: slider สำหรับระดับความเข้ม/% (ต้องใช้กับคำถาม SFX 0-100%!), toggle สำหรับ 2 ตัวเลือกเก็บ/ตัด หรือ ใส่/ไม่ใส่, multi สำหรับเลือกหลายจุดที่อยากเน้น, choice สำหรับเลือกสไตล์ 3-4 แบบ",
+        ),
+        options: arr(
+          obj({
+            id: str("id สั้นๆ ของตัวเลือก"),
+            label: str("ชื่อตัวเลือกสั้น กระชับ (ห้ามใส่อีโมจิ)"),
+            desc: str("คำอธิบายสั้นๆ เห็นภาพผลลัพธ์จริงทันที (ห้ามใส่อีโมจิ)"),
+            recommended: bool("true สำหรับตัวเลือกที่แนะนำ (choice/toggle แค่ 1 ข้อ, multi ได้ 1-2 ข้อ)"),
+          }),
+          "ใช้เมื่อ inputType เป็น choice (3-4 ข้อ ควรมีทั้งแนวน้อย แนะนำ และแบบจัดเต็ม), toggle (2 ข้อเท่านั้น), หรือ multi (3-5 ข้อ)",
+        ),
+        slider: obj({
+          min: num("ค่าต่ำสุด เช่น 0"),
+          max: num("ค่าสูงสุด เช่น 100"),
+          step: num("ช่วงก้าว เช่น 5"),
+          defaultValue: num("ค่าแนะนำเริ่มต้น เช่น 45"),
+          unit: str("หน่วย เช่น %"),
+          zones: arr(
+            obj({
+              min: num("จุดเริ่มช่วง เช่น 0, 10, 30, 60, 85"),
+              max: num("จุดจบช่วง เช่น 5, 25, 55, 80, 100"),
+              label: str("ชื่อระดับสั้นๆ เช่น ไม่ใส่เลย, น้อย ลื่นหู, กลางๆ กำลังดี, สนุก คึกคัก, จัดเต็มสุดโต่ง (ห้ามใส่อีโมจิ)"),
+              desc: str("คำอธิบายชัดเจนว่าที่ระดับนี้คลิปจะได้เสียง/การตัดแบบไหน เช่น ที่ 70% จะใส่เสียงตอนข้อความสำคัญขึ้นแทบทุกจุด (ห้ามใส่อีโมจิ)"),
+              recommended: bool("true แค่ 1 ช่วงที่แนะนำที่สุด"),
+            }),
+            "4-5 ช่วงเรียงจากน้อยไปมาก ครอบคลุมตั้งแต่ min ถึง max รวมระดับจัดเต็มสุดโต่งด้วย",
+          ),
+        }),
+      },
+      ["id", "topic", "question", "hint", "inputType"],
+    ),
+    "3-4 คำถามที่หลากหลายรูปแบบการตอบ (slider + choice + toggle/multi) ให้เหมาะกับคำถามแต่ละข้อ",
+  ),
+});
+
+export const SYNTHESIZE_SCHEMA = obj({
+  summaryForUser: str("สรุปคำตอบที่ผู้ใช้เลือก 1-2 ประโยคภาษาไทยที่เป็นธรรมชาติและสุภาพ (ห้ามใส่อีโมจิ)"),
+  summaryForPlanner: str("คำสั่งตัดต่อฉบับเข้มข้นสำหรับ LLM2 ที่รวมทุกคำตอบและค่าเปอร์เซ็นต์ของผู้ใช้เป็นข้อปฏิบัติชัดเจน"),
+  captionMode: en(["selective-focus", "full-punchy", "full-clean", "none"]),
+  sfxIntensityPct: num("ตัวเลข 0 ถึง 100 ตรงตามที่ผู้ใช้เลือกจาก slider หรือตัวเลือก"),
+  sfxStyle: en(["none", "subtle-smooth", "balanced-kol", "fun-energetic", "extreme-viral"]),
+  textSfxSync: en(
+    ["none", "key-headers", "important-texts", "almost-all-texts"],
+    "ระดับการซิงค์เสียงเอฟเฟกต์ตอนข้อความสำคัญขึ้นจอ: none (0%), key-headers (10-25%), important-texts (30-65%), almost-all-texts (70-100%)",
+  ),
+  musicMode: en(["none", "subtle-bed", "upbeat"]),
+  pacingStyle: en(["natural", "tight-kol", "ultra-fast"]),
+  keepFunnyMoments: bool(),
+  directives: arr(str("ข้อกำหนดเฉพาะที่ LLM2 และ LLM3 ต้องทำตาม 100% ห้ามฝ่าฝืน")),
+});
+
+/* ------------------------------------------------------------------ */
+/* Revise: fast, targeted edits on the current timeline (chat follow-ups) */
+/* ------------------------------------------------------------------ */
+
+export type ReviseTargetRole = "caption" | "title" | "cta" | "price" | "label" | "all-text" | "sfx" | "music" | "sticker" | "effect" | "video";
+
+/** fields an update/global patch may change — the model must list the ones it changes in `fields` */
+export const PATCH_FIELDS = [
+  "text", "start", "end", "x", "y", "scale", "rotation", "opacity", "size", "sizeMul", "color", "font", "weight", "background",
+  "strokeColor", "strokeWidth", "highlightColor", "highlights", "preset", "animationIn", "animationOut", "volume", "volumeMul",
+  "muted", "speed", "emoji", "effect", "intensity", "aspectRatio", "filterPreset",
+] as const;
+export type PatchField = (typeof PATCH_FIELDS)[number];
+
+export interface RevisePatch {
+  op: "update" | "delete" | "add" | "cut" | "global";
+  why: string;
+  /**
+   * What the model sends for update/global: one entry per changed field, values as text.
+   * (A flat object with ~30 optional keys made the model fill defaults everywhere, and with
+   * schema-ordered decoding it could not go back to `x`/`y` after writing `size`.)
+   * `normalizePatch` turns this into the flat fields below.
+   */
+  set?: { field: PatchField; value: string }[];
+  /** filled by normalizePatch: the only fields an update/global may change */
+  fields?: PatchField[];
+  /** update/delete: explicit clip ids from the timeline */
+  clipIds?: string[];
+  /** update/delete: every clip of this kind (e.g. all captions) */
+  targetRole?: ReviseTargetRole;
+  // ---- update fields (timeline seconds, positions in % of frame) ----
+  text?: string;
+  start?: number;
+  end?: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotation?: number;
+  opacity?: number;
+  size?: number;
+  sizeMul?: number;
+  color?: string;
+  font?: string;
+  weight?: number;
+  background?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  highlightColor?: string;
+  highlights?: string[];
+  preset?: string;
+  animationIn?: string;
+  animationOut?: string;
+  volume?: number;
+  volumeMul?: number;
+  muted?: boolean;
+  speed?: number;
+  emoji?: string;
+  effect?: string;
+  intensity?: number;
+  // ---- add: a tool op placed on the current timeline ----
+  add?: PlanOp;
+  // ---- global ----
+  aspectRatio?: CreativeBrief["aspectRatio"];
+  filterPreset?: string;
+}
+
+export interface ReviseResult {
+  action: "patch" | "replan";
+  reply: string;
+  patches: RevisePatch[];
+}
+
+export const REVISE_SCHEMA = obj(
+  {
+    action: en(["patch", "replan"], "patch = แก้เฉพาะจุดบนไทม์ไลน์เดิม, replan = ต้องวางแผนตัดใหม่ทั้งคลิป"),
+    reply: str("ตอบผู้ใช้สั้น ๆ ภาษาไทยว่าแก้อะไรไป (หรือจะทำอะไรถ้า replan)"),
+    patches: arr(
+      obj(
+        {
+          op: en(["update", "delete", "add", "cut", "global"]),
+          why: str(),
+          clipIds: arr(str(), "update/delete: id ของคลิปจากไทม์ไลน์"),
+          targetRole: en(["caption", "title", "cta", "price", "label", "all-text", "sfx", "music", "sticker", "effect", "video"], "update/delete: ทุกชิ้นประเภทนี้"),
+          set: arr(
+            obj({
+              field: en(PATCH_FIELDS),
+              value: str("ค่าใหม่เป็นข้อความ: ตัวเลขเขียนตัวเลขล้วน (x=50, size=64, sizeMul=0.8), สี #ffffff, true/false, highlights คั่นด้วย |"),
+            }),
+            "update/global: ใส่เฉพาะสิ่งที่เปลี่ยน ทีละฟิลด์ (ลำดับไหนก็ได้) · add/delete/cut ใส่ []",
+          ),
+          start: num("op cut เท่านั้น: วินาทีเริ่มบนไทม์ไลน์"),
+          end: num("op cut เท่านั้น: วินาทีจบบนไทม์ไลน์"),
+          add: OP_SCHEMA,
+        },
+        ["op", "why", "set"],
+      ),
+    ),
+  },
+  ["action", "reply", "patches"],
+);
