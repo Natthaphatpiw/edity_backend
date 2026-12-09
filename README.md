@@ -95,7 +95,7 @@ See `docs/ARCHITECTURE.md` for the checklist before production.
 
 The function runs in `sin1` (Singapore, next to a Supabase project there) with a 300-second limit. Set `FUNCTION_REGION` or `FUNCTION_MAX_DURATION` as build-time variables to change them.
 
-**Limit:** Vercel rejects request bodies over 4.5 MB, so `POST /v1/ai/upload` (multipart video) fails for real clips on Vercel. It works on Docker or any long-running Node host.
+**Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 
 ## Docker
 

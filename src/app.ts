@@ -49,7 +49,7 @@ export const app = new Hono<Env>()
         // web app origins allowed to call this API (CORS_ORIGINS, normalized)
         corsOrigins: ENV.corsOrigins,
         service: "edity-backend",
-        version: "0.2.2",
+        version: "0.3.0",
       },
       db ? 200 : 503,
     );

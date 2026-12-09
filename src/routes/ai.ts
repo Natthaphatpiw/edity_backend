@@ -54,7 +54,9 @@ import {
 import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
 import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
 import type { Env } from "../lib/auth";
-import { toResponse } from "../lib/http";
+import { str, toResponse } from "../lib/http";
+import { deleteBlob, openStagedClip } from "../lib/blob";
+import { settle, streamToGemini, type GeminiFile } from "../ai/files";
 import { compactMemory } from "./memory";
 
 /** styleReference comes from the request; creatorMemory is looked up from the session */
@@ -98,6 +100,12 @@ function normalizeQuestion(q: ClarifyQuestion): ClarifyQuestion | null {
   return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "choice", options: fixed };
 }
 
+/** a usable video MIME type: what the browser said, else guessed from the file name */
+function videoMime(name: string, given?: string | null): string {
+  if (given && given !== "application/octet-stream") return given;
+  return /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : "video/mp4";
+}
+
 const videoPart = (file: { uri: string; mimeType: string }, opts: { start?: number; end?: number; fps?: number }): Interactions.VideoContent => ({
   type: "video",
   uri: file.uri,
@@ -118,26 +126,54 @@ export const ai = new Hono<Env>()
     }),
   )
 
-  /** Uploads a video to the Gemini Files API once (kept 48h); later stages reference it by URI. */
+  /**
+   * Hands a video to the Gemini Files API once (kept 48h); later stages reference it by URI.
+   * - JSON `{ blobUrl, name, mimeType }`: a clip the browser staged in Vercel Blob (any size up
+   *   to the upload limit). Streamed to Gemini, then deleted from Blob.
+   * - multipart `file`: small clips (Vercel refuses request bodies over 4.5 MB).
+   * Answers once Gemini has the bytes; if it is still processing, `state` says so and the
+   * browser polls GET /files/:id.
+   */
   .post("/upload", async (c) => {
+    try {
+      if (!gemini()) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
+      let file: GeminiFile;
+      if ((c.req.header("content-type") || "").includes("application/json")) {
+        const body = (await c.req.json()) as { blobUrl?: string; name?: string; mimeType?: string };
+        const clip = await openStagedClip(String(body.blobUrl || ""));
+        try {
+          const name = str(body.name, 120) || "clip";
+          file = await streamToGemini(clip.body, clip.size, videoMime(name, body.mimeType || clip.contentType), name);
+        } finally {
+          await deleteBlob(clip.url);
+        }
+      } else {
+        const form = await c.req.formData();
+        const blob = form.get("file");
+        if (!(blob instanceof Blob)) throw new AIError("ไม่พบไฟล์", 400);
+        const name = (form.get("name") as string) || "clip";
+        const mimeType = videoMime(name, (form.get("mimeType") as string) || blob.type);
+        const f = await gemini()!.files.upload({ file: blob, config: { mimeType, displayName: name.slice(0, 120) } });
+        file = { name: f.name!, uri: f.uri!, mimeType: f.mimeType ?? mimeType, state: f.state ?? "PROCESSING" };
+      }
+      const f = await settle(file, 45_000);
+      return c.json({ name: f.name, uri: f.uri, mimeType: f.mimeType, state: f.state });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** processing state of an uploaded video (`files/<id>` on Gemini) */
+  .get("/files/:id", async (c) => {
     try {
       const client = gemini();
       if (!client) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
-      const form = await c.req.formData();
-      const file = form.get("file");
-      if (!(file instanceof Blob)) throw new AIError("ไม่พบไฟล์", 400);
-      const name = (form.get("name") as string) || "clip";
-      const inferred = /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : "video/mp4";
-      const rawMime = (form.get("mimeType") as string) || file.type || "";
-      const mimeType = rawMime && rawMime !== "application/octet-stream" ? rawMime : inferred;
-      let f = await client.files.upload({ file, config: { mimeType, displayName: name.slice(0, 120) } });
-      const deadline = Date.now() + 4 * 60_000;
-      while (f.state === "PROCESSING" && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 3000));
-        f = await client.files.get({ name: f.name! });
-      }
-      if (f.state !== "ACTIVE") throw new AIError(`ประมวลผลไฟล์ไม่สำเร็จ (${f.state})`, 502);
-      return c.json({ name: f.name, uri: f.uri, mimeType: f.mimeType ?? mimeType });
+      const id = c.req.param("id");
+      if (!/^[a-z0-9-]{1,64}$/i.test(id)) throw new AIError("รหัสไฟล์ไม่ถูกต้อง", 400);
+      const f = await client.files.get({ name: `files/${id}` }).catch(() => null);
+      if (!f?.uri) throw new AIError("ไม่พบไฟล์บน Gemini (ไฟล์อยู่ได้ 48 ชั่วโมง)", 404);
+      if (f.state === "FAILED") throw new AIError("Gemini ประมวลผลคลิปนี้ไม่ได้ ลองไฟล์ MP4 หรือ MOV", 422);
+      return c.json({ name: f.name, uri: f.uri, mimeType: f.mimeType, state: f.state });
     } catch (e) {
       return toResponse(e);
     }

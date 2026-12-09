@@ -2,7 +2,7 @@
 
 Base URL: `http://localhost:8787` in development.
 
-**Formats.** Request and response bodies are JSON, except `POST /v1/ai/upload`, which takes `multipart/form-data`. Errors come back as `{ "error": "<Thai message for the user>" }` with a 4xx or 5xx status.
+**Formats.** Request and response bodies are JSON. `POST /v1/ai/upload` also takes `multipart/form-data` for small clips. Errors come back as `{ "error": "<Thai message for the user>" }` with a 4xx or 5xx status.
 
 **Auth.** Send `Authorization: Bearer <token>` with a token from `POST /v1/auth/demo`. Routes marked 🔒 return 401 without it. All other routes work signed out; with a token they add per-user fields such as `saved` and `owned`.
 
@@ -18,7 +18,8 @@ Base URL: `http://localhost:8787` in development.
 | Method | Path | Body → Response |
 | --- | --- | --- |
 | GET | `/status` | → `{ configured, models: {stage: model} }` |
-| POST | `/upload` | multipart `file`, `name`, `mimeType` → `{ name, uri, mimeType }` (Gemini Files, kept 48h) |
+| POST | `/upload` | Hands a video to Gemini Files (kept 48h) → `{ name, uri, mimeType, state }`. Either JSON `{ blobUrl, name, mimeType }` for a clip staged in Blob under `${prefix}/ai/` (streamed to Gemini, then deleted from Blob), or multipart `file`, `name`, `mimeType` for clips under 4.5 MB. Waits up to 45 s for processing; if `state` is still `PROCESSING`, poll `/files/:id` |
+| GET | `/files/:id` | `{ name, uri, mimeType, state }` for `files/<id>`; use the file once `state` is `ACTIVE`. 422 when Gemini could not process it |
 | POST | `/refine` | `{ prompt, context, styleReference? }` → `{ brief, model }` |
 | POST | `/analyze` | `{ file, assetName, start, end, duration, silences, brief, fps? }` → `{ analysis, model }` |
 | POST | `/clarify` | `{ prompt, brief, understanding, styleReference? }` → `{ assessment, clarify: {intro, questions}, models }` |
@@ -91,9 +92,12 @@ Base URL: `http://localhost:8787` in development.
 
 ## File uploads: `/v1/uploads`
 
-Draft clips and images attached to an order go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route, the Bearer token in `headers`, and `clientPayload: JSON.stringify({ orderId })`.
+Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route and the Bearer token (if any) in `headers`. `clientPayload` says what the file is for:
+
+- `JSON.stringify({ orderId })`: a draft clip or image for an order (signed in)
+- `JSON.stringify({ kind: "ai" })`: a clip for the AI, then `POST /v1/ai/upload` with the resulting URL as `blobUrl` (guests allowed, like the AI routes)
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/status` | `{ ready, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set |
-| POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft` |
+| POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft`. With `{ kind: "ai" }`: pathname under `${prefix}/ai/`, video only, up to 500 MB, expires after 1 day |
