@@ -51,7 +51,7 @@ export class AIError extends Error {
   }
 }
 
-function parseJson<T>(text: string): T {
+export function parseJson<T>(text: string): T {
   const cleaned = text
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
@@ -68,6 +68,59 @@ const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODEL?.split("#")[0].trim()
 const cooldown = new Map<string, number>();
 const COOLDOWN_MS = 3 * 60_000;
 
+/** stage model first, then the fallbacks, without duplicates */
+export const modelChain = (stage: Stage) => [STAGES[stage].model, ...FALLBACK_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+
+/** one Gemini call that must return JSON matching `schema` */
+export type JsonCall = {
+  stage: Stage;
+  system: string;
+  input: Interactions.CreateModelInteractionParamsNonStreaming["input"];
+  schema: object;
+  tools?: Interactions.Tool[];
+};
+
+/** request body of POST /v1/interactions, shared by the SDK path and the queued (REST) path */
+export function interactionParams(call: JsonCall, model: string, tools: Interactions.Tool[] | undefined) {
+  return {
+    model,
+    system_instruction: call.system,
+    input: call.input,
+    ...(tools?.length ? { tools } : {}),
+    response_format: { type: "text" as const, mime_type: "application/json", schema: call.schema as Record<string, unknown> },
+    generation_config: { max_output_tokens: 65536, thinking_level: STAGES[call.stage].thinking },
+    store: false as const,
+  };
+}
+
+type RawStep = { type?: string; content?: { type?: string; text?: string }[] };
+/**
+ * The answer text of a raw interaction: the last run of text parts in the trailing
+ * model_output steps, skipping thoughts. Same rule as the SDK's `output_text`.
+ */
+export function outputText(interaction: { steps?: RawStep[] }): string {
+  const steps = interaction.steps ?? [];
+  const parts: string[] = [];
+  let collecting = false;
+  outer: for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step.type === "user_input") break;
+    if (step.type === "thought") continue;
+    if (step.type !== "model_output") {
+      if (collecting) break;
+      continue;
+    }
+    const content = step.content ?? [];
+    for (let j = content.length - 1; j >= 0; j--) {
+      if (content[j].type === "text") {
+        collecting = true;
+        parts.push(content[j].text ?? "");
+      } else if (collecting) break outer;
+    }
+  }
+  return parts.reverse().join("");
+}
+
 const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isOverload = (e: unknown) => /\b(503|429)\b|high demand|overloaded|RESOURCE_EXHAUSTED|UNAVAILABLE|try again later/i.test(msgOf(e));
 const isTimeout = (e: unknown) => (e instanceof Error && /Timeout/i.test(e.name)) || /timed out|ContinuationInterrupted/i.test(msgOf(e));
@@ -81,32 +134,18 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * - `tools` (e.g. google_search) are optional; a non-API failure with tools retries without them.
  * - Transient errors / malformed JSON are retried on the same model.
  */
-export async function runJson<T>(opts: {
-  stage: Stage;
-  system: string;
-  input: Interactions.CreateModelInteractionParamsNonStreaming["input"];
-  schema: object;
-  tools?: Interactions.Tool[];
-}): Promise<{ data: T; usage?: unknown; model: string }> {
+export async function runJson<T>(opts: JsonCall): Promise<{ data: T; usage?: unknown; model: string }> {
   const ai = gemini();
   if (!ai) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
-  const { model: primary, thinking, budgetMs } = STAGES[opts.stage];
+  const { budgetMs } = STAGES[opts.stage];
   const deadline = Date.now() + budgetMs;
-  const chain = [primary, ...FALLBACK_MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+  const chain = modelChain(opts.stage);
   const ready = chain.filter((m) => (cooldown.get(m) ?? 0) < Date.now());
   const left = () => deadline - Date.now();
 
   const call = (model: string, tools: Interactions.Tool[] | undefined, perCallMs: number) =>
     ai.interactions.create(
-      {
-        model,
-        system_instruction: opts.system,
-        input: opts.input,
-        ...(tools?.length ? { tools } : {}),
-        response_format: { type: "text", mime_type: "application/json", schema: opts.schema as Record<string, unknown> },
-        generation_config: { max_output_tokens: 65536, thinking_level: thinking },
-        store: false,
-      },
+      interactionParams(opts, model, tools),
       // SDK default = 4 retries honouring retry-after (~33s per 503). A 503 returns in <1s,
       // so fail fast and let this function pick the next model instead.
       { maxRetries: 0, timeout_ms: perCallMs },

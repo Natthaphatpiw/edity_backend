@@ -60,12 +60,13 @@ src/
   index.ts            long-running Node server (dev, start, Docker)
   vercel.ts           Vercel Function entry (bundled by scripts/build-vercel.mjs)
   env.ts              loads .env first
-  ai/                 Gemini client (fallbacks, cooldown, budgets) and prompts (backend-owned)
+  ai/                 Gemini client (fallbacks, cooldown, budgets), prompts (backend-owned),
+                      stages (shared by direct routes and jobs), queue (Upstash Workflow)
   routes/             ai, auth, memory, templates, market, uploads (Blob client tokens)
   db/                 Postgres client, table ↔ object mapping, seed data
   lib/                http errors, auth helpers, Vercel Blob helpers
 supabase/
-  schema.sql          tables, indexes, RLS lock-down (run in the Supabase SQL Editor)
+  schema.sql          tables (incl. ai_jobs), indexes, RLS lock-down (run in the Supabase SQL Editor)
   seed.sql            demo data (generated; run after schema.sql)
   README.md           setup steps for Supabase and Vercel Blob
   shared/             contracts synced from the web app; do not edit here
@@ -94,6 +95,8 @@ See `docs/ARCHITECTURE.md` for the checklist before production.
 3. Redeploy after changing variables, then open `/health`. It should show `"db": true`. `"dbConfigured": false` means `DATABASE_URL` is missing for that environment.
 
 The function runs in `sin1` (Singapore, next to a Supabase project there) with a 300-second limit. Set `FUNCTION_REGION` or `FUNCTION_MAX_DURATION` as build-time variables to change them.
+
+**AI job queue (optional).** Create a QStash project at [console.upstash.com](https://console.upstash.com) and add `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY` and `QSTASH_NEXT_SIGNING_KEY` to the Vercel project (and `QSTASH_URL` if the console shows a regional one). Run `supabase/schema.sql` again so the `ai_jobs` table exists, then redeploy; `/health` shows `"queue": true`. From then on each AI stage is a queued job and no function waits on Gemini (see `docs/ARCHITECTURE.md`). If the production URL sits behind Vercel Deployment Protection, QStash cannot reach `/v1/workflows/ai`; this project's production domain is public. Locally, `QSTASH_DEV=true` runs the same queue against a QStash dev server with no account.
 
 **Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 

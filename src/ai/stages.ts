@@ -1,0 +1,278 @@
+/**
+ * The AI stages, independent of how they are run. Each handler takes the request body and
+ * returns the response JSON. Gemini calls go through `deps.run`:
+ * - directly (`runJson`), when the API answers the request itself
+ * - as Upstash Workflow `context.call` steps, when the stage runs as a queued job (no function
+ *   waits on Gemini; see ai/queue.ts)
+ * Stage logic must stay deterministic around `deps.run` (no clocks or random values deciding
+ * which calls happen), because a workflow replays it on every step.
+ */
+import type { Interactions } from "@google/genai";
+import { AIError, type JsonCall } from "./gemini";
+import {
+  ANALYZE_SYSTEM,
+  ASSESS_SYSTEM,
+  CLARIFY_SYSTEM,
+  PLAN_SYSTEM,
+  REFINE_SYSTEM,
+  REVIEW_SYSTEM,
+  REVISE_SYSTEM,
+  STYLE_REF_SYSTEM,
+  SYNTHESIZE_SYSTEM,
+  TEMPLATE_SYSTEM,
+  analyzeInput,
+  assessInput,
+  clarifyInput,
+  planInput,
+  refineInput,
+  reviewInput,
+  reviseInput,
+  styleRefInput,
+  synthesizeInput,
+  templateInput,
+  type PersonalContext,
+} from "./prompts";
+import { patchProblems } from "./patch-check";
+import {
+  ASSESS_SCHEMA,
+  BRIEF_SCHEMA,
+  CHUNK_SCHEMA,
+  CLARIFY_SCHEMA,
+  EDIT_SCRIPT_SCHEMA,
+  REVISE_SCHEMA,
+  SYNTHESIZE_SCHEMA,
+  type ChunkAnalysis,
+  type ClarifyAnswers,
+  type ClarifyPayload,
+  type ClarifyQuestion,
+  type ClarifySliderConfig,
+  type CreativeBrief,
+  type EditScript,
+  type PlannerAssessment,
+  type ReviseResult,
+  type UserPreferences,
+} from "../shared/ai/contracts";
+import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
+import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
+import { compactMemory } from "../routes/memory";
+
+export type { JsonCall };
+export type Runner = <T>(call: JsonCall) => Promise<{ data: T; model: string }>;
+export type StageDeps = {
+  run: Runner;
+  /** the creator's memory etc. for prompts that personalize */
+  personal: (body: { styleReference?: unknown }) => Promise<PersonalContext>;
+  /** revise: whether there is time for one repair round */
+  canRepair: () => boolean;
+};
+
+/** styleReference comes from the request; creatorMemory is looked up for the signed-in user */
+export async function personalFor(userId: string | null | undefined, body: { styleReference?: unknown }): Promise<PersonalContext> {
+  return { styleReference: body.styleReference || undefined, creatorMemory: await compactMemory(userId ?? undefined) };
+}
+
+/* -------- clarify helpers (unchanged from the Next.js route) -------- */
+function normalizeSlider(s?: ClarifySliderConfig): ClarifySliderConfig | null {
+  if (!s || !Number.isFinite(s.min) || !Number.isFinite(s.max) || s.max <= s.min) return null;
+  const step = Number.isFinite(s.step) && s.step > 0 ? s.step : 5;
+  const zones = (s.zones ?? []).filter((z) => z && Number.isFinite(z.min) && Number.isFinite(z.max) && z.label).sort((a, b) => a.min - b.min);
+  if (zones.length < 2) return null;
+  const clamped = Math.max(s.min, Math.min(s.max, Number.isFinite(s.defaultValue) ? s.defaultValue : Math.round((s.min + s.max) / 2)));
+  const snapped = Math.round((clamped - s.min) / step) * step + s.min;
+  const hasRec = zones.some((z) => z.recommended);
+  return {
+    min: s.min,
+    max: s.max,
+    step,
+    defaultValue: Math.max(s.min, Math.min(s.max, snapped)),
+    unit: s.unit || "%",
+    zones: hasRec ? zones : zones.map((z) => ({ ...z, recommended: snapped >= z.min && snapped <= z.max })),
+  };
+}
+
+function normalizeQuestion(q: ClarifyQuestion): ClarifyQuestion | null {
+  if (!q || !q.question) return null;
+  if (q.inputType === "slider") {
+    const slider = normalizeSlider(q.slider);
+    if (slider) return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "slider", slider };
+  }
+  const opts = (q.options ?? []).filter((o) => o && o.id && o.label);
+  if (opts.length < 2) return null;
+  if (q.inputType === "toggle" && opts.length === 2) {
+    const fixed = opts.some((o) => o.recommended) ? opts : opts.map((o, i) => ({ ...o, recommended: i === 0 }));
+    return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "toggle", options: fixed };
+  }
+  if (q.inputType === "multi") return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "multi", options: opts };
+  const fixed = opts.some((o) => o.recommended) ? opts : opts.map((o, i) => ({ ...o, recommended: i === 0 }));
+  return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "choice", options: fixed };
+}
+
+const videoPart = (file: { uri: string; mimeType: string }, opts: { start?: number; end?: number; fps?: number }): Interactions.VideoContent => ({
+  type: "video",
+  uri: file.uri,
+  mime_type: file.mimeType as Interactions.VideoContent["mime_type"],
+  resolution: "medium",
+  processing: {
+    type: "static",
+    ...(opts.start !== undefined && opts.end !== undefined ? { start_offset: `${opts.start.toFixed(2)}s`, end_offset: `${opts.end.toFixed(2)}s` } : {}),
+    fps: Math.min(24, Math.max(0.5, opts.fps ?? 1.5)),
+  },
+});
+
+/* ---------------- stages ---------------- */
+
+type Body = Record<string, unknown>;
+type Handler = (body: Body, deps: StageDeps) => Promise<unknown>;
+
+const stages = {
+  /** LLM1 — prompt → CreativeBrief */
+  refine: async (b, { run, personal }) => {
+    const body = b as { prompt: string; context: unknown; styleReference?: unknown };
+    const { data, model } = await run<CreativeBrief>({
+      stage: "refine",
+      system: REFINE_SYSTEM,
+      input: refineInput(body.prompt, body.context, await personal(body)),
+      schema: BRIEF_SCHEMA,
+      tools: process.env.AI_DISABLE_SEARCH ? undefined : [{ type: "google_search" }],
+    });
+    return { brief: data, model };
+  },
+
+  /** LLM1.5 — watches one chunk of an uploaded video */
+  analyze: async (body, { run }) => {
+    const b = body as {
+      file: { uri: string; mimeType: string };
+      assetName: string;
+      start: number;
+      end: number;
+      duration: number;
+      silences: { start: number; end: number }[];
+      brief: unknown;
+      fps?: number;
+    };
+    const { data, model } = await run<ChunkAnalysis>({
+      stage: "analyze",
+      system: ANALYZE_SYSTEM,
+      // v1 Interactions: a multi-part prompt is ONE user_input step
+      input: [{ type: "user_input", content: [videoPart(b.file, b), { type: "text", text: analyzeInput(b) }] }],
+      schema: CHUNK_SCHEMA,
+    });
+    return { analysis: data, model };
+  },
+
+  /** LLM2 assess + LLM_tool question designer */
+  clarify: async (b, { run, personal }) => {
+    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown };
+    const ctx = await personal(body);
+    const assessed = await run<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
+    if (!assessed.data.needs?.length) {
+      return { assessment: assessed.data, clarify: { intro: "", questions: [] }, models: { assess: assessed.model } };
+    }
+    const designed = await run<ClarifyPayload>({
+      stage: "clarify",
+      system: CLARIFY_SYSTEM,
+      input: clarifyInput({ prompt: body.prompt, assessment: assessed.data, brief: body.brief, ...ctx }),
+      schema: CLARIFY_SCHEMA,
+    });
+    const questions = (designed.data.questions ?? [])
+      .map(normalizeQuestion)
+      .filter((q): q is ClarifyQuestion => !!q)
+      .slice(0, 5);
+    return { assessment: assessed.data, clarify: { intro: designed.data.intro, questions }, models: { assess: assessed.model, clarify: designed.model } };
+  },
+
+  /** LLM_tool #2 — answers → UserPreferences */
+  synthesize: async (b, { run }) => {
+    const body = b as { prompt: string; clarify: unknown; answers: ClarifyAnswers; extraNote?: string; videoSummary?: string };
+    const { data, model } = await run<UserPreferences>({ stage: "synthesize", system: SYNTHESIZE_SYSTEM, input: synthesizeInput(body), schema: SYNTHESIZE_SCHEMA });
+    return { preferences: data, model };
+  },
+
+  /** LLM2 — EditScript draft */
+  plan: async (b, { run, personal }) => {
+    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown };
+    const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
+    return { script: data, model };
+  },
+
+  /** LLM3 — QA'd EditScript */
+  review: async (b, { run, personal }) => {
+    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown };
+    const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
+    return { script: data, model };
+  },
+
+  /** chat follow-up: targeted patch or replan (+1 repair round when the patch doesn't match the reply) */
+  revise: async (b, { run, canRepair }) => {
+    const body = b as { request: string; timeline: unknown; brief?: unknown };
+    const first = await run<ReviseResult>({ stage: "revise", system: REVISE_SYSTEM, input: reviseInput(body), schema: REVISE_SCHEMA });
+    const problems = patchProblems(body.request, first.data);
+    if (!problems.length || !canRepair()) return { result: first.data, model: first.model };
+    try {
+      const fixed = await run<ReviseResult>({
+        stage: "revise",
+        system: REVISE_SYSTEM,
+        input: `${reviseInput(body)}
+
+คำตอบรอบก่อนของคุณ:
+${JSON.stringify(first.data)}
+
+ปัญหาที่ระบบตรวจเจอ (แก้ให้ครบ แล้วตอบ JSON ใหม่ทั้งชุด):
+${problems.map((p) => `- ${p}`).join("\n")}`,
+        schema: REVISE_SCHEMA,
+      });
+      const left = patchProblems(body.request, fixed.data);
+      const better = left.length < problems.length;
+      console.info(`[ai:revise] repair: ${problems.length} → ${left.length} problems`);
+      return { result: better ? fixed.data : first.data, model: better ? fixed.model : first.model };
+    } catch (e) {
+      if (isWorkflowSignal(e)) throw e;
+      return { result: first.data, model: first.model };
+    }
+  },
+
+  /** reads the creator's own edited clip and returns its StyleDNA */
+  "style-reference": async (body, { run }) => {
+    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; note?: string };
+    if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปตัวอย่าง", 400);
+    // long references: look at the first 3 minutes only (style is consistent; cost stays bounded)
+    const end = b.duration > 180 ? 180 : undefined;
+    const { data, model } = await run<StyleDNA>({
+      stage: "style",
+      system: STYLE_REF_SYSTEM,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            videoPart(b.file, { start: end ? 0 : undefined, end, fps: b.duration <= 90 ? 2 : 1 }),
+            { type: "text", text: styleRefInput({ name: b.name, duration: b.duration, note: b.note, start: end ? 0 : undefined, end }) },
+          ],
+        },
+      ],
+      schema: STYLE_DNA_SCHEMA,
+    });
+    const dna: StyleDNA = {
+      ...data,
+      audio: { ...data.audio, sfxIntensityPct: Math.max(0, Math.min(100, Math.round(data.audio.sfxIntensityPct))) },
+      pacing: { ...data.pacing, avgShotSeconds: Math.max(0.4, Math.min(30, data.pacing.avgShotSeconds || 2)) },
+      confidence: Math.max(0, Math.min(1, data.confidence ?? 0.5)),
+    };
+    return { dna, model };
+  },
+
+  /** prompt → template skeleton (no footage needed) */
+  template: async (body, { run }) => {
+    const b = body as { prompt: string; aspectRatio?: string; seconds?: number; base?: TemplateSpec };
+    if (!b.prompt?.trim()) throw new AIError("พิมพ์ไอเดียเทมเพลตก่อน", 400);
+    const { data, model } = await run<TemplateSpec>({ stage: "template", system: TEMPLATE_SYSTEM, input: templateInput(b), schema: TEMPLATE_SPEC_SCHEMA });
+    return { spec: normalizeTemplateSpec(data), model };
+  },
+} satisfies Record<string, Handler>;
+
+export type StageName = keyof typeof stages;
+export const STAGE_NAMES = Object.keys(stages) as StageName[];
+export const isStageName = (s: string): s is StageName => Object.hasOwn(stages, s);
+export const runStage = (name: StageName, body: Body, deps: StageDeps) => (stages[name] as Handler)(body, deps);
+
+/** Upstash Workflow ends a request by throwing from a step; such errors must never be swallowed */
+export const isWorkflowSignal = (e: unknown) => e instanceof Error && /^Workflow/.test(e.name);

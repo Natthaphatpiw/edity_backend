@@ -1,6 +1,6 @@
 {
   "name": "edity-backend",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Edity API: AI editing pipeline (Gemini), templates, KOL marketplace, demo auth and creator memory",
@@ -22,6 +22,7 @@
   "dependencies": {
     "@google/genai": "^3.8.0",
     "@hono/node-server": "^1.19.19",
+    "@upstash/workflow": "^1.6.0",
     "@vercel/blob": "^2.9.0",
     "hono": "^4.13.24",
     "postgres": "^3.4.11"

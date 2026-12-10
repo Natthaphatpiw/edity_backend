@@ -243,3 +243,19 @@ alter table public.reviews            enable row level security;
 alter table public.jobs               enable row level security;
 alter table public.proposals          enable row level security;
 alter table public.orders             enable row level security;
+
+-- ---------------------------------------------------------------- AI jobs (Upstash Workflow queue)
+-- One row per queued AI stage. The browser polls it; the API deletes rows older than a day.
+create table if not exists public.ai_jobs (
+  id            text primary key,
+  user_id       text references public.users (id) on delete cascade,
+  kind          text not null,
+  status        text not null default 'queued' check (status in ('queued', 'running', 'done', 'failed')),
+  result        jsonb,
+  error         text,
+  error_status  int,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now()
+);
+create index if not exists ai_jobs_created_idx on public.ai_jobs (created_at);
+alter table public.ai_jobs enable row level security;

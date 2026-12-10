@@ -6,6 +6,7 @@
  * A 500 MB clip never has to fit in memory or on disk.
  */
 import { AIError, gemini } from "./gemini";
+import { blobPath, deleteBlob, openStagedClip } from "../lib/blob";
 
 const UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files";
 /** a multiple of the 256 KiB granularity Gemini requires for every piece but the last */
@@ -128,4 +129,31 @@ export async function settle(file: GeminiFile, budgetMs: number): Promise<Gemini
   }
   if (f.state === "FAILED") throw new AIError("Gemini ประมวลผลคลิปนี้ไม่ได้ ลองไฟล์ MP4 หรือ MOV", 422);
   return f;
+}
+
+/** current state of a Gemini file; FAILED is returned, not thrown, so callers decide */
+export async function fileState(file: GeminiFile): Promise<GeminiFile> {
+  const client = gemini();
+  if (!client) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
+  return toFile(await client.files.get({ name: file.name }), file.mimeType);
+}
+
+/** a usable video MIME type: what the browser said, else guessed from the file name */
+export function videoMime(name: string, given?: string | null): string {
+  if (given && given !== "application/octet-stream") return given;
+  return /\.mov$/i.test(name) ? "video/quicktime" : /\.webm$/i.test(name) ? "video/webm" : "video/mp4";
+}
+
+/**
+ * Hands a clip the browser staged in Blob to Gemini: streams it in, then deletes the blob
+ * (whether or not Gemini took it; the browser uploads again on a retry).
+ */
+export async function handoffStagedClip(b: { blobUrl?: string; name?: string; mimeType?: string }): Promise<GeminiFile> {
+  const clip = await openStagedClip(String(b.blobUrl || ""));
+  try {
+    const name = (typeof b.name === "string" ? b.name.trim().slice(0, 120) : "") || "clip";
+    return await streamToGemini(clip.body, clip.size, videoMime(name, b.mimeType || clip.contentType), name);
+  } finally {
+    await deleteBlob(clip.url, blobPath("ai"));
+  }
 }

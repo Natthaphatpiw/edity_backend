@@ -11,13 +11,16 @@ Base URL: `http://localhost:8787` in development.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/` | `{ ok, service, health, docs }` |
-| GET | `/health` | `{ ok, db, dbConfigured, blob, corsOrigins, service, version }`; 503 with `db: false` when Supabase is unreachable |
+| GET | `/health` | `{ ok, db, dbConfigured, blob, corsOrigins, publicUrl, queue, service, version }`; 503 with `db: false` when Supabase is unreachable |
 
 ## AI pipeline: `/v1/ai`
 
 | Method | Path | Body → Response |
 | --- | --- | --- |
-| GET | `/status` | → `{ configured, models: {stage: model} }` |
+| GET | `/status` | → `{ configured, models: {stage: model}, queue, queueMaxBytes }`. `queue: true` means stages should go through `/jobs` |
+| POST | `/jobs` | `{ kind, body }` → 202 `{ id, status: "queued" }`. `kind` is a stage name below (its `body` is that stage's body) or `"upload"` (body `{ blobUrl, name, mimeType }`). 503 when the queue is off or QStash refused the job, 413 over `queueMaxBytes`: run the stage directly instead |
+| GET | `/jobs/:id` | `{ id, kind, status: queued\|running\|done\|failed, result?, error?, errorStatus? }`. `result` is what the direct route would have answered; `error`/`errorStatus` what it would have failed with. Jobs started signed in are visible only to that user; jobs are deleted after a day |
+| DELETE | `/jobs/:id` | Stops a job nobody waits for any more; it ends as `failed` with status 499 |
 | POST | `/upload` | Hands a video to Gemini Files (kept 48h) → `{ name, uri, mimeType, state }`. Either JSON `{ blobUrl, name, mimeType }` for a clip staged in Blob under `${prefix}/ai/` (streamed to Gemini, then deleted from Blob), or multipart `file`, `name`, `mimeType` for clips under 4.5 MB. Waits up to 45 s for processing; if `state` is still `PROCESSING`, poll `/files/:id` |
 | GET | `/files/:id` | `{ name, uri, mimeType, state }` for `files/<id>`; use the file once `state` is `ACTIVE`. 422 when Gemini could not process it |
 | POST | `/refine` | `{ prompt, context, styleReference? }` → `{ brief, model }` |
@@ -29,6 +32,8 @@ Base URL: `http://localhost:8787` in development.
 | POST | `/revise` | `{ request, timeline, brief? }` → `{ result, model }` |
 | POST | `/style-reference` | `{ file, name, duration, note? }` → `{ dna: StyleDNA, model }` |
 | POST | `/template` | `{ prompt, aspectRatio?, seconds?, base? }` → `{ spec: TemplateSpec, model }` |
+
+**Queued or direct.** Every stage route below also runs as a job (same body, same result). The web app uses jobs when `/status` says `queue: true`, so no request stays open while Gemini works. `POST /v1/workflows/ai` is the endpoint QStash calls for those jobs; it accepts only requests signed by QStash.
 
 **Personal context.** When a session token is present, `refine`, `clarify`, `plan` and `review` also receive the creator's memory, looked up server-side.
 

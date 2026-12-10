@@ -11,6 +11,7 @@ import { sql } from "./db/sql";
 import { session, type Env } from "./lib/auth";
 import { blobReady } from "./lib/blob";
 import { ai } from "./routes/ai";
+import { QUEUE_PATH, queueReady, workflow } from "./ai/queue";
 import { auth } from "./routes/auth";
 import { market } from "./routes/market";
 import { memory } from "./routes/memory";
@@ -51,13 +52,26 @@ export const app = new Hono<Env>()
         corsOrigins: ENV.corsOrigins,
         // where links to files in a private Blob store point (PUBLIC_URL or the Vercel production domain)
         publicUrl: ENV.publicUrl,
+        // AI jobs go through Upstash Workflow (QSTASH_* set); false = stages run directly
+        queue: queueReady(),
         service: "edity-backend",
-        version: "0.3.1",
+        version: "0.4.0",
       },
       db ? 200 : 503,
     );
   })
   .route("/v1/ai", ai)
+  // called by QStash only (requests are signature-checked); 503 while the queue is off
+  .post(QUEUE_PATH, async (c) => {
+    if (!queueReady()) return c.json({ error: "คิวงาน AI ยังไม่เปิด" }, 503);
+    const res = await workflow(c as never);
+    if (res.ok) return res;
+    // the SDK's error bodies carry a stack trace with server paths: keep only the message
+    const j = (await res.clone().json().catch(() => null)) as { message?: string } | null;
+    if (!j) return res;
+    const unsigned = /Failed to verify that the Workflow request comes from QStash/.test(j.message ?? "");
+    return c.json({ error: unsigned ? "ต้องเรียกผ่าน QStash เท่านั้น" : (j.message ?? "workflow error").split("\n")[0] }, unsigned ? 401 : (res.status as 500));
+  })
   .route("/v1/auth", auth)
   .route("/v1/me/memory", memory)
   .route("/v1/templates", templates)

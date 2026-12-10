@@ -11,7 +11,23 @@ The web app started as one Next.js project with `/api/ai/*` route handlers. We s
 The browser still does what it does best:
 
 - It decodes video, detects silence and renders exports with WebCodecs. The user's footage never leaves the device, except the copy sent to Gemini for analysis.
-- It runs the stage-by-stage pipeline (refine → analyze → clarify → plan → review → compile). Each stage is one HTTP call, so the UI can show progress and ask clarifying questions mid-run.
+- It runs the stage-by-stage pipeline (refine → analyze → clarify → plan → review → compile). Each stage is one call, so the UI can show progress and ask clarifying questions mid-run.
+
+## AI jobs on a queue
+
+A stage can take minutes (video analysis, planning). Run directly, a function sits waiting for Gemini the whole time and the browser keeps the request open; a slow answer can also run into the function's 300-second limit.
+
+With QStash configured (`src/ai/queue.ts`), a stage is a job instead:
+
+1. `POST /v1/ai/jobs` writes a row in `ai_jobs` and triggers an Upstash Workflow run. It answers in well under a second.
+2. QStash calls `POST /v1/workflows/ai` once per step. Steps that only touch our data (`context.run`: mark running, read the creator's memory, save the result) take milliseconds.
+3. Each Gemini request is a `context.call`: QStash sends it, waits for the answer, and calls back with it. No function runs in the meantime. Model fallbacks work as in `runJson`; when every model is busy, the job sleeps in QStash (free) and tries the chain again.
+4. Flow control (`AI_QUEUE_PARALLELISM`) caps how many Gemini calls run at once; the rest wait in QStash.
+5. The browser polls `GET /v1/ai/jobs/:id`, and cancels the job when the user cancels.
+
+The stage logic lives once in `src/ai/stages.ts` and takes the Gemini runner as a parameter, so the direct routes and the jobs cannot drift apart. Workflow code runs again from the top on every step, so the stage code must decide the same way every time: no clocks or random values between Gemini calls.
+
+The trade-offs: the Gemini API key travels to Upstash in the `context.call` headers (redacted in the Upstash console, along with prompt bodies); every step is a QStash message (a stage is about 5 messages, a full edit roughly 40 to 80); and a job carries its input in every message, so requests over `AI_QUEUE_MAX_BYTES` run directly. Moving off Vercel later does not change any of this: QStash only needs a public URL for `/v1/workflows/ai`.
 
 ## Shared contracts
 
@@ -51,7 +67,7 @@ Files go to Vercel Blob; rows keep only the URL.
 - **Public or private store.** Both work; the access mode comes from `BLOB_ACCESS` or one probe write per server start. A private store's URLs do not open in a browser, so `GET /v1/files/<pathname>` (`src/routes/files.ts`) streams those files with Range support. Covers there are public and CDN-cached. Order files need the signed link that `orderView` puts in place of the stored blob URL: HMAC over pathname and expiry, rounded to 12-hour windows so the link stays the same between polls.
 - **Template covers.** The web app sends a small data URL; the backend uploads it (`src/lib/blob.ts`) and stores the Blob URL, or the `/v1/files/` URL on a private store. A cover URL from the client is kept only if it is in that template's own folder. Replacing or deleting a template deletes the old blob, and deletes never leave the folder they were meant for.
 - **Draft clips attached to orders.** The browser uploads straight to Blob with `@vercel/blob/client`. `POST /v1/uploads` only checks that the user is a party to the order and issues a short-lived client token for `${BLOB_PREFIX}/orders/<orderId>/…`. Large files never pass through this server.
-- **Clips for the AI.** Same direct upload, under `${BLOB_PREFIX}/ai/`. `POST /v1/ai/upload` with `{ blobUrl }` checks the URL belongs to this store, streams it into a resumable Gemini upload 8 MB at a time (`src/ai/files.ts`), and deletes the blob. A 1-day expiry removes clips that never got that far. This is how clips over 4.5 MB get past Vercel's request limit.
+- **Clips for the AI.** Same direct upload, under `${BLOB_PREFIX}/ai/`. `POST /v1/ai/upload` with `{ blobUrl }` (or an `upload` job when the queue is on) checks the URL belongs to this store, streams it into a resumable Gemini upload 8 MB at a time (`src/ai/files.ts`), and deletes the blob. A 1-day expiry removes clips that never got that far. This is how clips over 4.5 MB get past Vercel's request limit.
 - **Reference clips for AI analysis** still go to the Gemini Files API (kept 48 hours) and are not stored by Edity.
 
 ## Marketplace rules
