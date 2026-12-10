@@ -107,17 +107,49 @@ function normalizeQuestion(q: ClarifyQuestion): ClarifyQuestion | null {
   return { id: q.id, topic: q.topic, question: q.question, hint: q.hint ?? "", inputType: "choice", options: fixed };
 }
 
-const videoPart = (file: { uri: string; mimeType: string }, opts: { start?: number; end?: number; fps?: number }): Interactions.VideoContent => ({
+const videoPart = (
+  file: { uri: string; mimeType: string },
+  opts: { start?: number; end?: number; fps?: number; resolution?: "low" | "medium" | "high" },
+): Interactions.VideoContent => ({
   type: "video",
   uri: file.uri,
   mime_type: file.mimeType as Interactions.VideoContent["mime_type"],
-  resolution: "medium",
+  resolution: opts.resolution ?? "medium",
   processing: {
     type: "static",
     ...(opts.start !== undefined && opts.end !== undefined ? { start_offset: `${opts.start.toFixed(2)}s`, end_offset: `${opts.end.toFixed(2)}s` } : {}),
     fps: Math.min(24, Math.max(0.5, opts.fps ?? 1.5)),
   },
 });
+
+/** the fixed question about illustrations (brief mode); its option ids are ImageLook values or "none" */
+function illustrationQuestion(prompt: string, aiImages: boolean): ClarifyQuestion {
+  const wants = /ภาพประกอบ|รูปประกอบ|ใส่ภาพ|ใส่รูป/.test(prompt || "");
+  const options = aiImages
+    ? [
+        { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด" },
+        { id: "photo-cutout", label: "ภาพจริงไดคัท", desc: "ภาพถ่ายตัดขอบขาวเหมือนสติกเกอร์ ขึ้นข้างข้อความ" },
+        { id: "cartoon", label: "การ์ตูน", desc: "ลายเส้นสดใส น่ารัก เป็นกันเอง" },
+        { id: "painting", label: "ภาพวาดสีน้ำ", desc: "นุ่ม ละมุน ดูมีงานคราฟต์" },
+        { id: "3d", label: "3D น่ารัก", desc: "เหมือนของเล่น เงาวาว สะดุดตา" },
+      ]
+    : [
+        { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด" },
+        { id: "realistic", label: "ภาพถ่ายจริง", desc: "ภาพของสิ่งที่พูดถึง จากคลังภาพที่ใช้ได้ฟรี" },
+        { id: "cartoon", label: "ภาพวาด การ์ตูน", desc: "ภาพวาดจากคลังภาพที่ใช้ได้ฟรี" },
+      ];
+  const rec = wants ? options[1].id : "none";
+  return {
+    id: "q_illustrations",
+    topic: "illustrations",
+    question: "ใส่ภาพประกอบของสิ่งที่พูดถึงไหม",
+    hint: aiImages
+      ? "เช่น พูดถึงราสป์เบอร์รี ก็ขึ้นภาพราสป์เบอร์รีข้างข้อความ AI จะวาดภาพตามแนวที่เลือก"
+      : "เช่น พูดถึงราสป์เบอร์รี ก็ขึ้นภาพราสป์เบอร์รีข้างข้อความ ถ้าอยากเลือกแนวภาพได้ตรงกว่า เปิดให้ AI วาดภาพได้ตอนเริ่มตัด",
+    inputType: "choice",
+    options: options.map((o) => ({ ...o, recommended: o.id === rec })),
+  };
+}
 
 /* ---------------- stages ---------------- */
 
@@ -162,11 +194,17 @@ const stages = {
 
   /** LLM2 assess + LLM_tool question designer */
   clarify: async (b, { run, personal }) => {
-    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown };
+    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown; askIllustrations?: boolean; aiImages?: boolean };
     const ctx = await personal(body);
     const assessed = await run<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
+    // brief mode: always ask about illustrations (a reference clip answers this itself)
+    const extra = body.askIllustrations && !body.styleReference ? [illustrationQuestion(body.prompt, !!body.aiImages)] : [];
     if (!assessed.data.needs?.length) {
-      return { assessment: assessed.data, clarify: { intro: "", questions: [] }, models: { assess: assessed.model } };
+      return {
+        assessment: assessed.data,
+        clarify: { intro: extra.length ? "ขอถามอีกข้อเดียวก่อนตัด" : "", questions: extra },
+        models: { assess: assessed.model },
+      };
     }
     const designed = await run<ClarifyPayload>({
       stage: "clarify",
@@ -176,9 +214,13 @@ const stages = {
     });
     const questions = (designed.data.questions ?? [])
       .map(normalizeQuestion)
-      .filter((q): q is ClarifyQuestion => !!q)
-      .slice(0, 5);
-    return { assessment: assessed.data, clarify: { intro: designed.data.intro, questions }, models: { assess: assessed.model, clarify: designed.model } };
+      .filter((q): q is ClarifyQuestion => !!q && q.topic !== "illustrations")
+      .slice(0, 4);
+    return {
+      assessment: assessed.data,
+      clarify: { intro: designed.data.intro, questions: [...questions, ...extra] },
+      models: { assess: assessed.model, clarify: designed.model },
+    };
   },
 
   /** LLM_tool #2 — answers → UserPreferences */
@@ -190,14 +232,14 @@ const stages = {
 
   /** LLM2 — EditScript draft */
   plan: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown };
+    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown; imageOptions?: { aiImages?: boolean } };
     const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
     return { script: data, model };
   },
 
   /** LLM3 — QA'd EditScript */
   review: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown };
+    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown; imageOptions?: { aiImages?: boolean } };
     const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
     return { script: data, model };
   },
@@ -244,7 +286,8 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
         {
           type: "user_input",
           content: [
-            videoPart(b.file, { start: end ? 0 : undefined, end, fps: b.duration <= 90 ? 2 : 1 }),
+            // text motion only shows between frames: watch short references densely and sharp
+            videoPart(b.file, { start: end ? 0 : undefined, end, fps: b.duration <= 75 ? 4 : b.duration <= 120 ? 3 : 1.5, resolution: b.duration <= 75 ? "high" : "medium" }),
             { type: "text", text: styleRefInput({ name: b.name, duration: b.duration, note: b.note, start: end ? 0 : undefined, end }) },
           ],
         },
@@ -256,6 +299,15 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
       audio: { ...data.audio, sfxIntensityPct: Math.max(0, Math.min(100, Math.round(data.audio.sfxIntensityPct))) },
       pacing: { ...data.pacing, avgShotSeconds: Math.max(0.4, Math.min(30, data.pacing.avgShotSeconds || 2)) },
       confidence: Math.max(0, Math.min(1, data.confidence ?? 0.5)),
+      observations: (data.observations ?? []).slice(0, 40),
+      textRoles: (data.textRoles ?? []).filter((r, i, a) => r?.role && a.findIndex((x) => x.role === r.role) === i),
+      illustrations: data.illustrations
+        ? {
+            ...data.illustrations,
+            perMinute: Math.max(0, Math.min(30, data.illustrations.perMinute || 0)),
+            holdSeconds: Math.max(0.5, Math.min(8, data.illustrations.holdSeconds || 1.5)),
+          }
+        : undefined,
     };
     return { dna, model };
   },

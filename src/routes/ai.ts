@@ -17,6 +17,8 @@ import { notFound, toResponse } from "../lib/http";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
+import { generateImage, providersReady, searchImage } from "../ai/images";
+import type { ImageLook, ImageProvider } from "../shared/ai/contracts";
 
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
@@ -51,8 +53,32 @@ const routes = new Hono<Env>()
       // true: send stages to POST /jobs. Inputs over queueMaxBytes still go direct.
       queue: queueReady(),
       queueMaxBytes: queueMaxBytes(),
+      // what the image tool can do here: free search always, AI pictures per provider key
+      images: providersReady(),
     }),
   )
+
+  /**
+   * The image tool: one picture for one plan op.
+   * `{ mode: "search", query, look }` → a free-to-use picture with its credit
+   * `{ mode: "generate", provider: "gemini"|"openai", prompt, look, aspect }` → an AI picture
+   * Answers `{ image: { data (base64), mimeType, width?, height?, transparent, whiteBackground?, credit } }`.
+   */
+  .post("/image", async (c) => {
+    try {
+      const b = (await c.req.json()) as { mode?: string; query?: string; prompt?: string; provider?: string; look?: string; aspect?: string };
+      const look = (b.look ?? "realistic") as ImageLook;
+      if (b.mode === "generate") {
+        const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
+        const image = await generateImage({ provider, subject: b.prompt ?? b.query ?? "", look, aspect: b.aspect ?? "1:1", userId: c.get("user")?.id });
+        return c.json({ image });
+      }
+      if (b.mode !== "search") throw new AIError("mode ต้องเป็น search หรือ generate", 400);
+      return c.json({ image: await searchImage({ query: b.query ?? "", look }) });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
 
   /**
    * Queues a stage (`kind` = a stage name) or the hand-off of a staged clip to Gemini

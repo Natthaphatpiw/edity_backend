@@ -51,6 +51,16 @@ When these conflict, the prompts resolve them in this order:
 3. memory;
 4. preset defaults.
 
+## Illustrations
+
+`POST /v1/ai/image` is the image tool's only server part (`src/ai/images.ts`). The browser calls it once per picture after the plan is reviewed, then stores the result as an ordinary image asset.
+
+- `{ mode: "search", query, look }` looks on Openverse (CC0, public domain and CC BY only), scoring results by how many query words their title and tags contain. When Openverse has no full match it tries Wikimedia Commons. Downloads must be https, not an IP or localhost, at most 8 MB, and an image content type. The answer includes the credit (title, creator, licence, page).
+- `{ mode: "generate", provider, prompt, look, aspect }` draws with Gemini (`GEMINI_IMAGE_MODEL`, transparent background) or OpenAI (`OPENAI_IMAGE_MODEL`, needs `OPENAI_API_KEY`). A refused prompt answers 422; a missing key 503. The browser then falls back to search.
+- `GET /v1/ai/status` reports `images: { search, gemini, openai }` so the app can grey out a provider without a key.
+
+There is no per-user quota yet; the browser caps one edit at 8 drawn pictures. Add a quota before turning AI pictures on for everyone.
+
 ## Data
 
 Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The backend connects with `DATABASE_URL` (Transaction pooler, port 6543) through `postgres.js` with prepared statements off, as the pooler requires.

@@ -21,13 +21,30 @@ export interface MediaAsset {
   width?: number;
   height?: number;
   hasAudio?: boolean;
-  source: "upload" | "library";
+  /** "placeholder" = an empty template slot waiting for the user's footage */
+  source: "upload" | "library" | "placeholder";
+  /** template slot this placeholder stands for */
+  slot?: { index: number; label: string; hint: string };
   /** library id for SFX / music, so plans can refer to it */
   libraryId?: string;
   /** small JPEG data URL used in the media bin */
   thumbnail?: string;
   /** set when the file has been uploaded to Gemini for analysis */
   gemini?: { uri: string; mimeType: string; name: string; uploadedAt: number };
+  /** pictures found by the image tool: where they came from and how to credit them */
+  credit?: ImageCredit;
+}
+
+export interface ImageCredit {
+  source: "openverse" | "wikimedia" | "gemini" | "openai";
+  title: string;
+  creator: string;
+  /** e.g. "CC BY 4.0", "CC0", or "AI-generated" */
+  license: string;
+  licenseUrl?: string;
+  pageUrl?: string;
+  /** what the AI was asked to draw, or what was searched for */
+  query?: string;
 }
 
 export interface Transform {
@@ -62,7 +79,25 @@ export type AnimationType =
   | "zoom-out"
   | "typewriter"
   | "bounce"
-  | "wipe";
+  | "wipe"
+  | "word-pop"
+  | "swing"
+  | "drop"
+  | "blur-in";
+
+/** a small movement that keeps going while the clip is on screen, so overlays never sit dead still */
+export type LoopMotionType = "none" | "float" | "sway" | "pulse" | "wiggle" | "spin";
+
+export interface LoopMotion {
+  type: LoopMotionType;
+  /** 0..1, how far it moves */
+  amount: number;
+  /** cycles per second */
+  speed: number;
+}
+
+/** how a picture overlay is framed */
+export type ImageFrame = "none" | "outline" | "shadow" | "torn" | "circle" | "polaroid";
 
 export interface ClipAnimation {
   type: AnimationType;
@@ -103,6 +138,10 @@ export interface TextStyle {
   letterSpacing: number;
   /** optional scale multiplier for lines after line 0 (e.g. 0.62 for Brand\nModel product header cards) */
   secondLineScale?: number;
+  /** a line under the last line, drawn in as the text arrives */
+  underline?: boolean;
+  /** bend single-line text along an arc: degrees of arc, + arches up, - dips down (0 = straight) */
+  arc?: number;
 }
 
 export type ClipType = "video" | "image" | "audio" | "text" | "sticker" | "effect";
@@ -152,6 +191,9 @@ export interface ImageClip extends ClipBase {
   animationIn?: ClipAnimation;
   animationOut?: ClipAnimation;
   zoom?: ZoomKey[];
+  /** overlay pictures only (not the main track) */
+  frame?: ImageFrame;
+  motion?: LoopMotion;
 }
 
 export interface AudioClip extends ClipBase, MediaClipFields {
@@ -174,6 +216,7 @@ export interface TextClip extends ClipBase {
   highlights?: string[];
   animationIn?: ClipAnimation;
   animationOut?: ClipAnimation;
+  motion?: LoopMotion;
 }
 
 export interface StickerClip extends ClipBase {
@@ -183,6 +226,7 @@ export interface StickerClip extends ClipBase {
   size: number; // px at 1080 ref
   animationIn?: ClipAnimation;
   animationOut?: ClipAnimation;
+  motion?: LoopMotion;
 }
 
 export type EffectKind = "flash" | "shake" | "zoom-pulse" | "vignette" | "blur" | "black-white" | "glow";

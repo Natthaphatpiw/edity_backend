@@ -3,7 +3,8 @@
  * Generated from the same presets/library the editor uses, so the AI can only
  * pick things that actually exist.
  */
-import { ANIMATION_LABELS, EFFECT_LABELS, FILTER_PRESETS, TEXT_PRESETS, TRANSITION_LABELS } from "../editor/presets";
+import { ANIMATION_LABELS, EFFECT_LABELS, FILTER_PRESETS, FRAME_LABELS, MOTION_LABELS, TEXT_PRESETS, TRANSITION_LABELS } from "../editor/presets";
+import { IMAGE_LOOKS } from "./contracts";
 import { FONT_META } from "../editor/font-meta";
 import { MUSIC_LIBRARY, sfxCatalogPromptJson } from "../library/catalog";
 
@@ -37,6 +38,11 @@ ${Object.entries(TEXT_PRESETS)
   .map(([k, p]) => `  - ${k}: ${p.label} — ${p.desc}`)
   .join("\n")}
 - position: top | upper | center | lower | bottom (หรือ custom + x,y เป็น %)
+- **ข้อความต้องมีชีวิต ไม่วางทื่อ ๆ:** เลือก animationIn ให้ตรงบทบาท (คำเด้ง letter-pop/word-pop/pop, หัวเรื่อง typewriter/tracking-in/slide-up, ป้ายโน้ต swing/pop/drop) และใส่ motion ให้ขยับเบา ๆ ตอนค้างบนจอ (คำเด้ง float/pulse, ป้ายโน้ต sway, CTA pulse) ยกเว้นซับและหัวข้อสินค้าหรูที่ควรนิ่ง
+- motion: ${Object.entries(MOTION_LABELS)
+  .map(([k, v]) => `${k}=${v}`)
+  .join(", ")}
+- underline: true = ขีดเส้นใต้บรรทัดสุดท้าย (ชื่อรุ่นสินค้าแบบนิตยสาร) · arc: โค้งข้อความบรรทัดเดียว 25–70 องศา (คำสั้นเหนือสินค้า/หัว)
 - rotation: องศาเอียง (-25 ถึง +25; ใส่ -10..+10 ให้คำเน้นเด้ง kinetic หรือป้ายโน้ตเอียงสไตล์ TikTok KOL)
 - ปรับได้: font, size (px บนเฟรมกว้าง 1080; เฮดไลน์ 70–96, คำเด้งสั้น 80–96, หัวข้อสินค้า 66–80, ป้ายโน้ต 40–48), color, background, highlights (คำที่เป็นสีเน้น เช่น เลขลำดับ "1"), animationIn/animationOut
 - ทริคระดับโปร:
@@ -90,7 +96,21 @@ ${MUSIC_LIBRARY.map((m) => `- ${m.id}: ${m.bpm} BPM, พลัง ${m.energy} �
 
 ## 7) sticker — อีโมจิ (emoji) เช่น 🔥 ✨ 💖 😱 👀 💯 🛒 👉 ✅ ❌ · size 100–260 · position/x,y
 
-## 8) effect — เลเยอร์เอฟเฟกต์ทับทั้งจอ
+## 8) image — ภาพประกอบ (ภาพไดคัท/ภาพวาดของสิ่งที่กำลังพูดถึง เช่น ผลไม้ ดอกไม้ ส่วนผสม วัตถุ อาหาร สถานที่)
+- **ใช้เฉพาะเมื่อ UserPreferences.illustrations.use = true หรือคลิปตัวอย่างมีภาพประกอบ** ถ้าไม่มีสองอย่างนี้ห้ามใส่ op image
+- ระบบหาภาพให้เอง: imageQuery = คำค้นภาษาอังกฤษ 1–3 คำ เป็นคำนามทั่วไปสิ่งเดียวที่หาเจอในคลังภาพฟรี (เช่น "raspberry", "pink peppercorn", "white rose flower", "vanilla pod") ห้ามใส่ชื่อแบรนด์ในคำค้น
+- imagePrompt = คำบรรยายภาษาอังกฤษสำหรับให้ AI วาด (ใช้เมื่อผู้ใช้อนุญาตให้ AI สร้างภาพ) บอกวัตถุ สี มุม แสง "isolated, no text"
+- imageSubject: product | ingredient | object | food | place | person | icon | scene · imageLook: ${Object.keys(IMAGE_LOOKS).join(" | ")}
+- frame: ${Object.entries(FRAME_LABELS)
+  .map(([k, v]) => `${k}=${v}`)
+  .join(", ")}
+- scale = สัดส่วนความกว้างจอ 0.2–0.5 (ปกติ 0.3) · position/x,y วางข้างข้อความหรือข้างสินค้า ห้ามทับหน้าคน (ดู faceRegion)
+- timing: start ตรงจังหวะที่พูดถึงสิ่งนั้น ค้าง 1.2–3 วิ · ถ้าพูดหลายอย่างติดกัน (เช่น โน้ตกลิ่น 3 ตัว) ให้ขึ้นทีละภาพห่าง 0.6–1 วิ วางเรียงกันคนละตำแหน่ง
+- animationIn: pop | drop | swing | zoom-in · motion: float หรือ sway เบา ๆ
+- จำนวน: density few = 1–3 ภาพทั้งคลิป, some = ทุกครั้งที่พูดสิ่งใหม่ที่เห็นภาพได้ (ไม่เกิน 8), many = ไม่เกิน 12
+- ไม่ต้องทำภาพตัวสินค้าที่อยู่ในฟุตเทจแล้ว เว้นแต่คลิปตัวอย่างทำแบบนั้น
+
+## 9) effect — เลเยอร์เอฟเฟกต์ทับทั้งจอ
 ${Object.entries(EFFECT_LABELS)
   .map(([k, v]) => `- ${k}: ${v}`)
   .join("\n")}

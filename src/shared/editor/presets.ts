@@ -179,6 +179,39 @@ export const ANIMATION_LABELS: Record<string, string> = {
   typewriter: "พิมพ์ทีละตัว",
   bounce: "เด้ง",
   wipe: "ปาด",
+  "word-pop": "เด้งทีละคำ",
+  swing: "แกว่งเข้า",
+  drop: "ตกลงมา",
+  "blur-in": "ชัดขึ้นจากเบลอ",
+};
+
+/** movement that keeps going while a text / sticker / picture is on screen */
+export const MOTION_LABELS: Record<string, string> = {
+  none: "นิ่ง",
+  float: "ลอยขึ้นลง",
+  sway: "โยกซ้ายขวา",
+  pulse: "ตุ้บ ๆ",
+  wiggle: "ดุ๊กดิ๊ก",
+  spin: "หมุนช้า ๆ",
+};
+
+/** default strength and speed per motion (amount 0..1, cycles per second) */
+export const MOTION_DEFAULTS: Record<string, { amount: number; speed: number }> = {
+  none: { amount: 0, speed: 0 },
+  float: { amount: 0.35, speed: 0.55 },
+  sway: { amount: 0.35, speed: 0.6 },
+  pulse: { amount: 0.3, speed: 1.1 },
+  wiggle: { amount: 0.4, speed: 2.2 },
+  spin: { amount: 0.3, speed: 0.12 },
+};
+
+export const FRAME_LABELS: Record<string, string> = {
+  none: "ไม่มีกรอบ",
+  outline: "ขอบขาวไดคัท",
+  shadow: "เงานุ่ม",
+  torn: "กระดาษฉีก",
+  circle: "วงกลม",
+  polaroid: "โพลารอยด์",
 };
 
 export const TRANSITION_LABELS: Record<string, string> = {

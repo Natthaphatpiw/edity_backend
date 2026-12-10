@@ -101,7 +101,34 @@ export interface AssetUnderstanding extends ChunkAnalysis {
 
 export type VideoUnderstanding = AssetUnderstanding[];
 
-export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect";
+export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect" | "image";
+
+/* ---------------- illustrations: the image tool ---------------- */
+export type ImageProvider = "gemini" | "openai";
+/** how an illustration should look (also what the user picks in the questions step) */
+export const IMAGE_LOOKS = {
+  "photo-cutout": "ภาพถ่ายจริงแบบไดคัท พื้นหลังโปร่ง เหมือนสติกเกอร์ตัดขอบ",
+  realistic: "ภาพสมจริงเต็มกรอบ",
+  cartoon: "การ์ตูนลายเส้นสดใส",
+  painting: "ภาพวาดสีน้ำ / สีไม้",
+  "3d": "3D น่ารัก แบบของเล่น",
+  "flat-icon": "ไอคอนแบนเรียบง่าย",
+} as const;
+export type ImageLook = keyof typeof IMAGE_LOOKS;
+export const IMAGE_FRAMES = ["none", "outline", "shadow", "torn", "circle", "polaroid"] as const;
+export const LOOP_MOTIONS = ["none", "float", "sway", "pulse", "wiggle", "spin"] as const;
+export const IMAGE_SUBJECTS = ["product", "ingredient", "object", "food", "place", "person", "icon", "scene"] as const;
+
+/** what the user chose about illustrations (questions step) or what the reference clip shows */
+export interface IllustrationPrefs {
+  use: boolean;
+  look: ImageLook;
+  frame: (typeof IMAGE_FRAMES)[number];
+  /** how often: few = 1-3 per clip, some = when a new thing is named, many = most talking points */
+  density: "few" | "some" | "many";
+  /** kinds of things to illustrate, e.g. ingredient, product */
+  subjects: string[];
+}
 
 export interface PlanOp {
   tool: OpTool;
@@ -134,6 +161,22 @@ export interface PlanOp {
   emoji?: string;
   effect?: string;
   intensity?: number;
+  /** text / sticker / image: movement that keeps going while it is on screen */
+  motion?: string;
+  /** text: a thin line under the last line */
+  underline?: boolean;
+  /** text: bend a single line along an arc, degrees (+ arches up) */
+  arc?: number;
+  // ---- image tool ----
+  /** short English search terms for a free-to-use photo, e.g. "raspberry fruit isolated" */
+  imageQuery?: string;
+  /** English description to draw when AI pictures are allowed */
+  imagePrompt?: string;
+  imageSubject?: string;
+  imageLook?: string;
+  frame?: string;
+  /** filled by the client after it found or made the picture (not by the model) */
+  imageAssetId?: string;
 }
 
 export interface PlanSegment {
@@ -247,7 +290,7 @@ export const CHUNK_SCHEMA = obj({
 
 export const OP_SCHEMA = obj(
   {
-    tool: en(["text", "captions", "sfx", "music", "zoom", "sticker", "effect"]),
+    tool: en(["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image"]),
     why: str("เหตุผลสั้น ๆ ภาษาไทย"),
     timeRef: en(["source", "timeline", "end"], "source = วินาทีในไฟล์ต้นฉบับ (ต้องใส่ assetId), timeline = วินาทีของคลิปที่ตัดเสร็จ, end = นับถอยหลังจากท้ายคลิป"),
     assetId: str(),
@@ -277,6 +320,14 @@ export const OP_SCHEMA = obj(
     emoji: str(),
     effect: str(),
     intensity: num(),
+    motion: en(LOOP_MOTIONS, "text/sticker/image: การขยับต่อเนื่องระหว่างอยู่บนจอ none=นิ่ง float=ลอยขึ้นลง sway=โยก pulse=ตุ้บ ๆ wiggle=ดุ๊กดิ๊ก spin=หมุนช้า"),
+    underline: bool("text: ขีดเส้นใต้บรรทัดสุดท้าย"),
+    arc: num("text: โค้งข้อความบรรทัดเดียวเป็นองศา +โค้งขึ้น -โค้งลง (0 = ตรง, ใช้ 25-70)"),
+    imageQuery: str("image: คำค้นภาษาอังกฤษ 1-3 คำ สิ่งเดียว สำหรับหาภาพที่ใช้ซ้ำได้ฟรี เช่น 'raspberry fruit', 'pink peppercorn'"),
+    imagePrompt: str("image: คำบรรยายภาพเป็นภาษาอังกฤษสำหรับให้ AI วาด (ใช้เมื่ออนุญาตให้ AI สร้างภาพ) บอกวัตถุ มุม แสง ไม่มีตัวหนังสือในภาพ"),
+    imageSubject: en(IMAGE_SUBJECTS, "image: สิ่งที่อยู่ในภาพ"),
+    imageLook: en(Object.keys(IMAGE_LOOKS), "image: แนวภาพ"),
+    frame: en(IMAGE_FRAMES, "image: กรอบ outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
   },
   ["tool", "why", "timeRef", "assetId", "start", "end"],
 );
@@ -378,7 +429,17 @@ export interface UserPreferences {
   pacingStyle: "natural" | "tight-kol" | "ultra-fast";
   keepFunnyMoments: boolean;
   directives: string[];
+  /** illustrations: only when the user said yes (questions step) or the reference clip uses them */
+  illustrations?: IllustrationPrefs;
 }
+
+export const ILLUSTRATION_SCHEMA = obj({
+  use: bool("ใส่ภาพประกอบไหม (false ถ้าผู้ใช้ไม่ได้เลือกให้ใส่)"),
+  look: en(Object.keys(IMAGE_LOOKS)),
+  frame: en(IMAGE_FRAMES),
+  density: en(["few", "some", "many"], "few = 1-3 ภาพทั้งคลิป, some = ทุกครั้งที่พูดถึงสิ่งใหม่ที่เห็นภาพได้, many = เกือบทุกประเด็น"),
+  subjects: arr(str(), "สิ่งที่จะทำภาพประกอบ เช่น ingredient, product, food, place"),
+});
 
 export const ASSESS_SCHEMA = obj({
   videoInsightSummary: str("สรุปสั้นๆ 1-2 ประโยคภาษาไทยว่าเนื้อหาหลักในคลิปนี้คืออะไร (สินค้า โทน จุดเด่น) ห้ามใส่อีโมจิและห้ามพูดถึงขั้นตอนหลังบ้าน"),
@@ -457,6 +518,7 @@ export const SYNTHESIZE_SCHEMA = obj({
   pacingStyle: en(["natural", "tight-kol", "ultra-fast"]),
   keepFunnyMoments: bool(),
   directives: arr(str("ข้อกำหนดเฉพาะที่ LLM2 และ LLM3 ต้องทำตาม 100% ห้ามฝ่าฝืน")),
+  illustrations: ILLUSTRATION_SCHEMA,
 });
 
 /* ------------------------------------------------------------------ */
@@ -469,7 +531,7 @@ export type ReviseTargetRole = "caption" | "title" | "cta" | "price" | "label" |
 export const PATCH_FIELDS = [
   "text", "start", "end", "x", "y", "scale", "rotation", "opacity", "size", "sizeMul", "color", "font", "weight", "background",
   "strokeColor", "strokeWidth", "highlightColor", "highlights", "preset", "animationIn", "animationOut", "volume", "volumeMul",
-  "muted", "speed", "emoji", "effect", "intensity", "aspectRatio", "filterPreset",
+  "muted", "speed", "emoji", "effect", "intensity", "aspectRatio", "filterPreset", "motion", "underline", "arc", "frame",
 ] as const;
 export type PatchField = (typeof PATCH_FIELDS)[number];
 
@@ -518,6 +580,10 @@ export interface RevisePatch {
   emoji?: string;
   effect?: string;
   intensity?: number;
+  motion?: string;
+  underline?: boolean;
+  arc?: number;
+  frame?: string;
   // ---- add: a tool op placed on the current timeline ----
   add?: PlanOp;
   // ---- global ----
