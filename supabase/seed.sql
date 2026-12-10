@@ -5,8 +5,8 @@
 
 begin;
 -- users: 1 rows
-insert into public.users (id, name, email, role, creator_id, demo, created_at) values
-  ('usr_edity', 'ทีม Edity', 'team@edity.local', 'brand', null, true, '2024-12-31T02:00:00.000Z'::timestamptz)
+insert into public.users (id, name, email, role, creator_id, demo, created_at, email_verified, image, status, credits) values
+  ('usr_edity', 'ทีม Edity', 'team@edity.local', 'brand', null, true, '2024-12-31T02:00:00.000Z'::timestamptz, false, null, 'standard', 0)
 on conflict do nothing;
 
 -- creators: 11 rows

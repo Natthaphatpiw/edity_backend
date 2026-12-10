@@ -5,6 +5,8 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** machine-readable reason the web app acts on: "signin" (sign in first), "credits" (out of credits), "suspended" (AI paused for this account) */
+    public code?: string,
   ) {
     super(message);
   }
@@ -19,7 +21,8 @@ export function toResponse(e: unknown): Response {
   const status = e instanceof HttpError || e instanceof AIError ? e.status : 500;
   const message = e instanceof Error ? e.message : String(e);
   if (status >= 500) console.error("[api]", message);
-  return Response.json({ error: status >= 500 && !(e instanceof AIError) ? "เซิร์ฟเวอร์ขัดข้อง ลองใหม่อีกครั้ง" : message }, { status });
+  const code = e instanceof HttpError ? e.code : undefined;
+  return Response.json({ error: status >= 500 && !(e instanceof AIError) ? "เซิร์ฟเวอร์ขัดข้อง ลองใหม่อีกครั้ง" : message, ...(code ? { code } : {}) }, { status });
 }
 
 export const now = () => new Date().toISOString();

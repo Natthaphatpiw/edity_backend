@@ -23,7 +23,10 @@ const TABLES_IN_DELETE_ORDER = [
   "templates",
   "style_profiles",
   "creator_memory",
-  "sessions",
+  "auth_sessions",
+  "auth_accounts",
+  "auth_verifications",
+  "credit_ledger",
   "creators",
   "users",
 ];

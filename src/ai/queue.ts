@@ -28,12 +28,13 @@ import { HttpError } from "../lib/http";
 import { AIError, interactionParams, modelChain, outputText, parseJson, type JsonCall } from "./gemini";
 import { handoffStagedClip } from "./files";
 import { StepFailure, isStageName, isWorkflowSignal, personalFor, runStage, type StageDeps, type StageName } from "./stages";
+import { Meter, charge } from "../lib/credits";
 
 export const QUEUE_PATH = "/v1/workflows/ai";
 const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions";
 
 export type JobKind = StageName | "upload";
-type JobPayload = { jobId: string; kind: JobKind; body: Record<string, unknown>; userId: string | null };
+type JobPayload = { jobId: string; kind: JobKind; body: Record<string, unknown>; userId: string | null; runId?: string | null };
 export type JobView = { id: string; kind: string; status: "queued" | "running" | "done" | "failed"; result?: unknown; error?: string; errorStatus?: number };
 
 const flag = (v: string | undefined) => /^(1|true|on|yes)$/i.test((v ?? "").trim());
@@ -89,20 +90,20 @@ async function setRunning(id: string) {
 }
 
 /** the first outcome wins: a job that is already done or failed stays that way */
-async function finish(id: string, out: { result: unknown } | { error: string; status: number }) {
-  if ("result" in out) {
-    await sql`update ai_jobs set status = 'done', result = ${sql.json(out.result as never)}, updated_at = now()
-              where id = ${id} and status in ('queued', 'running')`;
-  } else {
-    await sql`update ai_jobs set status = 'failed', error = ${out.error.slice(0, 500)}, error_status = ${out.status}, updated_at = now()
-              where id = ${id} and status in ('queued', 'running')`;
-  }
+async function finish(id: string, out: { result: unknown } | { error: string; status: number }): Promise<boolean> {
+  const rows =
+    "result" in out
+      ? await sql`update ai_jobs set status = 'done', result = ${sql.json(out.result as never)}, updated_at = now()
+                  where id = ${id} and status in ('queued', 'running') returning id`
+      : await sql`update ai_jobs set status = 'failed', error = ${out.error.slice(0, 500)}, error_status = ${out.status}, updated_at = now()
+                  where id = ${id} and status in ('queued', 'running') returning id`;
+  return rows.length > 0;
 }
 
 /* ---------------------------------------------------------------- submit / cancel */
 
 /** saves the job and hands it to QStash; returns the id the browser polls */
-export async function enqueue(kind: JobKind, body: Record<string, unknown>, userId: string | null): Promise<string> {
+export async function enqueue(kind: JobKind, body: Record<string, unknown>, userId: string | null, editRunId?: string): Promise<string> {
   const jobId = `job_${randomBytes(18).toString("base64url")}`;
   try {
     await sql`insert into ai_jobs (id, user_id, kind) values (${jobId}, ${userId}, ${kind})`;
@@ -120,7 +121,7 @@ export async function enqueue(kind: JobKind, body: Record<string, unknown>, user
     await qstash().trigger({
       url: ENV.publicUrl + QUEUE_PATH,
       workflowRunId: jobId,
-      body: { jobId, kind, body, userId } satisfies JobPayload,
+      body: { jobId, kind, body, userId, runId: editRunId ?? null } satisfies JobPayload,
       // deliveries to our endpoint that fail (500, timeout) are retried; then failureFunction runs
       retries: 3,
       label: kind,
@@ -159,8 +160,8 @@ async function step<T>(p: Promise<T>): Promise<T> {
 /* ---------------------------------------------------------------- Gemini through context.call */
 
 type RawStep = { type?: string; content?: { type?: string; text?: string }[] };
-type RawInteraction = { status?: string; continuation_token?: string; steps?: RawStep[]; error?: { message?: string } };
-type Attempt = { ok: true; text: string } | { ok: false; status: number; message: string };
+type RawInteraction = { status?: string; continuation_token?: string; steps?: RawStep[]; error?: { message?: string }; usage?: unknown };
+type Attempt = { ok: true; text: string; usage: unknown } | { ok: false; status: number; message: string };
 
 const errorText = (body: unknown) => {
   if (body && typeof body === "object") {
@@ -200,7 +201,8 @@ async function interact(context: WorkflowContext<JobPayload>, name: string, para
       continue;
     }
     if (it.status !== "completed") return { ok: false, status: 502, message: `จบด้วยสถานะ ${it.status ?? "ไม่ทราบ"}` };
-    return { ok: true, text: outputText({ steps }) };
+    // the last hop's usage: a continuation reports the interaction's running totals
+    return { ok: true, text: outputText({ steps }), usage: it.usage };
   }
   return { ok: false, status: 502, message: "คำตอบยาวเกินกำหนด" };
 }
@@ -213,7 +215,7 @@ const busy = (a: { status: number; message: string }) =>
  * with tools retries without them, a bad answer is asked again. Waiting is free here, so when
  * every model is busy it pauses (a QStash sleep, no function running) and tries the chain again.
  */
-function geminiRunner(context: WorkflowContext<JobPayload>): StageDeps["run"] {
+function geminiRunner(context: WorkflowContext<JobPayload>, meter: Meter): StageDeps["run"] {
   let n = 0;
   return async <T>(call: JsonCall) => {
     const key = process.env.GEMINI_API_KEY;
@@ -232,7 +234,11 @@ function geminiRunner(context: WorkflowContext<JobPayload>): StageDeps["run"] {
           const a = await interact(context, `${id}-r${round}-${model}-${attempt}`, interactionParams(call, model, tools), key);
           if (a.ok) {
             try {
-              return { data: parseJson<T>(a.text), model };
+              const data = parseJson<T>(a.text);
+              // every replay of the workflow walks the same steps, so by the last one the meter
+              // holds each answer exactly once
+              meter.add(model, a.usage);
+              return { data, model };
             } catch {
               last = { status: 502, message: `Gemini (${call.stage}) ตอบ JSON ไม่ถูกต้อง` };
               continue;
@@ -266,8 +272,9 @@ export const workflow = serve<JobPayload>(
     await context.run("start", () => setRunning(p.jobId));
 
     let personalCalls = 0;
+    const meter = new Meter();
     const deps: StageDeps = {
-      run: geminiRunner(context),
+      run: geminiRunner(context, meter),
       personal: (body) => step(context.run(`personal-${++personalCalls}`, () => personalFor(p.userId, body))),
       canRepair: () => true,
     };
@@ -308,7 +315,11 @@ export const workflow = serve<JobPayload>(
       });
       return;
     }
-    await context.run("done", () => finish(p.jobId, { result }));
+    await context.run("done", async () => {
+      // a cancelled job (the browser gave up) is not charged; `ref` keeps a retried step from charging twice
+      const won = await finish(p.jobId, { result });
+      if (won && p.userId && p.kind !== "upload") await charge(p.userId, { kind: p.kind, meter, runId: p.runId, ref: `job:${p.jobId}` });
+    });
   },
   {
     url: ENV.publicUrl + QUEUE_PATH,

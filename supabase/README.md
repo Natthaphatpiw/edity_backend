@@ -13,6 +13,19 @@ Backend เก็บข้อมูลทั้งหมดใน Supabase (Post
 
 > ถ้าตั้ง `DATABASE_URL` แล้ว จะใส่ข้อมูลตัวอย่างจากเครื่องด้วย `npm run db:seed` แทนการวาง `seed.sql` ก็ได้
 
+### อัปเกรดฐานข้อมูลที่มีอยู่แล้ว (ระบบสมาชิก + เครดิต, v0.5)
+
+ฐานข้อมูลที่สร้างไว้ก่อนมีระบบสมาชิกจริง ให้รัน [`migrations/2026-12-10-accounts-and-credits.sql`](migrations/2026-12-10-accounts-and-credits.sql) ใน **SQL Editor** หนึ่งครั้ง **ก่อน** deploy เว็บและ backend รุ่นใหม่ (รันซ้ำได้ ไม่ลบข้อมูลเดิม) จะได้คอลัมน์ใหม่ใน `users` (`status`, `credits`, …), ตารางของ Better Auth (`auth_sessions`, `auth_accounts`, `auth_verifications`, `auth_rate_limits`), `credit_ledger` และฟังก์ชัน `grant_credits`
+
+จัดการผู้ใช้ด้วยมือ (รายละเอียดใน [`../docs/CREDITS.md`](../docs/CREDITS.md)):
+
+```sql
+-- ให้ใช้ AI ฟรี ไม่หักเครดิต (กลับเป็นปกติ: 'standard', พักการใช้ AI: 'suspended')
+update users set status = 'trial' where email = 'someone@example.com';
+-- เติมเครดิต (คืนค่ายอดใหม่ และมีบรรทัดในประวัติของผู้ใช้)
+select public.grant_credits('someone@example.com', 300, 'เติมเครดิต 299 บาท');
+```
+
 ## 2. ต่อ backend เข้ากับฐานข้อมูล
 
 1. ใน Supabase กดปุ่ม **Connect** แถบบน → แท็บ **Connection string** → เลือก **Transaction pooler** (พอร์ต 6543)

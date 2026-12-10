@@ -5,8 +5,14 @@
 import type { StyleDNA } from "../ai/reference";
 import type { TemplateCategory, TemplateSpec } from "../ai/template-spec";
 
-/* ---------------- users & sessions (demo login for now) ---------------- */
+/* ---------------- users ---------------- */
 export type Role = "creator" | "brand";
+
+/**
+ * standard: pays for AI with credits · trial: uses the AI free · suspended: AI switched off.
+ * Set by hand in Supabase (users.status).
+ */
+export type UserStatus = "standard" | "trial" | "suspended";
 
 export interface User {
   id: string;
@@ -16,13 +22,40 @@ export interface User {
   /** creator profile id when role = creator */
   creatorId?: string;
   createdAt: string;
-  /** every account is a demo account until real auth ships */
-  demo: true;
+  /** a sample account from the seed data */
+  demo: boolean;
+  emailVerified: boolean;
+  /** profile picture (from Google, or uploaded) */
+  image?: string;
+  status: UserStatus;
+  /** whole credits left for AI work; can be a little below 0 right after a run that used the last of them */
+  credits: number;
 }
 
-export interface Session {
-  token: string;
-  user: User;
+/* ---------------- credits ---------------- */
+/** GET /v1/credits */
+export interface CreditSummary {
+  credits: number;
+  status: UserStatus;
+  /** trial accounts use the AI without credits */
+  free: boolean;
+  /** what typical work costs, in credits (measured averages, for "about N credits" hints) */
+  typical: { clip: number; clipWithReference: number; revise: number; image: number; template: number };
+  /** set when the request named a run: whole credits that run has used so far */
+  runSpent?: number;
+}
+
+/** one line of GET /v1/credits/history: a whole edit (many AI calls) or a single action */
+export interface CreditEntry {
+  id: string;
+  at: string;
+  /** "clip" | "revise" | "image" | "template" | "style" | "grant" | "other" */
+  what: string;
+  /** whole credits: negative = used, positive = added */
+  credits: number;
+  /** trial account: counted but not taken */
+  free: boolean;
+  note?: string;
 }
 
 /* ---------------- what the AI remembers about a creator ---------------- */

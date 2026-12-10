@@ -5,7 +5,7 @@ API for [Edity](https://github.com/Natthaphatpiw/edity). It covers four things:
 - the AI editing pipeline on Gemini;
 - the template store;
 - the KOL marketplace;
-- demo sign-in with creator memory.
+- accounts, AI credits and creator memory (sign-in itself is Better Auth in the web app).
 
 The Next.js web app calls this service directly. A mobile app can use the same endpoints later.
 
@@ -79,7 +79,7 @@ docs/
 
 The UI says so wherever these show up:
 
-- **Sign-in** is a demo: email only, with no password and no verification.
+- **Buying credits**: there is no payment yet. New accounts get free credits; more are granted by hand (`docs/CREDITS.md`).
 - **Payments** for templates and marketplace orders are simulated. No money moves.
 - **Seed creators, services and jobs** are sample profiles (`demo: true`). The buyer can play the creator's side on demo orders, so the whole flow can be tried alone.
 - **Disputes** are recorded, but nobody resolves them yet.

@@ -13,11 +13,20 @@ import { blobReady } from "./lib/blob";
 import { ai } from "./routes/ai";
 import { QUEUE_PATH, queueReady, workflow } from "./ai/queue";
 import { auth } from "./routes/auth";
+import { credits } from "./routes/credits";
+import { CREDITS_PER_USD, OVERDRAFT, SIGNUP_BONUS } from "./lib/pricing";
 import { market } from "./routes/market";
 import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
 import { files } from "./routes/files";
 import { uploads } from "./routes/uploads";
+
+/** whether the sign-in and credit tables exist (GET /health) */
+const tablesReady = () =>
+  sql`select to_regclass('public.auth_sessions') is not null and to_regclass('public.credit_ledger') is not null as ok`.then(
+    (r) => !!r[0]?.ok,
+    () => false,
+  );
 
 export const app = new Hono<Env>()
   .use("*", logger((m) => (m.includes("/health") ? undefined : console.log(m))))
@@ -25,7 +34,7 @@ export const app = new Hono<Env>()
     "*",
     cors({
       origin: (origin) => (originAllowed(origin) ? origin : null),
-      allowHeaders: ["Content-Type", "Authorization"],
+      allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run"],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
       maxAge: 600,
     }),
@@ -54,8 +63,11 @@ export const app = new Hono<Env>()
         publicUrl: ENV.publicUrl,
         // AI jobs go through Upstash Workflow (QSTASH_* set); false = stages run directly
         queue: queueReady(),
+        // real sign-in and credits need their tables (false = run supabase/schema.sql)
+        auth: db ? await tablesReady() : false,
+        credits: { perUsd: CREDITS_PER_USD, signupBonus: SIGNUP_BONUS, overdraft: OVERDRAFT },
         service: "edity-backend",
-        version: "0.4.0",
+        version: "0.5.0",
       },
       db ? 200 : 503,
     );
@@ -73,6 +85,7 @@ export const app = new Hono<Env>()
     return c.json({ error: unsigned ? "ต้องเรียกผ่าน QStash เท่านั้น" : (j.message ?? "workflow error").split("\n")[0] }, unsigned ? 401 : (res.status as 500));
   })
   .route("/v1/auth", auth)
+  .route("/v1/credits", credits)
   .route("/v1/me/memory", memory)
   .route("/v1/templates", templates)
   .route("/v1/market", market)

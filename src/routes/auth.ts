@@ -1,16 +1,17 @@
 /**
- * Demo sign-in: no password, no email verification. It exists so memory, orders and
- * templates have an owner. Replace with real auth (LINE / Google / email OTP) before launch;
- * the session token contract (Bearer token → user) stays the same.
+ * The signed-in account, as the app sees it.
+ *
+ * Signing in, signing up, passwords and Google all belong to Better Auth, which runs in the web
+ * app (etidy: /api/auth/*) and writes users / auth_sessions. This API reads the session token
+ * (lib/auth.ts) and owns what an account means in Edity: its role, creator profile and credits.
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, fromRow, insert, save, SESSIONS, USERS } from "../db/tables";
-import { bearer, requireUser, type Env } from "../lib/auth";
-import { bad, id, now, str, toResponse } from "../lib/http";
-import type { CreatorProfile, Role, Session, User } from "../shared/api/types";
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { byKey, CREATORS, insert, save, USERS } from "../db/tables";
+import { requireUser, type Env } from "../lib/auth";
+import { grantSignupBonus } from "../lib/credits";
+import { id, now, str, toResponse } from "../lib/http";
+import type { CreatorProfile, Role, User } from "../shared/api/types";
 
 /** a creator profile for a user who just became a creator, with a free handle */
 async function createCreatorFor(q: Q, user: User): Promise<CreatorProfile> {
@@ -45,36 +46,26 @@ async function createCreatorFor(q: Q, user: User): Promise<CreatorProfile> {
 }
 
 export const auth = new Hono<Env>()
-  .post("/demo", async (c) => {
-    try {
-      const b = (await c.req.json()) as { name?: string; email?: string; role?: Role };
-      const email = str(b.email, 120).toLowerCase();
-      if (!EMAIL.test(email)) throw bad("อีเมลไม่ถูกต้อง");
-      const role: Role = b.role === "brand" ? "brand" : "creator";
-      const session = await tx(async (q) => {
-        const fresh = { id: id("usr"), name: str(b.name, 60) || email.split("@")[0], email, role, demo: true };
-        await q`insert into users ${q(fresh)} on conflict (email) do nothing`;
-        const user = fromRow(USERS, (await q`select * from users where email = ${email} for update`)[0]);
-        if (user.id !== fresh.id) {
-          if (b.name) user.name = str(b.name, 60) || user.name;
-          user.role = role;
-        }
-        if (user.role === "creator" && !user.creatorId) await createCreatorFor(q, user);
-        await save(q, USERS, user);
-        const s: Session = { token: `edt_${crypto.randomUUID().replace(/-/g, "")}`, user };
-        await insert(q, SESSIONS, { token: s.token, userId: user.id, createdAt: now() });
-        return s;
-      });
-      return c.json(session);
-    } catch (e) {
-      return toResponse(e);
-    }
-  })
+  /**
+   * The account behind the token. The first call after sign-up also finishes setting the account
+   * up: a creator profile for creators, and the free credits once the email is verified.
+   */
   .get("/me", async (c) => {
     try {
-      const u = requireUser(c);
-      const creator = await byKey(sql, CREATORS, u.creatorId);
-      return c.json({ user: u, creator });
+      const me = requireUser(c);
+      let bonus = false;
+      if (me.emailVerified) bonus = await grantSignupBonus(me.id);
+      if (me.role === "creator" && !me.creatorId) {
+        await tx(async (q) => {
+          const u = (await byKey(q, USERS, me.id, true))!;
+          if (u.creatorId) return;
+          await createCreatorFor(q, u);
+          await q`update users set creator_id = ${u.creatorId ?? null} where id = ${u.id}`;
+        });
+      }
+      const user = (await byKey(sql, USERS, me.id))!;
+      const creator = await byKey(sql, CREATORS, user.creatorId);
+      return c.json({ user, creator, ...(bonus ? { welcomeCredits: user.credits } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -88,7 +79,8 @@ export const auth = new Hono<Env>()
         if (b.name) u.name = str(b.name, 60) || u.name;
         if (b.role === "brand" || b.role === "creator") u.role = b.role;
         if (u.role === "creator" && !u.creatorId) await createCreatorFor(q, u);
-        await save(q, USERS, u);
+        // only the columns this route owns: credits and status never pass through here
+        await q`update users set name = ${u.name}, role = ${u.role}, creator_id = ${u.creatorId ?? null}, updated_at = now() where id = ${u.id}`;
         const cr = await byKey(q, CREATORS, u.creatorId, true);
         if (cr) {
           cr.name = u.name;
@@ -101,15 +93,6 @@ export const auth = new Hono<Env>()
         return { user: u, creator: cr };
       });
       return c.json(out);
-    } catch (e) {
-      return toResponse(e);
-    }
-  })
-  .post("/logout", async (c) => {
-    try {
-      const token = bearer(c);
-      if (token) await sql`delete from sessions where token = ${token}`;
-      return c.json({ ok: true });
     } catch (e) {
       return toResponse(e);
     }

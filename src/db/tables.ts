@@ -40,22 +40,11 @@ export const USERS = table<User>("users", [
   ["creatorId", "creator_id", "text"],
   ["demo", "demo", "bool"],
   ["createdAt", "created_at", "ts"],
+  ["emailVerified", "email_verified", "bool"],
+  ["image", "image", "text"],
+  ["status", "status", "text"],
+  ["credits", "credits", "int"],
 ]);
-
-export interface SessionRow {
-  token: string;
-  userId: string;
-  createdAt: string;
-}
-export const SESSIONS = table<SessionRow>(
-  "sessions",
-  [
-    ["token", "token", "text"],
-    ["userId", "user_id", "text"],
-    ["createdAt", "created_at", "ts"],
-  ],
-  "token",
-);
 
 export type StyleRow = StyleProfile & { userId: string };
 export const STYLES = table<StyleRow>("style_profiles", [

@@ -1,9 +1,9 @@
 {
   "name": "edity-backend",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Edity API: AI editing pipeline (Gemini), templates, KOL marketplace, demo auth and creator memory",
+  "description": "Edity API: AI editing pipeline (Gemini), templates, KOL marketplace, accounts, credits and creator memory",
   "engines": {
     "node": ">=22"
   },

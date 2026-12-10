@@ -7,13 +7,18 @@
  *             the browser polls GET /v1/ai/jobs/:id (see ai/queue.ts)
  * GET /status says whether the queue is on.
  *
- * When the request carries a session token, the creator's memory is added to the
- * prompts server-side (the client never sends it).
+ * Every route except GET /status needs a signed-in user (401, code "signin") with credits left
+ * (402, code "credits"). A call that succeeds is priced from the tokens it used and taken from
+ * the account (lib/credits.ts); a failed call costs nothing. The web app sends X-Edity-Run so
+ * the calls of one edit are booked together. The creator's memory is added to the prompts
+ * server-side (the client never sends it).
  */
 import { Hono, type Context } from "hono";
 import { AIError, STAGES, gemini, runJson } from "../ai/gemini";
-import type { Env } from "../lib/auth";
-import { notFound, toResponse } from "../lib/http";
+import { requireUser, type Env } from "../lib/auth";
+import { HttpError, notFound, toResponse } from "../lib/http";
+import { Meter, allow, charge, runOf } from "../lib/credits";
+import { SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
@@ -23,29 +28,45 @@ import type { ImageLook, ImageProvider } from "../shared/ai/contracts";
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
   try {
+    const user = requireUser(c);
+    const runId = runOf(c);
+    await allow(user, runId);
     const body = (await c.req.json()) as Record<string, unknown>;
     const t0 = Date.now();
-    const userId = c.get("user")?.id;
+    const meter = new Meter();
     const result = await runStage(name, body, {
-      run: runJson,
-      personal: (b) => personalFor(userId, b),
+      run: async (call) => {
+        const r = await runJson(call);
+        meter.add(r.model, r.usage);
+        return r as never;
+      },
+      personal: (b) => personalFor(user.id, b),
       // one repair round for revise, if the first answer came back quickly enough
       canRepair: () => Date.now() - t0 <= 45_000,
     });
+    await charge(user.id, { kind: name, meter, runId });
     return c.json(result as object);
   } catch (e) {
     return toResponse(e);
   }
 };
 
-/** a job is visible to whoever started it (guests: whoever has the id) */
+/** a job is visible to whoever started it (jobs from before sign-in was required: whoever has the id) */
 async function ownJob(c: Context<Env>) {
   const job = await getJob(c.req.param("id") ?? "");
   if (!job || (job.userId && job.userId !== c.get("user")?.id)) throw notFound("งานนี้");
   return job;
 }
 
+/** AI costs money per call: only signed-in users, and GET /status (what's switched on) for anyone */
+const signedIn = async (c: Context<Env>, next: () => Promise<void>) => {
+  if (c.req.method === "OPTIONS" || (c.req.method === "GET" && c.req.path.endsWith("/status"))) return next();
+  if (!c.get("user")) return toResponse(new HttpError(401, "เข้าสู่ระบบก่อนใช้ AI", "signin"));
+  return next();
+};
+
 const routes = new Hono<Env>()
+  .use("*", signedIn)
   .get("/status", (c) =>
     c.json({
       configured: !!process.env.GEMINI_API_KEY,
@@ -55,6 +76,8 @@ const routes = new Hono<Env>()
       queueMaxBytes: queueMaxBytes(),
       // what the image tool can do here: free search always, AI pictures per provider key
       images: providersReady(),
+      // for "about N credits" hints and the sign-up offer (no account needed to read them)
+      credits: { signupBonus: SIGNUP_BONUS, typical: typicalCredits() },
     }),
   )
 
@@ -68,13 +91,23 @@ const routes = new Hono<Env>()
     try {
       const b = (await c.req.json()) as { mode?: string; query?: string; prompt?: string; provider?: string; look?: string; aspect?: string };
       const look = (b.look ?? "realistic") as ImageLook;
+      const user = requireUser(c);
+      const runId = runOf(c);
+      const meter = new Meter();
       if (b.mode === "generate") {
+        await allow(user, runId);
         const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
-        const image = await generateImage({ provider, subject: b.prompt ?? b.query ?? "", look, aspect: b.aspect ?? "1:1", userId: c.get("user")?.id });
+        const image = await generateImage({ provider, subject: b.prompt ?? b.query ?? "", look, aspect: b.aspect ?? "1:1", userId: user.id });
+        meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
+        await charge(user.id, { kind: "image", meter, runId });
         return c.json({ image });
       }
       if (b.mode !== "search") throw new AIError("mode ต้องเป็น search หรือ generate", 400);
-      return c.json({ image: await searchImage({ query: b.query ?? "", look }) });
+      // free-library pictures stay usable at 0 credits: the only cost is a few tokens to turn
+      // a Thai query into English, booked like any other use (a small fraction of a credit)
+      const image = await searchImage({ query: b.query ?? "", look, onUse: (model, usage) => meter.addContent(model, usage) });
+      await charge(user.id, { kind: "search", meter, runId });
+      return c.json({ image });
     } catch (e) {
       return toResponse(e);
     }
@@ -98,7 +131,10 @@ const routes = new Hono<Env>()
       const kind = typeof parsed.kind === "string" ? parsed.kind : "";
       if (kind !== "upload" && !isStageName(kind)) throw new AIError("ไม่รู้จักงานนี้", 400);
       if (!parsed.body || typeof parsed.body !== "object" || Array.isArray(parsed.body)) throw new AIError("ข้อมูลงานไม่ถูกต้อง", 400);
-      const id = await enqueue(kind as JobKind, parsed.body as Record<string, unknown>, c.get("user")?.id ?? null);
+      const user = requireUser(c);
+      const runId = runOf(c);
+      await allow(user, runId);
+      const id = await enqueue(kind as JobKind, parsed.body as Record<string, unknown>, user.id, runId);
       return c.json({ id, status: "queued" }, 202);
     } catch (e) {
       return toResponse(e);
@@ -138,6 +174,8 @@ const routes = new Hono<Env>()
   .post("/upload", async (c) => {
     try {
       if (!gemini()) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
+      // moving a clip to Gemini costs nothing itself, but only makes sense for an account that can use it
+      await allow(requireUser(c), runOf(c));
       let file: GeminiFile;
       if ((c.req.header("content-type") || "").includes("application/json")) {
         file = await handoffStagedClip((await c.req.json()) as { blobUrl?: string; name?: string; mimeType?: string });

@@ -767,7 +767,7 @@ export function seed() {
   }
 
   const users: User[] = [
-    { id: "usr_edity", name: "ทีม Edity", email: "team@edity.local", role: "brand", createdAt: ago(700), demo: true },
+    { id: "usr_edity", name: "ทีม Edity", email: "team@edity.local", role: "brand", createdAt: ago(700), demo: true, emailVerified: false, status: "standard", credits: 0 },
   ];
 
   return {

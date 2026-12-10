@@ -61,7 +61,24 @@ When these conflict, the prompts resolve them in this order:
 
 The questions step (`/v1/ai/clarify` with `askIllustrations`) appends fixed picture questions built in `illustrationQuestions` (`src/ai/stages.ts`): which look (or none), who makes the pictures (Gemini, OpenAI or the free library; only providers with a key, and only when the creator allowed AI pictures) and how often (few, some, many). Each look option carries a sample picture per source, so the browser can show Gemini's and OpenAI's own drawings of the same strawberry.
 
-There is no per-user quota yet and the route does not require sign-in. The browser caps one edit at 8 drawn pictures, but the editor's picture panel draws one picture per click. Require sign-in and add a quota before AI pictures are open to everyone.
+Like every AI route it needs a signed-in user with credits (see Accounts and credits below). A drawn picture is charged at its list price; a search costs only the few tokens of the query translation, and stays available with no credits left. The browser also caps one edit at 8 drawn pictures.
+
+## Accounts and credits
+
+**Sign-in** is Better Auth, running inside the web app (email and password, emailed 6-digit codes through Resend, Google). It writes `users`, `auth_sessions`, `auth_accounts` and `auth_verifications` in this database. This service never sees a password: the web app sends the session token as `Authorization: Bearer …`, and `src/lib/auth.ts` looks it up in `auth_sessions` on every request, so signing out or deleting the row cuts access at once. `users` is shared: Better Auth owns identity (name, email, picture, verified), this service owns `role`, `creator_id`, `status`, `credits`.
+
+**AI routes** (`/v1/ai/*` except `GET /status`, and `POST /v1/uploads`) need a session: 401 with `code: "signin"` otherwise.
+
+**Credits** replace the old daily limits (`src/lib/credits.ts`, `src/lib/pricing.ts`, full reasoning in `docs/CREDITS.md`):
+
+- Every Gemini call reports its token counts. A `Meter` adds them up per request or queued job, prices them at the model's list price, and `charge()` converts USD to credits at `CREDITS_PER_USD` and takes whole credits from `users.credits`. Fractions wait in `users.credit_carry`, so small calls add up fairly instead of rounding up each time.
+- Charging happens after the work succeeded. A failed call, a cancelled job or a retry of a queue step costs nothing (`credit_ledger.ref` is unique per job).
+- `allow()` runs before the work: `suspended` → 403, no credits → 402 `code: "credits"`. An edit that began with credits may run down to `-CREDITS_OVERDRAFT`, so the last credits never leave a half-made clip; the next edit needs a top-up.
+- `status = 'trial'` is never charged. The ledger still records what each call would have cost (`free = true`), so trial usage can be measured.
+- New accounts get `CREDITS_SIGNUP_BONUS` once, when the email is verified (`users.signup_bonus_at`).
+- `credit_ledger` is the audit trail: one row per charge or grant, with model, tokens and real USD cost. `select public.grant_credits('<email>', <n>, '<note>')` adds credits by hand until payments exist.
+
+`usage_counters` is still used, but only for send limits on sign-in emails (per address and per IP, kept by the web app).
 
 ## Data
 
@@ -72,7 +89,7 @@ Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The 
 - **Writes that read first** (order actions, proposals, saves, memory updates) run in one transaction and lock the row with `select … for update`, so two tabs cannot both apply a step.
 - **Row Level Security** is on for every table with no policies. Only the backend (the `postgres` role) can read or write. The Supabase anon key sees nothing.
 
-**Tables:** users, sessions; creator_memory, style_profiles; templates, saved_templates, template_purchases; creators, services, reviews; jobs, proposals, orders.
+**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters; creator_memory, style_profiles; templates, saved_templates, template_purchases; creators, services, reviews; jobs, proposals, orders.
 
 ## Files
 
@@ -102,12 +119,13 @@ The marketplace follows Fastwork's model, adapted for creator work:
 
 ## Before launch
 
-- [ ] Real auth: LINE Login, Google, or email OTP. Expire sessions, hash tokens at rest, and rate-limit sign-in.
+- [x] Real auth: Better Auth in the web app (email and password, email OTP, Google), sessions that expire, rate-limited sign-in.
+- [ ] Selling credits: a payment provider and a top-up page. Until then credits are granted by hand (`grant_credits`).
 - [x] Postgres (Supabase) and object storage (Vercel Blob) for covers and order files.
 - [ ] Versioned migrations (`supabase/migrations/`) once the schema starts changing; `schema.sql` only creates what is missing.
 - [ ] Payment provider (Omise or 2C2P, with PromptPay plus cards) and an escrow ledger. Payouts need KYC (Thai ID / bank book).
 - [ ] A dispute desk and admin tools.
 - [ ] Move the order sweep to a scheduled job.
-- [ ] Rate limits per user on the `/v1/ai/*` routes, plus usage metering for credit plans.
+- [x] Usage metering on the `/v1/ai/*` routes, charged as credits.
 - [ ] Moderation for published templates and job posts.
 - [ ] Shrink the CORS allow-list to production origins.

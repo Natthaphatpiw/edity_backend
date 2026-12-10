@@ -367,7 +367,10 @@ async function wikimedia(query: string, look: ImageLook): Promise<ImageResult | 
 }
 
 /** the free libraries are searched in English: a Thai query ("ราสป์เบอร์รีสด") becomes "fresh raspberry" */
-async function englishQuery(q: string): Promise<string> {
+type ContentUsage = { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
+type OnUse = (model: string, usage: ContentUsage | undefined) => void;
+
+async function englishQuery(q: string, onUse?: OnUse): Promise<string> {
   const key = process.env.GEMINI_API_KEY;
   if (!/[\u0E00-\u0E7F]/.test(q) || !key) return q;
   try {
@@ -389,7 +392,8 @@ async function englishQuery(q: string): Promise<string> {
       }),
       signal: AbortSignal.timeout(12_000),
     });
-    const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; usageMetadata?: ContentUsage };
+    if (r.ok) onUse?.(STAGES.refine.model, j.usageMetadata);
     const text = j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
     const out = text.replace(/["'`.\n]/g, " ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60);
     return /^[a-z0-9 -]{2,}$/.test(out) ? out : q;
@@ -398,9 +402,9 @@ async function englishQuery(q: string): Promise<string> {
   }
 }
 
-export async function searchImage(o: { query: string; look: ImageLook }): Promise<ImageResult> {
+export async function searchImage(o: { query: string; look: ImageLook; onUse?: OnUse }): Promise<ImageResult> {
   const asked = clean(o.query, 120);
-  const query = asked ? await englishQuery(asked) : "";
+  const query = asked ? await englishQuery(asked, o.onUse) : "";
   if (!query) throw new AIError("บอกก่อนว่าจะหาภาพอะไร", 400);
   const look: ImageLook = o.look in IMAGE_LOOKS ? o.look : "realistic";
   // long queries ("black leather luxury box") often match nothing: retry with shorter phrases

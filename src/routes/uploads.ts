@@ -29,6 +29,9 @@ export const uploads = new Hono<Env>()
   })
   .post("/", async (c) => {
     try {
+      // every upload belongs to a signed-in user; checked first (errors thrown inside
+      // onBeforeGenerateToken come back from the Blob SDK as a 500)
+      const u = requireUser(c);
       if (!blobReady()) throw new HttpError(503, "ยังไม่ได้ตั้งค่าที่เก็บไฟล์ แนบเป็นลิงก์แทนได้");
       const body = (await c.req.json()) as HandleUploadBody;
       if (body.type !== "blob.generate-client-token") throw bad("คำขอไม่ถูกต้อง");
@@ -46,10 +49,9 @@ export const uploads = new Hono<Env>()
               maximumSizeInBytes: MAX_BYTES,
               addRandomSuffix: true,
               ttlDays: 1,
-              tokenPayload: JSON.stringify({ userId: c.get("user")?.id ?? null, kind }),
+              tokenPayload: JSON.stringify({ userId: u.id, kind }),
             };
           }
-          const u = requireUser(c);
           if (!orderId) throw bad("ไม่ระบุออเดอร์");
           // buyer, the creator who owns the profile, or the buyer playing a demo creator
           const [ok] = await sql`
