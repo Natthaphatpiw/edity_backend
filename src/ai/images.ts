@@ -10,7 +10,7 @@
  * Pictures come back inline as base64 (≈1–2 MB); the browser keeps them like an uploaded file.
  */
 import { createHash } from "node:crypto";
-import { AIError } from "./gemini";
+import { AIError, STAGES } from "./gemini";
 import { IMAGE_LOOKS, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
 import type { ImageCredit } from "../shared/editor/types";
 
@@ -156,7 +156,7 @@ export async function generateImage(o: {
   const out = o.provider === "openai" ? await openaiImage(prompt, o.aspect, transparent, o.userId) : await geminiImage(prompt, o.aspect, transparent);
   return {
     ...out,
-    credit: { source: o.provider === "openai" ? "openai" : "gemini", title: subject.slice(0, 120), creator: o.provider === "openai" ? "OpenAI" : "Google Gemini", license: "AI-generated", query: subject },
+    credit: { source: o.provider === "openai" ? "openai" : "gemini", title: subject.slice(0, 120), creator: o.provider === "openai" ? "OpenAI" : "Google Gemini", license: "AI-generated", query: subject, look },
   };
 }
 
@@ -206,6 +206,21 @@ function relevance(query: string, text: string) {
   return want.filter((w) => have.has(w.replace(/s$/, ""))).length / want.length;
 }
 
+const stem = (w: string) => w.replace(/(es|s)$/, "");
+/**
+ * Is the title *about* the query? Its main noun is the last word before "of/in/with…"
+ * ("Fresh Lychees" yes; "Lychee Martini", "Rose garden" no: a drink and a garden).
+ */
+function headMatch(query: string, title: string) {
+  const main = title.toLowerCase().split(/\s(?:of|in|on|with|at|from|by|and|for)\s|[-,(|:–]/)[0];
+  const words = tokens(main).filter((w) => !/^\d+$/.test(w));
+  if (!words.length) return 0;
+  const head = stem(words[words.length - 1]);
+  const want = tokens(query).map(stem);
+  if (want.includes(head)) return 0.06;
+  return words.length > 1 ? -0.07 : 0;
+}
+
 /** small penalty for titles about something more than the query (a jam, a microscope slide, a map) */
 const ODD = /microscop|diagram|map|logo|chart|poster|label|packag|recipe|menu|screenshot/i;
 function offTopic(query: string, title: string) {
@@ -228,16 +243,33 @@ type OpenverseHit = {
 };
 
 /** best Openverse matches, scored by how many query words the title and tags contain */
-async function openverseHits(query: string, look: ImageLook): Promise<{ hit: OpenverseHit; score: number }[]> {
-  const qs = new URLSearchParams({ q: query, license: "cc0,pdm,by", page_size: "20", mature: "false" });
-  if (look === "cartoon" || look === "flat-icon") qs.set("category", "illustration");
-  else if (look === "realistic" || look === "photo-cutout") qs.set("category", "photograph");
-  const r = await fetch(`https://api.openverse.org/v1/images/?${qs}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(12_000) });
-  if (!r.ok) return [];
-  const j = (await r.json()) as { results?: OpenverseHit[] };
-  return (j.results ?? [])
-    .filter((x) => (x.width ?? 0) >= 400 && (x.height ?? 0) >= 400 && !/svg|tif/i.test(x.filetype ?? ""))
-    .map((hit, i) => ({ hit, score: relevance(query, `${hit.title ?? ""} ${(hit.tags ?? []).map((t) => t.name).join(" ")}`) - i * 0.002 - offTopic(query, hit.title ?? "") }))
+async function openverseHits(query: string, look: ImageLook): Promise<{ hit: OpenverseHit; score: number; about: boolean }[]> {
+  // public-domain stock (StockSnap, rawpixel…) and CC BY (mostly Flickr) are asked for apart: in one
+  // 20-result page, Flickr's "Strawberry Fair" and "Strawberry Moon" crowd out actual strawberries
+  const page = async (license: string) => {
+    const qs = new URLSearchParams({ q: query, license, page_size: "20", mature: "false" });
+    if (look === "cartoon" || look === "flat-icon") qs.set("category", "illustration");
+    else if (look === "realistic" || look === "photo-cutout") qs.set("category", "photograph");
+    const r = await fetch(`https://api.openverse.org/v1/images/?${qs}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(12_000) });
+    if (!r.ok) return [];
+    return ((await r.json()) as { results?: OpenverseHit[] }).results ?? [];
+  };
+  const [free, by] = await Promise.all([page("cc0,pdm").catch(() => []), page("by").catch(() => [])]);
+  const seen = new Set<string>();
+  return [free, by]
+    .flatMap((list, l) => list.map((hit, i) => ({ hit, rank: i + l * 0.5 })))
+    .filter(({ hit: x }) => (x.width ?? 0) >= 400 && (x.height ?? 0) >= 400 && !/svg|tif/i.test(x.filetype ?? "") && !seen.has(x.url) && !!seen.add(x.url))
+    .map(({ hit, rank }) => {
+      const head = headMatch(query, hit.title ?? "");
+      const tagged = relevance(query, (hit.tags ?? []).map((t) => t.name).join(" ")) >= 0.99;
+      return {
+        hit,
+        score: relevance(query, `${hit.title ?? ""} ${(hit.tags ?? []).map((t) => t.name).join(" ")}`) - rank * 0.002 - offTopic(query, hit.title ?? "") + head,
+        // the picture is of the thing (title's main noun, or tagged with it), not merely named after it
+        // (a tag alone is not enough when the title names something else: "Strawberry Moon" is tagged "strawberry moon")
+        about: head > 0 || (tagged && head === 0),
+      };
+    })
     .sort((a, b) => b.score - a.score);
 }
 
@@ -269,13 +301,19 @@ async function openverseTake(query: string, hits: { hit: OpenverseHit }[]): Prom
 
 const stripHtml = (s: string) => s.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
-async function wikimedia(query: string): Promise<ImageResult | null> {
+/** Commons is full of paintings and engravings; a photo look should not get one */
+const WIKIMEDIA_EXCLUDE: Partial<Record<ImageLook, string>> = {
+  realistic: ' -painting -drawing -illustration -engraving -lithograph -poster -"oil on canvas"',
+  "photo-cutout": ' -painting -drawing -illustration -engraving -lithograph -poster -"oil on canvas"',
+};
+
+async function wikimedia(query: string, look: ImageLook): Promise<ImageResult | null> {
   const qs = new URLSearchParams({
     action: "query",
     format: "json",
     formatversion: "2",
     generator: "search",
-    gsrsearch: `${query} filetype:bitmap`,
+    gsrsearch: `${query} filetype:bitmap${WIKIMEDIA_EXCLUDE[look] ?? ""}`,
     gsrnamespace: "6",
     gsrlimit: "10",
     prop: "imageinfo",
@@ -297,7 +335,7 @@ async function wikimedia(query: string): Promise<ImageResult | null> {
   const pages = [...(j.query?.pages ?? [])]
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
     .filter((pg) => relevance(query, `${pg.title} ${pg.imageinfo?.[0]?.extmetadata?.ObjectName?.value ?? ""}`) >= 0.5)
-    .sort((a, b) => offTopic(query, a.title) - offTopic(query, b.title));
+    .sort((a, b) => offTopic(query, a.title) - headMatch(query, a.title.replace(/^File:|\.[a-z]+$/gi, "")) - (offTopic(query, b.title) - headMatch(query, b.title.replace(/^File:|\.[a-z]+$/gi, ""))));
   for (const pg of pages) {
     const ii = pg.imageinfo?.[0];
     const lic = ii?.extmetadata?.LicenseShortName?.value ?? "";
@@ -328,8 +366,41 @@ async function wikimedia(query: string): Promise<ImageResult | null> {
   return null;
 }
 
+/** the free libraries are searched in English: a Thai query ("ราสป์เบอร์รีสด") becomes "fresh raspberry" */
+async function englishQuery(q: string): Promise<string> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!/[\u0E00-\u0E7F]/.test(q) || !key) return q;
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${STAGES.refine.model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: `Turn this Thai description of a picture into an English stock-photo search query of 1 to 3 common nouns (no brand names, no adjectives about style). Answer with the query only.\n\n${q}`,
+              },
+            ],
+          },
+        ],
+        // thinking would eat a small token cap and leave no answer
+        generationConfig: { maxOutputTokens: 200, temperature: 0, thinkingConfig: { thinkingLevel: "low" } },
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    const text = j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+    const out = text.replace(/["'`.\n]/g, " ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60);
+    return /^[a-z0-9 -]{2,}$/.test(out) ? out : q;
+  } catch {
+    return q;
+  }
+}
+
 export async function searchImage(o: { query: string; look: ImageLook }): Promise<ImageResult> {
-  const query = clean(o.query, 120);
+  const asked = clean(o.query, 120);
+  const query = asked ? await englishQuery(asked) : "";
   if (!query) throw new AIError("บอกก่อนว่าจะหาภาพอะไร", 400);
   const look: ImageLook = o.look in IMAGE_LOOKS ? o.look : "realistic";
   // long queries ("black leather luxury box") often match nothing: retry with shorter phrases
@@ -339,18 +410,19 @@ export async function searchImage(o: { query: string; look: ImageLook }): Promis
   );
   for (const q of tries.slice(0, 3)) {
     const found = await searchOnce(q, look);
-    if (found) return { ...found, credit: { ...found.credit, query } };
+    if (found) return { ...found, credit: { ...found.credit, query: asked, look } };
   }
-  throw new AIError(`หาภาพ "${query}" ที่ใช้ได้ฟรีไม่เจอ`, 404);
+  throw new AIError(`หาภาพ "${asked}" ที่ใช้ได้ฟรีไม่เจอ`, 404);
 }
 
 async function searchOnce(query: string, look: ImageLook): Promise<ImageResult | null> {
   const hits = await openverseHits(query, look).catch(() => []);
   // every word matched on Openverse → take it; otherwise Wikimedia's title search is usually closer
-  const full = hits.filter((h) => h.score >= 0.99);
+  const full = hits.filter((h) => h.score >= 0.95);
   return (
     (full.length ? await openverseTake(query, full) : null) ??
-    (await wikimedia(query).catch(() => null)) ??
-    (await openverseTake(query, hits.filter((h) => h.score >= 0.5)))
+    (await wikimedia(query, look).catch(() => null)) ??
+    // last resort, but never "Strawberry Moon" for a strawberry: no picture beats a wrong one
+    (await openverseTake(query, hits.filter((h) => h.score >= 0.5 && h.about)))
   );
 }

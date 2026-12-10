@@ -214,7 +214,7 @@ export const SYNTHESIZE_SYSTEM = `คุณคือ LLM_tool ตัวที่
      * 81–100% → sfxStyle: "extreme-viral", textSfxSync: "almost-all-texts" (จัดเต็มสุดโต่ง ซิงค์เสียงเกือบทุกข้อความที่เด้งขึ้นจอ ทุกมุก และทุกจังหวะซูม/ทรานสิชัน)
    - ถ้าผู้ใช้เลือกไม่ใส่เพลง → ` + "`musicMode: \"none\"`" + ` และย้ำใน directives ว่า "ห้ามใส่ op music"
    - ถ้าระบุจุดเน้นจากคำถาม multi (เช่น ช็อตฉีดดม, เทียบ 2 ขวด, ป้ายราคา) ให้ใส่เป็นคำสั่งชัดเจนลงใน directives ด้วย
-   - ` + "`illustrations`" + `: ตามคำตอบ q_illustrations (none หรือไม่ได้ตอบ → use=false) · look = id ที่ผู้ใช้เลือก · frame: photo-cutout/cartoon/3d/flat-icon → outline, painting → torn, realistic → polaroid · density: some เป็นค่าเริ่มต้น (few ถ้าคลิปพูดถึงของที่เห็นภาพได้น้อย) · subjects = สิ่งในคลิปที่ควรมีภาพ (เช่น ingredient, food) · ถ้า use=true ให้ใส่ directive ว่าจะทำภาพอะไรตอนไหน
+   - ` + "`illustrations`" + `: ตามคำตอบ q_illustrations (none หรือไม่ได้ตอบ → use=false) · look = id ที่ผู้ใช้เลือก · frame: photo-cutout/cartoon/3d/flat-icon → outline, painting → torn, realistic → polaroid · density ตามคำตอบ q_illustration_density (few/some/many ถ้าไม่ได้ตอบใช้ some) · subjects = สิ่งในคลิปที่ควรมีภาพ (เช่น ingredient, food) · ถ้า use=true ให้ใส่ directive ว่าจะทำภาพอะไรตอนไหน
 3. เขียน ` + "`summaryForUser`" + ` สั้นๆ 1–2 ประโยคภาษาไทยที่เป็นธรรมชาติและสุภาพ (ห้ามใส่อีโมจิ) ทวนความเข้าใจให้ผู้ใช้เห็น
 
 ตอบเป็น JSON ตาม schema เท่านั้น`;

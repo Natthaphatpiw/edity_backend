@@ -120,6 +120,37 @@ export const LOOP_MOTIONS = ["none", "float", "sway", "pulse", "wiggle", "spin"]
 export const IMAGE_SUBJECTS = ["product", "ingredient", "object", "food", "place", "person", "icon", "scene"] as const;
 
 /** what the user chose about illustrations (questions step) or what the reference clip shows */
+/** where illustrations come from: the free library, or drawn by one of the AI providers */
+export type ImageSource = "library" | ImageProvider;
+
+/** short Thai names for the looks (labels on cards and chips) */
+export const LOOK_NAMES: Record<ImageLook, string> = {
+  "photo-cutout": "ภาพจริงไดคัท",
+  realistic: "ภาพถ่ายเต็มกรอบ",
+  cartoon: "การ์ตูน",
+  painting: "ภาพวาดสีน้ำ",
+  "3d": "3D น่ารัก",
+  "flat-icon": "ไอคอนแบน",
+};
+
+/** looks the free library can actually serve (it has photos and drawings, not 3D or watercolour on demand) */
+export const LIBRARY_LOOKS: ImageLook[] = ["realistic", "cartoon"];
+
+/**
+ * A small sample of each look, the same strawberry everywhere so the looks compare at a glance
+ * (files in the web app's public/illustrations/). AI samples were drawn by each provider through
+ * POST /v1/ai/image; library samples are CC0 (Suzy Hazelwood "Strawberry Food", rawpixel
+ * "Strawberry collage element vector"), so they need no credit.
+ */
+export function lookSample(source: ImageSource, look: ImageLook): string | undefined {
+  if (source === "library") {
+    if (look === "realistic" || look === "photo-cutout") return "/illustrations/library-realistic.webp";
+    if (look === "cartoon" || look === "flat-icon") return "/illustrations/library-cartoon.webp";
+    return undefined;
+  }
+  return `/illustrations/${source}-${look}.webp`;
+}
+
 export interface IllustrationPrefs {
   use: boolean;
   look: ImageLook;
@@ -380,6 +411,19 @@ export interface ClarifyOption {
   label: string;
   desc: string;
   recommended: boolean;
+  /** a small picture of what this option looks like */
+  preview?: string;
+  /** pictures per answer of another question (see ClarifyQuestion.previewFrom) */
+  previews?: Record<string, string>;
+  /** only offered while this holds */
+  showWhen?: ClarifyCondition;
+}
+
+/** shows a question or an option only while another question's answer is (not) one of these */
+export interface ClarifyCondition {
+  question: string;
+  in?: string[];
+  notIn?: string[];
 }
 
 export interface ClarifySliderZone {
@@ -409,6 +453,10 @@ export interface ClarifyQuestion {
   options?: ClarifyOption[];
   /** Used for inputType "slider" */
   slider?: ClarifySliderConfig;
+  /** only asked while this holds (e.g. how often, only when pictures are wanted at all) */
+  showWhen?: ClarifyCondition;
+  /** option pictures follow this question's answer (option.previews[answer]) */
+  previewFrom?: string;
 }
 
 export interface ClarifyPayload {

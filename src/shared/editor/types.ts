@@ -45,6 +45,8 @@ export interface ImageCredit {
   pageUrl?: string;
   /** what the AI was asked to draw, or what was searched for */
   query?: string;
+  /** the look it was made in (photo-cutout, cartoon…) */
+  look?: string;
 }
 
 export interface Transform {

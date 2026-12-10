@@ -51,7 +51,14 @@ import {
   type PlannerAssessment,
   type ReviseResult,
   type UserPreferences,
+  LIBRARY_LOOKS,
+  LOOK_NAMES,
+  lookSample,
+  type ClarifyOption,
+  type ImageLook,
+  type ImageSource,
 } from "../shared/ai/contracts";
+import { providersReady } from "./images";
 import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
 import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
 import { compactMemory } from "../routes/memory";
@@ -122,33 +129,96 @@ const videoPart = (
   },
 });
 
-/** the fixed question about illustrations (brief mode); its option ids are ImageLook values or "none" */
-function illustrationQuestion(prompt: string, aiImages: boolean): ClarifyQuestion {
-  const wants = /ภาพประกอบ|รูปประกอบ|ใส่ภาพ|ใส่รูป/.test(prompt || "");
-  const options = aiImages
-    ? [
-        { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด" },
-        { id: "photo-cutout", label: "ภาพจริงไดคัท", desc: "ภาพถ่ายตัดขอบขาวเหมือนสติกเกอร์ ขึ้นข้างข้อความ" },
-        { id: "cartoon", label: "การ์ตูน", desc: "ลายเส้นสดใส น่ารัก เป็นกันเอง" },
-        { id: "painting", label: "ภาพวาดสีน้ำ", desc: "นุ่ม ละมุน ดูมีงานคราฟต์" },
-        { id: "3d", label: "3D น่ารัก", desc: "เหมือนของเล่น เงาวาว สะดุดตา" },
-      ]
-    : [
-        { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด" },
-        { id: "realistic", label: "ภาพถ่ายจริง", desc: "ภาพของสิ่งที่พูดถึง จากคลังภาพที่ใช้ได้ฟรี" },
-        { id: "cartoon", label: "ภาพวาด การ์ตูน", desc: "ภาพวาดจากคลังภาพที่ใช้ได้ฟรี" },
-      ];
-  const rec = wants ? options[1].id : "none";
-  return {
-    id: "q_illustrations",
-    topic: "illustrations",
-    question: "ใส่ภาพประกอบของสิ่งที่พูดถึงไหม",
-    hint: aiImages
-      ? "เช่น พูดถึงราสป์เบอร์รี ก็ขึ้นภาพราสป์เบอร์รีข้างข้อความ AI จะวาดภาพตามแนวที่เลือก"
-      : "เช่น พูดถึงราสป์เบอร์รี ก็ขึ้นภาพราสป์เบอร์รีข้างข้อความ ถ้าอยากเลือกแนวภาพได้ตรงกว่า เปิดให้ AI วาดภาพได้ตอนเริ่มตัด",
-    inputType: "choice",
-    options: options.map((o) => ({ ...o, recommended: o.id === rec })),
+/**
+ * The fixed questions about illustrations (brief mode), each look shown as a small sample picture:
+ *   q_illustrations        which look, or "none"            (option ids: ImageLook | "none")
+ *   q_illustration_source  who makes them: library/gemini/openai (only when AI pictures are allowed)
+ *   q_illustration_density how often: few / some / many
+ * The look samples follow the source answer, so Gemini and OpenAI show their own drawings.
+ */
+function illustrationQuestions(prompt: string, aiImages: boolean, provider: string): ClarifyQuestion[] {
+  const wants = /ภาพประกอบ|รูปประกอบ|ใส่ภาพ|ใส่รูป|มีภาพ|มีรูป/.test(prompt || "");
+  const ready = providersReady();
+  const sources: ImageSource[] = aiImages ? [...(ready.gemini ? ["gemini" as const] : []), ...(ready.openai ? ["openai" as const] : []), "library"] : ["library"];
+  const preferred: ImageSource = sources.includes(provider as ImageSource) && provider !== "library" ? (provider as ImageSource) : sources[0];
+  const withSource = sources.length > 1;
+
+  const LOOK_DESC: Record<ImageLook, string> = {
+    "photo-cutout": "ภาพจริงตัดขอบ ลอยข้างข้อความเหมือนสติกเกอร์",
+    realistic: "ภาพถ่ายเต็มกรอบ ใส่กรอบโพลารอยด์",
+    cartoon: "ลายเส้นสดใส น่ารัก เป็นกันเอง",
+    painting: "สีน้ำนุ่ม ๆ ดูมีงานคราฟต์",
+    "3d": "เหมือนของเล่น เงาวาว สะดุดตา",
+    "flat-icon": "เรียบ ๆ สีไม่กี่สี อ่านง่าย",
   };
+  const looks: ImageLook[] = withSource ? ["photo-cutout", "realistic", "cartoon", "painting", "3d", "flat-icon"] : LIBRARY_LOOKS;
+  const recLook: ImageLook = withSource ? "photo-cutout" : "realistic";
+  const lookOptions: ClarifyOption[] = [
+    { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด", recommended: !wants },
+    ...looks.map((look) => {
+      const previews = Object.fromEntries(sources.map((src) => [src, lookSample(src, look)]).filter(([, url]) => !!url)) as Record<string, string>;
+      return {
+        id: look,
+        label: LOOK_NAMES[look],
+        desc: LOOK_DESC[look],
+        recommended: wants && look === recLook,
+        preview: lookSample(preferred, look),
+        previews,
+        // the free library only has photos and drawings
+        ...(withSource && !LIBRARY_LOOKS.includes(look) ? { showWhen: { question: "q_illustration_source", notIn: ["library"] } } : {}),
+      };
+    }),
+  ];
+  const out: ClarifyQuestion[] = [
+    {
+      id: "q_illustrations",
+      topic: "illustrations",
+      question: "ใส่ภาพประกอบของสิ่งที่พูดถึงไหม แนวไหนดี",
+      hint: withSource
+        ? "เช่น พูดถึงสตรอว์เบอร์รี ก็ขึ้นภาพสตรอว์เบอร์รีข้างข้อความ ภาพตัวอย่างเปลี่ยนตามคนวาดที่เลือกในข้อถัดไป"
+        : "เช่น พูดถึงสตรอว์เบอร์รี ก็ขึ้นภาพสตรอว์เบอร์รีข้างข้อความ ภาพมาจากคลังภาพที่ใช้ได้ฟรี อยากได้แนวอื่น เปิดให้ AI วาดภาพได้ตอนเริ่มตัด",
+      inputType: "choice",
+      options: lookOptions,
+      ...(withSource ? { previewFrom: "q_illustration_source" } : {}),
+    },
+  ];
+  const visible = { question: "q_illustrations", notIn: ["none"] };
+  if (withSource) {
+    const NAMES: Record<ImageSource, [string, string]> = {
+      gemini: ["Gemini วาดให้", "วาดตามแนวที่เลือก ใช้โควตา AI ทุกภาพ"],
+      openai: ["OpenAI วาดให้", "วาดตามแนวที่เลือก ใช้โควตา AI ทุกภาพ"],
+      library: ["คลังภาพฟรี", "ภาพถ่ายและภาพวาดที่มีอยู่แล้ว ไม่ใช้โควตา ต้องใส่เครดิต"],
+    };
+    out.push({
+      id: "q_illustration_source",
+      topic: "illustrations",
+      question: "ให้ใครหาภาพ",
+      hint: "ภาพตัวอย่างคือสตรอว์เบอร์รีลูกเดียวกัน วาดโดยแต่ละแบบ",
+      inputType: "choice",
+      showWhen: visible,
+      options: sources.map((src) => ({
+        id: src,
+        label: NAMES[src][0],
+        desc: NAMES[src][1],
+        recommended: src === preferred,
+        preview: lookSample(src, src === "library" ? "realistic" : "photo-cutout"),
+      })),
+    });
+  }
+  out.push({
+    id: "q_illustration_density",
+    topic: "illustrations",
+    question: "ใส่ภาพบ่อยแค่ไหน",
+    hint: "เหมือนเสียงเอฟเฟกต์ บางคนชอบแปะเยอะ บางคนชอบนาน ๆ ที",
+    inputType: "choice",
+    showWhen: visible,
+    options: [
+      { id: "few", label: "นาน ๆ ที", desc: "2–3 ภาพต่อคลิป เฉพาะจุดสำคัญ เช่น ตัวสินค้า", recommended: false },
+      { id: "some", label: "พอดี ๆ", desc: "ราว 1 ภาพทุก 10 วินาที ตอนพูดถึงของใหม่", recommended: true },
+      { id: "many", label: "ทุกครั้งที่พูดถึง", desc: "ขึ้นภาพทุกครั้งที่พูดถึงสิ่งที่เห็นภาพได้ เช่น โน้ตกลิ่นทีละตัว", recommended: false },
+    ],
+  });
+  return out;
 }
 
 /* ---------------- stages ---------------- */
@@ -194,15 +264,15 @@ const stages = {
 
   /** LLM2 assess + LLM_tool question designer */
   clarify: async (b, { run, personal }) => {
-    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown; askIllustrations?: boolean; aiImages?: boolean };
+    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown; askIllustrations?: boolean; aiImages?: boolean; imageProvider?: string };
     const ctx = await personal(body);
     const assessed = await run<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
     // brief mode: always ask about illustrations (a reference clip answers this itself)
-    const extra = body.askIllustrations && !body.styleReference ? [illustrationQuestion(body.prompt, !!body.aiImages)] : [];
+    const extra = body.askIllustrations && !body.styleReference ? illustrationQuestions(body.prompt, !!body.aiImages, body.imageProvider ?? "gemini") : [];
     if (!assessed.data.needs?.length) {
       return {
         assessment: assessed.data,
-        clarify: { intro: extra.length ? "ขอถามอีกข้อเดียวก่อนตัด" : "", questions: extra },
+        clarify: { intro: extra.length ? "ขอถามเรื่องภาพประกอบอีกนิดก่อนตัด" : "", questions: extra },
         models: { assess: assessed.model },
       };
     }
@@ -215,7 +285,7 @@ const stages = {
     const questions = (designed.data.questions ?? [])
       .map(normalizeQuestion)
       .filter((q): q is ClarifyQuestion => !!q && q.topic !== "illustrations")
-      .slice(0, 4);
+      .slice(0, extra.length ? 3 : 5);
     return {
       assessment: assessed.data,
       clarify: { intro: designed.data.intro, questions: [...questions, ...extra] },

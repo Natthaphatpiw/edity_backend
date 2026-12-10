@@ -55,11 +55,13 @@ When these conflict, the prompts resolve them in this order:
 
 `POST /v1/ai/image` is the image tool's only server part (`src/ai/images.ts`). The browser calls it once per picture after the plan is reviewed, then stores the result as an ordinary image asset.
 
-- `{ mode: "search", query, look }` looks on Openverse (CC0, public domain and CC BY only), scoring results by how many query words their title and tags contain. When Openverse has no full match it tries Wikimedia Commons. Downloads must be https, not an IP or localhost, at most 8 MB, and an image content type. The answer includes the credit (title, creator, licence, page).
+- `{ mode: "search", query, look }` looks on Openverse (CC0, public domain and CC BY only). A Thai query is first turned into a 1–3 word English one by a fast Gemini call. Openverse is asked twice, once for CC0 and public domain and once for CC BY, because in a single page Flickr photos that are only *named* after the thing ("Strawberry Fair") crowd out photos of it. Results are scored by how many query words their title and tags contain, plus a bonus when the title's main noun is the query ("Fresh Lychees") and a penalty when it is something else ("Lychee Martini"). With no good match it tries Wikimedia Commons (paintings and engravings excluded for the photo looks). As a last resort it only takes a picture that is actually of the thing; otherwise it answers 404. Downloads must be https, not an IP or localhost, at most 8 MB, and an image content type. The answer includes the credit (title, creator, licence, page, query, look).
 - `{ mode: "generate", provider, prompt, look, aspect }` draws with Gemini (`GEMINI_IMAGE_MODEL`, transparent background) or OpenAI (`OPENAI_IMAGE_MODEL`, needs `OPENAI_API_KEY`). A refused prompt answers 422; a missing key 503. The browser then falls back to search.
 - `GET /v1/ai/status` reports `images: { search, gemini, openai }` so the app can grey out a provider without a key.
 
-There is no per-user quota yet; the browser caps one edit at 8 drawn pictures. Add a quota before turning AI pictures on for everyone.
+The questions step (`/v1/ai/clarify` with `askIllustrations`) appends fixed picture questions built in `illustrationQuestions` (`src/ai/stages.ts`): which look (or none), who makes the pictures (Gemini, OpenAI or the free library; only providers with a key, and only when the creator allowed AI pictures) and how often (few, some, many). Each look option carries a sample picture per source, so the browser can show Gemini's and OpenAI's own drawings of the same strawberry.
+
+There is no per-user quota yet and the route does not require sign-in. The browser caps one edit at 8 drawn pictures, but the editor's picture panel draws one picture per click. Require sign-in and add a quota before AI pictures are open to everyone.
 
 ## Data
 
