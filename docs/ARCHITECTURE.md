@@ -23,7 +23,9 @@ With QStash configured (`src/ai/queue.ts`), a stage is a job instead:
 2. QStash calls `POST /v1/workflows/ai` once per step. Steps that only touch our data (`context.run`: mark running, read the creator's memory, save the result) take milliseconds.
 3. Each Gemini request is a `context.call`: QStash sends it, waits for the answer, and calls back with it. No function runs in the meantime. Model fallbacks work as in `runJson`; when every model is busy, the job sleeps in QStash (free) and tries the chain again.
 4. Flow control (`AI_QUEUE_PARALLELISM`) caps how many Gemini calls run at once; the rest wait in QStash.
-5. The browser polls `GET /v1/ai/jobs/:id`, and cancels the job when the user cancels.
+5. The browser polls `GET /v1/ai/jobs/:id`, and cancels the job when the user cancels. A job QStash never starts within 45 seconds (wrong signing key, unreachable URL) is cancelled and the stage runs directly.
+
+**Retries.** QStash retries a delivery that fails, which only helps when a step failed (database down, QStash unreachable). Step calls go through `step()` in `queue.ts`, which marks those failures for a retry. Any other error comes from the stage code, which would fail the same way on every replay, so it ends the job at once. A step never throws its outcome either (the clip hand-off returns it as a value), so the step is recorded and replays stay in order.
 
 The stage logic lives once in `src/ai/stages.ts` and takes the Gemini runner as a parameter, so the direct routes and the jobs cannot drift apart. Workflow code runs again from the top on every step, so the stage code must decide the same way every time: no clocks or random values between Gemini calls.
 

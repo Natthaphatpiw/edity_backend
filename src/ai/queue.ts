@@ -13,6 +13,11 @@
  *
  * Workflow code runs again from the top on every step, so everything outside `context.run` /
  * `context.call` must make the same decisions each time (no clocks, random values or reads).
+ *
+ * Retries: QStash retries a delivery that fails. That helps only when a step failed (database
+ * down, QStash unreachable), so step calls go through `step()`, which marks those failures.
+ * An error from the stage code itself would fail the same way on every replay; it ends the job
+ * at once instead of after QStash's retries.
  */
 import { randomBytes } from "node:crypto";
 import { Client, type WorkflowContext } from "@upstash/workflow";
@@ -22,7 +27,7 @@ import { ENV } from "../env";
 import { HttpError } from "../lib/http";
 import { AIError, interactionParams, modelChain, outputText, parseJson, type JsonCall } from "./gemini";
 import { handoffStagedClip } from "./files";
-import { isStageName, isWorkflowSignal, personalFor, runStage, type StageDeps, type StageName } from "./stages";
+import { StepFailure, isStageName, isWorkflowSignal, personalFor, runStage, type StageDeps, type StageName } from "./stages";
 
 export const QUEUE_PATH = "/v1/workflows/ai";
 const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions";
@@ -138,6 +143,19 @@ export async function cancelJob(id: string) {
     .catch(() => undefined); // already finished
 }
 
+/**
+ * Awaits a step (context.run / call / sleep). Upstash's own signals pass through; anything else
+ * the step raised becomes a StepFailure, which the workflow hands back to QStash to retry.
+ */
+async function step<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    if (isWorkflowSignal(e)) throw e;
+    throw new StepFailure(e);
+  }
+}
+
 /* ---------------------------------------------------------------- Gemini through context.call */
 
 type RawStep = { type?: string; content?: { type?: string; text?: string }[] };
@@ -161,14 +179,14 @@ async function interact(context: WorkflowContext<JobPayload>, name: string, para
   const steps: RawStep[] = [];
   let token: string | undefined;
   for (let hop = 0; hop < 4; hop++) {
-    const res = await context.call<RawInteraction | string>(hop ? `${name}-more${hop}` : name, {
+    const res = await step(context.call<RawInteraction | string>(hop ? `${name}-more${hop}` : name, {
       url: INTERACTIONS_URL,
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(token ? { ...params, continuation_token: token } : params),
       timeout: "10m",
       flowControl: { key: "edity-gemini", parallelism: parallelism() },
-    });
+    }));
     if (res.status < 200 || res.status >= 300) return { ok: false, status: res.status, message: errorText(res.body) };
     const it: RawInteraction = res.body && typeof res.body === "object" ? res.body : {};
     let hopSteps = it.steps ?? [];
@@ -206,7 +224,7 @@ function geminiRunner(context: WorkflowContext<JobPayload>): StageDeps["run"] {
     for (let round = 0; round < 3; round++) {
       if (round > 0) {
         if (!busy(last)) break;
-        await context.sleep(`${id}-pause${round}`, round === 1 ? 20 : 60);
+        await step(context.sleep(`${id}-pause${round}`, round === 1 ? 20 : 60));
       }
       for (const model of chain) {
         let tools = call.tools;
@@ -250,7 +268,7 @@ export const workflow = serve<JobPayload>(
     let personalCalls = 0;
     const deps: StageDeps = {
       run: geminiRunner(context),
-      personal: (body) => context.run(`personal-${++personalCalls}`, () => personalFor(p.userId, body)),
+      personal: (body) => step(context.run(`personal-${++personalCalls}`, () => personalFor(p.userId, body))),
       canRepair: () => true,
     };
 
@@ -262,7 +280,7 @@ export const workflow = serve<JobPayload>(
         // would meet a different step. So the outcome comes back as a value; other errors still
         // throw and QStash retries the step.
         type Handoff = { file: { name: string; uri: string; mimeType: string; state: string } } | { error: string; status: number };
-        const out = await context.run("handoff", async (): Promise<Handoff> => {
+        const out = await step(context.run("handoff", async (): Promise<Handoff> => {
           try {
             const f = await handoffStagedClip(p.body as { blobUrl?: string; name?: string; mimeType?: string });
             return { file: { name: f.name, uri: f.uri, mimeType: f.mimeType, state: f.state } };
@@ -270,7 +288,7 @@ export const workflow = serve<JobPayload>(
             if (isOutcome(e)) return { error: e.message, status: e.status };
             throw e;
           }
-        });
+        }));
         if ("error" in out) throw new AIError(out.error ?? "ส่งคลิปให้ Gemini ไม่สำเร็จ", out.status ?? 502);
         result = out.file;
       } else if (isStageName(p.kind)) {
@@ -279,8 +297,15 @@ export const workflow = serve<JobPayload>(
         throw new AIError("ไม่รู้จักงานนี้", 400);
       }
     } catch (e) {
-      if (isWorkflowSignal(e) || !isOutcome(e)) throw e;
-      await context.run("failed", () => finish(p.jobId, { error: e.message, status: e.status }));
+      // a step failed: the SDK answers 500 and QStash retries the delivery
+      if (e instanceof StepFailure) throw e.original;
+      if (isWorkflowSignal(e)) throw e;
+      // anything else came from the stage code, which would fail the same way on every retry
+      const out = isOutcome(e) ? { error: e.message, status: e.status } : { error: "เซิร์ฟเวอร์ขัดข้อง ลองใหม่อีกครั้ง", status: 500 };
+      await context.run("failed", async () => {
+        if (!isOutcome(e)) console.error(`[queue] ${p.kind} failed:`, e);
+        await finish(p.jobId, out);
+      });
       return;
     }
     await context.run("done", () => finish(p.jobId, { result }));

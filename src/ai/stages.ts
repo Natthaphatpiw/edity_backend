@@ -274,5 +274,16 @@ export const STAGE_NAMES = Object.keys(stages) as StageName[];
 export const isStageName = (s: string): s is StageName => Object.hasOwn(stages, s);
 export const runStage = (name: StageName, body: Body, deps: StageDeps) => (stages[name] as Handler)(body, deps);
 
-/** Upstash Workflow ends a request by throwing from a step; such errors must never be swallowed */
-export const isWorkflowSignal = (e: unknown) => e instanceof Error && /^Workflow/.test(e.name);
+/**
+ * In a workflow: a step itself failed (database down, QStash unreachable). QStash retries the
+ * delivery, so this must reach the workflow's top level, like Upstash's own signals.
+ */
+export class StepFailure extends Error {
+  constructor(public original: unknown) {
+    super(original instanceof Error ? original.message : String(original));
+    this.name = "StepFailure";
+  }
+}
+
+/** errors stage code must never swallow: Upstash ends a request by throwing from a step, and step failures must be retried */
+export const isWorkflowSignal = (e: unknown) => e instanceof StepFailure || (e instanceof Error && /^(Workflow|QStashWorkflow)/.test(e.name));
