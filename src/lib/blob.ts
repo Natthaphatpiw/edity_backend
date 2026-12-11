@@ -4,7 +4,7 @@
  *
  * Works with both kinds of store. A public store serves files at their blob URL. A private
  * store does not, so files are served by this API at `/v1/files/<pathname>`:
- * - template covers are public content and get a plain, cacheable read URL
+ * - template covers and library sounds are public content and get a plain, cacheable read URL
  * - order files get a signed read URL that expires (see `signedFileUrl`)
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -92,6 +92,25 @@ export function viewableUrl(link: string, folder: string): string {
   return p?.startsWith(`${folder}/`) ? signedFileUrl(p) : link;
 }
 
+/**
+ * For files a creator publishes (profile pictures, covers, library videos): checks that `link` is a
+ * file of this store inside `folder`, and returns the URL browsers load it from — the blob URL on
+ * a public store, this API's `/v1/files/` URL on a private one. null = not ours.
+ */
+export function servedUrl(link: string | undefined, folder: string): string | null {
+  const p = link ? blobPathname(link) : null;
+  if (!p || !p.startsWith(`${folder}/`)) return null;
+  return /\.private\.blob\.vercel-storage\.com\//.test(link!) ? fileUrl(p) : link!;
+}
+
+/** size and type of a file of this store, or null when it is not there */
+export async function statBlob(link: string): Promise<{ size: number; contentType: string; pathname: string } | null> {
+  const p = blobReady() ? blobPathname(link) : null;
+  if (!p) return null;
+  const meta = await head(await urlOf(p), { token: ENV.blobToken }).catch(() => null);
+  return meta ? { size: meta.size, contentType: meta.contentType, pathname: meta.pathname } : null;
+}
+
 /** the blob URL of `pathname` in this store */
 async function urlOf(pathname: string): Promise<string> {
   const storeId = ENV.blobToken.split("_")[3] ?? "";
@@ -120,6 +139,23 @@ export async function putDataUrl(pathNoExt: string, dataUrl: string): Promise<st
     access: a,
     contentType: m[1],
     addRandomSuffix: true,
+    token: ENV.blobToken,
+  });
+  return a === "public" ? res.url : fileUrl(res.pathname);
+}
+
+/**
+ * Stores a file of the shared library (a sound) at a fixed pathname, so uploading it again
+ * replaces it. Returns the URL browsers load it from.
+ */
+export async function putLibraryFile(path: string, body: Buffer, contentType: string): Promise<string> {
+  const a = await blobAccess();
+  const res = await put(blobPath(path), body, {
+    access: a,
+    contentType,
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    cacheControlMaxAge: 31_536_000,
     token: ENV.blobToken,
   });
   return a === "public" ? res.url : fileUrl(res.pathname);

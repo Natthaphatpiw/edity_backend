@@ -30,6 +30,42 @@ export interface User {
   status: UserStatus;
   /** whole credits left for AI work; can be a little below 0 right after a run that used the last of them */
   credits: number;
+  /** Creator Hub plan in effect now (a paid plan past its end date reads as "free") */
+  plan: PlanId;
+  /** when the paid period ends */
+  planUntil?: string;
+}
+
+/* ---------------- Creator Hub plans ---------------- */
+/**
+ * A plan is separate from credits: credits pay for AI work, a plan pays for what Edity keeps
+ * for the creator (video storage). A paid plan also adds credits every month.
+ */
+export type PlanId = "free" | "pro";
+
+export interface PlanInfo {
+  id: PlanId;
+  name: string;
+  /** baht per month; 0 = free */
+  priceThb: number;
+  /** credits added at the start of every paid month */
+  monthlyCredits: number;
+  /** video storage, bytes; 0 = no video storage */
+  storageBytes: number;
+  /** largest single video, bytes */
+  maxVideoBytes: number;
+}
+
+/** GET /v1/hub/plan */
+export interface PlanState {
+  plan: PlanId;
+  until?: string;
+  plans: Record<PlanId, PlanInfo>;
+  storage: { usedBytes: number; limitBytes: number; videos: number };
+  /** when the next monthly credits arrive (paid plans) */
+  nextCreditsAt?: string;
+  /** this server lets an account switch plans without paying (test mode); otherwise the Edity team switches it */
+  selfServe: boolean;
 }
 
 /* ---------------- credits ---------------- */
@@ -49,7 +85,7 @@ export interface CreditSummary {
 export interface CreditEntry {
   id: string;
   at: string;
-  /** "clip" | "revise" | "image" | "template" | "style" | "grant" | "other" */
+  /** "clip" | "revise" | "image" | "template" | "style" | "match" | "grant" | "other" */
   what: string;
   /** whole credits: negative = used, positive = added */
   credits: number;
@@ -91,6 +127,11 @@ export interface CreatorMemory {
   notes: string[];
   events: MemoryEvent[];
   updatedAt: string;
+  /**
+   * false = paused: the AI neither reads this memory nor adds to it, so edits come out as if the
+   * creator were new. What is stored stays, and switching back on brings it all back.
+   */
+  enabled: boolean;
 }
 
 /* ---------------- templates (CapCut-style feed + AI-made) ---------------- */
@@ -125,7 +166,8 @@ export interface Template {
   createdAt: string;
 }
 
-export type TemplateSort = "popular" | "new" | "free" | "paid";
+/** recommended: Edity's own templates first (newest first), then the rest by uses */
+export type TemplateSort = "recommended" | "popular" | "new" | "free" | "paid";
 
 /* ---------------- KOL marketplace ---------------- */
 export const PLATFORMS = {
@@ -158,14 +200,51 @@ export interface PlatformStat {
   platform: Platform;
   followers: number;
   avgViews: number;
+  /** link to the channel, so an employer can check it */
+  url?: string;
 }
 
+/** how a creator is paid for a piece of work */
+export const DEAL_TYPES = {
+  paid: "ค่าจ้างต่อชิ้น",
+  affiliate: "ค่าคอมมิชชัน",
+  barter: "สินค้าแลกรีวิว",
+  retainer: "จ้างรายเดือน",
+} as const;
+export type DealType = keyof typeof DEAL_TYPES;
+
+/** how a creator's clips usually look; employers filter and the AI matches on these */
+export const CONTENT_STYLES = {
+  honest: "รีวิวตรง ๆ",
+  funny: "ตลก",
+  story: "เล่าเรื่อง",
+  howto: "สอนใช้ ทีละขั้น",
+  aesthetic: "ภาพสวย มินิมอล",
+  unbox: "แกะกล่อง",
+  voiceover: "พากย์เสียง ไม่ออกหน้า",
+  daily: "ชีวิตประจำวัน",
+  live: "ไลฟ์ขายของ",
+  beforeafter: "ก่อน-หลังใช้",
+} as const;
+export type ContentStyle = keyof typeof CONTENT_STYLES;
+
+export const AGE_GROUPS = ["13-17", "18-24", "25-34", "35-44", "45+"] as const;
+export type AgeGroup = (typeof AGE_GROUPS)[number];
+
 export interface PortfolioItem {
+  /** absent on older rows */
+  id?: string;
   title: string;
   platform: Platform;
   views: number;
-  /** image URL */
+  /** image URL; empty when the item only has a link */
   thumb: string;
+  /** link to the post */
+  url?: string;
+  /** a clip from the creator's video library (Pro) */
+  videoUrl?: string;
+  /** who it was made for, when it was paid work */
+  brand?: string;
 }
 
 export type CreatorLevel = "new" | "rising" | "pro";
@@ -193,6 +272,247 @@ export interface CreatorProfile {
   joinedAt: string;
   /** seed data shown before real creators sign up */
   demo: boolean;
+  /** draft: only its owner sees it · published: employers can find it */
+  status: "draft" | "published";
+  avatar?: string;
+  /** one line under the name, e.g. "รีวิวสกินแคร์ผิวแพ้ง่าย พูดตรง" */
+  tagline: string;
+  styles: ContentStyle[];
+  dealTypes: DealType[];
+  /** lowest price for one clip, baht; 0 = not stated */
+  rateFrom: number;
+  /** open: taking work · limited: a few slots · closed: not now */
+  availability: "open" | "limited" | "closed";
+  /** who watches: the creator fills this in from their own channel analytics */
+  audience: { femalePct?: number; ages?: AgeGroup[]; note?: string };
+}
+
+/** what only the creator and Edity see; shared with a buyer once an order is paid */
+export interface CreatorContact {
+  line: string;
+  phone: string;
+  email: string;
+}
+
+/** a creator as listed for employers (GET /v1/market/creators) */
+export type CreatorCard = Pick<
+  CreatorProfile,
+  | "id"
+  | "handle"
+  | "name"
+  | "avatar"
+  | "tagline"
+  | "bio"
+  | "city"
+  | "categories"
+  | "platforms"
+  | "rating"
+  | "reviewCount"
+  | "completedOrders"
+  | "responseHours"
+  | "verified"
+  | "level"
+  | "styles"
+  | "dealTypes"
+  | "rateFrom"
+  | "availability"
+  | "demo"
+> & {
+  /** up to three portfolio thumbnails */
+  samples: string[];
+  serviceCount: number;
+  /** the signed-in employer saved this creator */
+  saved?: boolean;
+};
+
+/** what a creator must fill in before the profile can be published */
+export const PROFILE_MIN = { bio: 40, categories: 1, platforms: 1 } as const;
+
+/** GET and PUT /v1/hub/profile */
+export interface HubProfile {
+  /** absent until the account starts a creator profile */
+  creator?: CreatorProfile;
+  contact: CreatorContact;
+  /** fields still needed before publishing: "name" | "bio" | "categories" | "platforms" */
+  missing: string[];
+}
+
+/** GET /v1/hub/overview: what needs the creator's attention */
+export interface HubOverview {
+  profile: { status: "none" | "draft" | "published"; missing: string[]; handle?: string };
+  services: { published: number; draft: number };
+  /** offers sent to job posts that have no answer yet */
+  proposalsWaiting: number;
+  /** orders in progress where this account is the creator */
+  ordersActive: number;
+  /** of those, the ones waiting for the creator (send a draft, fix it, post) */
+  ordersToDo: number;
+  /** open job posts in the creator's categories */
+  jobsForMe: number;
+}
+
+/* ---------------- Creator Hub: video library (paid plans) ---------------- */
+export interface CreatorVideo {
+  id: string;
+  title: string;
+  url: string;
+  /** poster image */
+  thumb?: string;
+  bytes: number;
+  /** seconds */
+  duration: number;
+  width: number;
+  height: number;
+  /** upload: sent from the device · edity: saved from the Edity editor */
+  source: "upload" | "edity";
+  createdAt: string;
+}
+
+/* ---------------- Creator Hub: planner ---------------- */
+/** the path a clip takes; the board's columns, left to right */
+export const PLANNER_STATUS = {
+  idea: "ไอเดีย",
+  script: "เขียนสคริปต์",
+  shoot: "ถ่าย",
+  edit: "ตัดต่อ",
+  ready: "รอโพสต์",
+  posted: "โพสต์แล้ว",
+} as const;
+export type PlannerStatus = keyof typeof PLANNER_STATUS;
+
+/** content: the creator's own clip · job: paid work for a brand · income: money only (e.g. an affiliate payout) */
+export type PlannerKind = "content" | "job" | "income";
+/** none: no money involved · waiting: not received yet · paid: received */
+export type PayStatus = "none" | "waiting" | "paid";
+
+export interface PlannerCheck {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface PlannerItem {
+  id: string;
+  kind: PlannerKind;
+  title: string;
+  status: PlannerStatus;
+  /** YYYY-MM-DD: the day it is due to be posted (or, for income, the day the money counts) */
+  date?: string;
+  /** HH:MM */
+  time?: string;
+  platforms: Platform[];
+  /** brand or shop the work is for */
+  brand: string;
+  dealType?: DealType;
+  /** baht: the agreed fee (job) or the amount (income) */
+  amount: number;
+  pay: PayStatus;
+  notes: string;
+  checklist: PlannerCheck[];
+  draftUrl?: string;
+  postUrl?: string;
+  /** views after posting, typed in by the creator */
+  views?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** an Edity marketplace order as the planner shows it (read-only; the order page changes it) */
+export interface PlannerOrder {
+  id: string;
+  title: string;
+  brand: string;
+  status: OrderStatus;
+  /** YYYY-MM-DD the work is due */
+  date: string;
+  /** what the creator receives after Edity's fee */
+  net: number;
+  /** money released to the creator */
+  paid: boolean;
+}
+
+/** GET /v1/hub/planner */
+export interface PlannerData {
+  items: PlannerItem[];
+  orders: PlannerOrder[];
+}
+
+/* ---------------- employers ---------------- */
+export const EMPLOYER_KINDS = {
+  shop: "ร้านค้าออนไลน์",
+  brand: "แบรนด์",
+  agency: "เอเจนซี",
+  person: "บุคคลทั่วไป",
+} as const;
+export type EmployerKind = keyof typeof EMPLOYER_KINDS;
+
+/** what creators see about who is hiring */
+export interface EmployerPublic {
+  id: string;
+  name: string;
+  kind: EmployerKind;
+  logo?: string;
+  about: string;
+  categories: MarketCategory[];
+  website: string;
+  /** link to the shop: TikTok Shop, Shopee, Lazada, LINE OA… */
+  shopUrl: string;
+  city: string;
+  verified: boolean;
+  createdAt: string;
+  jobsPosted: number;
+  hires: number;
+}
+
+/** the employer's own view: adds the contact person, never shown publicly */
+export interface EmployerProfile extends EmployerPublic {
+  contactName: string;
+  contactLine: string;
+  contactPhone: string;
+}
+
+/** GET /v1/employer/overview: what needs the employer's attention */
+export interface EmployerOverview {
+  jobsOpen: number;
+  /** offers on the employer's open posts that are still unanswered */
+  proposalsNew: number;
+  ordersActive: number;
+  /** orders waiting for the employer (pay, check a draft, confirm a post) */
+  ordersToDo: number;
+  saved: number;
+}
+
+/** POST /v1/employer/match */
+export interface MatchRequest {
+  brief: string;
+  category?: MarketCategory;
+  platform?: Platform;
+  /** most the employer will pay one creator, baht */
+  budgetMax?: number;
+  followerMin?: number;
+  dealType?: DealType;
+}
+
+export interface MatchResult {
+  creator: CreatorCard;
+  /** 0–100: how well this creator fits the brief */
+  score: number;
+  /** two or three short reasons, each tied to something in the profile */
+  reasons: string[];
+  /** something to check before hiring, when there is one */
+  caution?: string;
+}
+
+export interface MatchResponse {
+  results: MatchResult[];
+  /** how many published creators were compared */
+  considered: number;
+  /** ai: the model read the brief · rules: ranked by category, platform, followers and price only */
+  by: "ai" | "rules";
+  /** how the brief was understood, in one sentence */
+  summary?: string;
+  /** why the model did not read the brief: out of credits, or the AI could not be reached */
+  fallback?: "credits" | "unavailable";
 }
 
 export type PackageTier = "basic" | "standard" | "premium";
@@ -223,10 +543,12 @@ export interface Service {
   reviewCount: number;
   orders: number;
   createdAt: string;
+  /** draft: only its owner sees it · paused: hidden for now · published: listed */
+  status: "draft" | "published" | "paused";
 }
 
 export interface ServiceCard extends Service {
-  creator: Pick<CreatorProfile, "id" | "handle" | "name" | "level" | "verified" | "platforms" | "responseHours">;
+  creator: Pick<CreatorProfile, "id" | "handle" | "name" | "level" | "verified" | "platforms" | "responseHours" | "demo" | "avatar">;
   startingPrice: number;
 }
 
@@ -260,6 +582,14 @@ export interface JobPost {
   status: "open" | "closed";
   proposalCount: number;
   createdAt: string;
+  dealType: DealType;
+  /** a clip showing the kind of work wanted */
+  referenceUrl?: string;
+  creatorsWanted: number;
+  /** how the brand will reuse the clip, e.g. "ยิงแอด 30 วัน"; empty = organic post only */
+  usageRights: string;
+  /** the brand sends the product to the creator */
+  sendsProduct: boolean;
 }
 
 export interface Proposal {
@@ -352,6 +682,55 @@ export interface Order {
 }
 
 export const FEES = { buyerPct: 5, creatorPct: 10, autoApproveHours: 72 } as const;
+
+/* ---------------- sound library (music and sound effects stored by Edity) ---------------- */
+
+export type SoundKind = "music" | "sfx";
+
+/** One file in the sound library. Every file is public domain (CC0); the row keeps where it came from. */
+export interface Sound {
+  id: string;
+  kind: SoundKind;
+  /** the name its author gave it */
+  title: string;
+  /** what the editor shows */
+  label: string;
+  category: string;
+  tags: string[];
+  /** seconds */
+  duration: number;
+  url: string;
+  licence: string;
+  author: string;
+  sourceName: string;
+  sourceUrl: string;
+}
+
+/** key -> label, in the order the editor lists them */
+export const SOUND_CATEGORIES: Record<SoundKind, Record<string, string>> = {
+  music: {
+    upbeat: "สดใส",
+    chill: "ชิล",
+    luxury: "หรู นุ่ม",
+    cute: "น่ารัก",
+    hype: "มันส์",
+    acoustic: "อะคูสติก",
+    cinematic: "ซีเนมาติก",
+    funny: "ตลก",
+  },
+  sfx: {
+    pop: "ป๊อป",
+    whoosh: "วูบ",
+    ding: "ติ๊ง",
+    click: "คลิก",
+    impact: "กระแทก",
+    cash: "เหรียญ",
+    camera: "กล้อง",
+    notify: "แจ้งเตือน",
+    comedy: "ตลก",
+    "ambient-hit": "เปิดตัว",
+  },
+};
 
 export interface Paged<T> {
   items: T[];

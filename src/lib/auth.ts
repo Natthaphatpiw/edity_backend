@@ -3,6 +3,7 @@ import { sql } from "../db/sql";
 import { fromRow, USERS } from "../db/tables";
 import type { User } from "../shared/api/types";
 import { unauthorized } from "./http";
+import { withPlan } from "./plans";
 
 export type Env = { Variables: { user: User | null } };
 
@@ -24,7 +25,7 @@ export const session: MiddlewareHandler<Env> = async (c, next) => {
       const rows = await sql`
         select u.* from auth_sessions s join users u on u.id = s.user_id
         where s.token = ${token} and s.expires_at > now()`;
-      if (rows[0]) user = fromRow(USERS, rows[0]);
+      if (rows[0]) user = withPlan(fromRow(USERS, rows[0]));
     } catch (e) {
       // 42P01: the auth tables are not there yet (supabase/schema.sql not applied). Everyone is
       // signed out and the public pages keep working. Any other database error is a real one.

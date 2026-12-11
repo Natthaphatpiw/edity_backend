@@ -1,0 +1,145 @@
+{
+ "label": "pictures-read",
+ "at": "2026-12-11T08:10:45.093Z",
+ "models": {
+  "refine": "gemini-3.8-flash (low)",
+  "analyze": "gemini-4-hydrogen (medium)",
+  "assess": "gemini-4-hydrogen (low)",
+  "clarify": "gemini-4-hydrogen (low)",
+  "synthesize": "gemini-4-hydrogen (low)",
+  "plan": "gemini-4-neon (medium)",
+  "review": "gemini-4-hydrogen (medium)",
+  "revise": "gemini-3.8-flash (low)",
+  "style": "gemini-4-hydrogen (medium)",
+  "template": "gemini-4-neon (medium)",
+  "pictures": "gemini-4-hydrogen (low)",
+  "match": "gemini-4-hydrogen (low)"
+ },
+ "style": [],
+ "styleMean": {
+  "textRecall": 0,
+  "textPrecision": 0,
+  "timeErr": 0,
+  "entranceAcc": 0,
+  "entranceKindAcc": 0,
+  "appliedEntranceKindAcc": 0,
+  "roleAcc": 0,
+  "positionAcc": 0,
+  "presetAcc": 0,
+  "shotErr": 0,
+  "sfxBandMiss": 0,
+  "transitionsJaccard": 0,
+  "ms": 0,
+  "usd": 0,
+  "musicOk": "0/0",
+  "filterOk": "0/0",
+  "falseIllustrations": "0/0"
+ },
+ "pictures": [
+  {
+   "model": "gemini-4-hydrogen",
+   "read": "4/4",
+   "kindAcc": 1,
+   "textRecall": 1,
+   "inventedText": 0,
+   "readsSmallAcc": 1,
+   "namesSubject": 1,
+   "descriptionOk": 1,
+   "focusOk": 1,
+   "kinds": "food,screenshot,promo,food",
+   "calls": 1,
+   "ms": 8108,
+   "input": 5793,
+   "cached": 0,
+   "output": 1194,
+   "usd": 0.0176,
+   "bytes": 556488
+  },
+  {
+   "model": "gemini-3.5-flash-lite",
+   "read": "4/4",
+   "kindAcc": 0.75,
+   "textRecall": 1,
+   "inventedText": 0,
+   "readsSmallAcc": 1,
+   "namesSubject": 1,
+   "descriptionOk": 1,
+   "focusOk": 1,
+   "kinds": "product,screenshot,promo,product",
+   "calls": 1,
+   "ms": 4333,
+   "input": 5029,
+   "cached": 0,
+   "output": 534,
+   "usd": 0.0028,
+   "bytes": 556488
+  }
+ ],
+ "pictureNotes": [
+  {
+   "file": "orange.png",
+   "kind": "food",
+   "readsSmall": true,
+   "description": "ภาพวาดส้มสีส้มมีใบสีเขียว",
+   "text": "",
+   "focus": [
+    50,
+    50
+   ]
+  },
+  {
+   "file": "review.png",
+   "kind": "screenshot",
+   "readsSmall": false,
+   "description": "ภาพหน้าจอรีวิวจากลูกค้า 5 ดาวและ 4 ดาว",
+   "text": "รีวิวจากลูกค้า / คุณเมย์ / ซื้อแล้ว 3 ครั้ง / ใช้มา 2 อาทิตย์ ผิวดูใสขึ้นจริง / เนื้อบางเบา ซึมไว ไม่เหนียว / ส่งไว แพ็กดีมาก / คุณฝน / กลิ่นหอมอ่อน ๆ ใช้ดีค่ะ",
+   "focus": [
+    50,
+    40
+   ]
+  },
+  {
+   "file": "promo.png",
+   "kind": "promo",
+   "readsSmall": false,
+   "description": "ป้ายโปรโมชัน 1 แถม 1 เซรั่มวิตามินซี 290 บาท",
+   "text": "โปร 1 แถม 1 / เซรั่มวิตามินซี 290 บาท / วันนี้ถึงสิ้นเดือน",
+   "focus": [
+    50,
+    50
+   ]
+  },
+  {
+   "file": "strawberry.jpeg",
+   "kind": "food",
+   "readsSmall": true,
+   "description": "ภาพถ่ายสตรอว์เบอร์รีสดวางบนโต๊ะไม้",
+   "text": "",
+   "focus": [
+    50,
+    55
+   ]
+  }
+ ],
+ "plans": [],
+ "perCall": {
+  "pictures": {
+   "calls": 2,
+   "ms": 6221,
+   "input": 5411,
+   "cached": 0,
+   "output": 864,
+   "usd": 0.0103,
+   "model": "gemini-4-hydrogen"
+  }
+ },
+ "total": {
+  "calls": 2,
+  "ms": 12441,
+  "input": 10822,
+  "cached": 0,
+  "output": 1728,
+  "usd": 0.0205
+ },
+ "liveCalls": 2
+}

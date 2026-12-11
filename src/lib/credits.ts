@@ -170,6 +170,7 @@ function label(kinds: string[]): string {
   if (has("revise")) return "revise";
   if (has("image") || has("search")) return "image";
   if (has("style-reference")) return "style";
+  if (has("match")) return "match";
   return "other";
 }
 

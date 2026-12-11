@@ -1,0 +1,370 @@
+{
+ "label": "pictures-plan",
+ "at": "2026-12-11T08:29:35.167Z",
+ "models": {
+  "refine": "gemini-3.8-flash (low)",
+  "analyze": "gemini-4-hydrogen (medium)",
+  "assess": "gemini-4-hydrogen (low)",
+  "clarify": "gemini-4-hydrogen (low)",
+  "synthesize": "gemini-4-hydrogen (low)",
+  "plan": "gemini-4-neon (medium)",
+  "review": "gemini-4-hydrogen (medium)",
+  "revise": "gemini-3.8-flash (low)",
+  "style": "gemini-4-hydrogen (medium)",
+  "template": "gemini-4-neon (medium)",
+  "pictures": "gemini-3.5-flash-lite (low)",
+  "match": "gemini-4-hydrogen (low)"
+ },
+ "style": [],
+ "styleMean": {
+  "textRecall": 0,
+  "textPrecision": 0,
+  "timeErr": 0,
+  "entranceAcc": 0,
+  "entranceKindAcc": 0,
+  "appliedEntranceKindAcc": 0,
+  "roleAcc": 0,
+  "positionAcc": 0,
+  "presetAcc": 0,
+  "shotErr": 0,
+  "sfxBandMiss": 0,
+  "transitionsJaccard": 0,
+  "ms": 0,
+  "usd": 0,
+  "musicOk": "0/0",
+  "filterOk": "0/0",
+  "falseIllustrations": "0/0"
+ },
+ "pictures": [
+  {
+   "model": "gemini-3.5-flash-lite",
+   "read": "4/4",
+   "kindAcc": 0.75,
+   "textRecall": 1,
+   "inventedText": 0,
+   "readsSmallAcc": 1,
+   "namesSubject": 1,
+   "descriptionOk": 1,
+   "focusOk": 1,
+   "kinds": "product,screenshot,promo,product",
+   "calls": 1,
+   "ms": 4333,
+   "input": 5029,
+   "cached": 0,
+   "output": 534,
+   "usd": 0.0028,
+   "bytes": 556488
+  }
+ ],
+ "pictureNotes": [
+  {
+   "file": "orange.png",
+   "kind": "product",
+   "readsSmall": true,
+   "description": "ภาพวาดผลส้มสีส้มมีใบไม้สีเขียว",
+   "text": "",
+   "focus": [
+    50,
+    50
+   ]
+  },
+  {
+   "file": "review.png",
+   "kind": "screenshot",
+   "readsSmall": false,
+   "description": "ภาพหน้าจอรีวิวจากลูกค้า",
+   "text": "รีวิวจากลูกค้า / คุณเมย์ / ซื้อแล้ว 3 ครั้ง / ใช้มา 2 อาทิตย์ ผิวดูใสขึ้นจริง / เนื้อบางเบา ซึมไว ไม่เหนียว / ส่งไว แพ็กดีมาก / คุณฝน / กลิ่นหอมอ่อน ๆ ใช้ดีค่ะ",
+   "focus": [
+    50,
+    50
+   ]
+  },
+  {
+   "file": "promo.png",
+   "kind": "promo",
+   "readsSmall": false,
+   "description": "ป้ายโปรโมชันโปร 1 แถม 1 เซรั่มวิตามินซี",
+   "text": "โปร 1 แถม 1 / เซรั่มวิตามินซี 290 บาท / วันนี้ถึงสิ้นเดือน",
+   "focus": [
+    50,
+    50
+   ]
+  },
+  {
+   "file": "strawberry.jpeg",
+   "kind": "product",
+   "readsSmall": true,
+   "description": "ภาพผลสตรอว์เบอร์รีบนโต๊ะไม้",
+   "text": "",
+   "focus": [
+    50,
+    50
+   ]
+  }
+ ],
+ "footage": {
+  "file": "talk.mp4",
+  "duration": 45.13333333333333,
+  "width": 320,
+  "height": 568,
+  "hasAudio": true,
+  "bytes": 2821566
+ },
+ "understanding": {
+  "lines": 19,
+  "scenes": 1,
+  "highlights": 3,
+  "products": 1,
+  "spoken": 30.7,
+  "longLines": 0,
+  "overlappingLines": 0,
+  "outside": 0,
+  "phrasesHeard": 0.91,
+  "timingErr": 0.01,
+  "worstTimingErr": 0.21,
+  "fillersFlagged": 1,
+  "wordsInSilence": 0
+ },
+ "plans": [
+  {
+   "case": "pics-brief",
+   "draft": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 21,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "captions": 1,
+     "music": 1,
+     "text": 5,
+     "sfx": 4,
+     "image": 3,
+     "zoom": 1
+    },
+    "finalDuration": 27.66,
+    "keptShare": 0.61,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 22,
+     "captionCoverage": 0.94,
+     "flashTexts": 0,
+     "staticTexts": 0,
+     "texts": 5,
+     "pictureCollisions": 0,
+     "pictures": 3,
+     "sfxPerMin": 8.7,
+     "avgShot": 2.51,
+     "compileWarnings": 0
+    }
+   },
+   "final": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 21,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "captions": 1,
+     "music": 1,
+     "text": 6,
+     "sfx": 4,
+     "image": 3,
+     "zoom": 1
+    },
+    "finalDuration": 27.66,
+    "keptShare": 0.61,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 22,
+     "captionCoverage": 0.94,
+     "flashTexts": 0,
+     "staticTexts": 0,
+     "texts": 6,
+     "pictureCollisions": 0,
+     "pictures": 3,
+     "sfxPerMin": 8.7,
+     "avgShot": 2.51,
+     "compileWarnings": 0
+    }
+   },
+   "repairs": 0,
+   "reviewNeeded": [
+    "คลิปมีสินค้า 1 ชิ้น แต่ไม่มีหัวข้อสินค้า (product-header / product-luxury)"
+   ],
+   "reviewChanged": {
+    "segmentsChanged": false,
+    "opsRemoved": 0,
+    "opsAdded": 1,
+    "fixes": 4,
+    "warnings": 1
+   },
+   "planCost": {
+    "calls": 1,
+    "ms": 59150,
+    "input": 17374,
+    "cached": 0,
+    "output": 9172,
+    "usd": 0.1897
+   },
+   "reviewCost": {
+    "calls": 1,
+    "ms": 24380,
+    "input": 18630,
+    "cached": 0,
+    "output": 6976,
+    "usd": 0.0803
+   },
+   "cost": {
+    "calls": 4,
+    "ms": 114821,
+    "input": 48456,
+    "cached": 0,
+    "output": 22449,
+    "usd": 0.3359
+   },
+   "finalDetails": [],
+   "draftDetails": [],
+   "cutDraft": {
+    "speechLost": 2.88,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.72,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 21
+   },
+   "cutFinal": {
+    "speechLost": 2.88,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.72,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 21
+   },
+   "picturesDraft": {
+    "rawPlaced": 3,
+    "rawSkipped": 1,
+    "rawForgotten": 0,
+    "rawUnknownIds": 0,
+    "rawDuplicates": 0,
+    "rawOverlaps": 0,
+    "rawFoundClash": 0,
+    "rawLayouts": "review:full orange:sticker promo:full",
+    "placed": 3,
+    "skippedWithReason": 1,
+    "usedOnce": true,
+    "onMoment": "3/3",
+    "startErr": 0.02,
+    "outside": 0,
+    "badLength": 0,
+    "overlapInTime": 0,
+    "onFace": 0,
+    "onCaptions": 0,
+    "onText": 0,
+    "offFrame": 0,
+    "where": [
+     "review 2.7-6.7s x0.5 y0.5 w1 h1 cover",
+     "orange 13.3-16.3s x0.16 y0.23 w0.22 h0.12",
+     "promo 23.5-26.9s x0.5 y0.34 w0.92 h0.29"
+    ]
+   },
+   "picturesFinal": {
+    "rawPlaced": 3,
+    "rawSkipped": 1,
+    "rawForgotten": 0,
+    "rawUnknownIds": 0,
+    "rawDuplicates": 0,
+    "rawOverlaps": 0,
+    "rawFoundClash": 0,
+    "rawLayouts": "review:full orange:sticker promo:full",
+    "placed": 3,
+    "skippedWithReason": 1,
+    "usedOnce": true,
+    "onMoment": "3/3",
+    "startErr": 0.02,
+    "outside": 0,
+    "badLength": 0,
+    "overlapInTime": 0,
+    "onFace": 0,
+    "onCaptions": 0,
+    "onText": 0,
+    "offFrame": 0,
+    "where": [
+     "review 2.7-6.7s x0.5 y0.5 w1 h1 cover",
+     "orange 13.3-16.3s x0.16 y0.23 w0.22 h0.12",
+     "promo 23.5-26.9s x0.5 y0.34 w0.92 h0.29"
+    ]
+   }
+  }
+ ],
+ "perCall": {
+  "pictures": {
+   "calls": 1,
+   "ms": 4333,
+   "input": 5029,
+   "cached": 0,
+   "output": 534,
+   "usd": 0.0028,
+   "model": "gemini-3.5-flash-lite"
+  },
+  "refine": {
+   "calls": 1,
+   "ms": 8146,
+   "input": 1913,
+   "cached": 0,
+   "output": 837,
+   "usd": 0.0091,
+   "model": "gemini-3.8-flash"
+  },
+  "analyze": {
+   "calls": 1,
+   "ms": 23145,
+   "input": 10539,
+   "cached": 0,
+   "output": 5464,
+   "usd": 0.0568,
+   "model": "gemini-4-hydrogen"
+  },
+  "plan": {
+   "calls": 1,
+   "ms": 59150,
+   "input": 17374,
+   "cached": 0,
+   "output": 9172,
+   "usd": 0.1897,
+   "model": "gemini-4-neon"
+  },
+  "review": {
+   "calls": 1,
+   "ms": 24380,
+   "input": 18630,
+   "cached": 0,
+   "output": 6976,
+   "usd": 0.0803,
+   "model": "gemini-4-hydrogen"
+  }
+ },
+ "total": {
+  "calls": 5,
+  "ms": 119154,
+  "input": 53485,
+  "cached": 0,
+  "output": 22983,
+  "usd": 0.3387
+ },
+ "liveCalls": 0
+}

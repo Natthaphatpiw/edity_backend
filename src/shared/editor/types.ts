@@ -33,6 +33,8 @@ export interface MediaAsset {
   gemini?: { uri: string; mimeType: string; name: string; uploadedAt: number };
   /** pictures found by the image tool: where they came from and how to credit them */
   credit?: ImageCredit;
+  /** a picture the user gave Edity to place: what was read from it (kept, so planning again reads nothing again) */
+  picture?: import("../ai/contracts").PictureInfo;
 }
 
 export interface ImageCredit {
@@ -65,6 +67,31 @@ export interface FilterSettings {
   temperature: number; // -1..1 (cool..warm)
   blur: number; // px at 1080 ref
   vignette: number; // 0..1
+  /** colour wheel turn in degrees, -180..180 (0 = unchanged) */
+  hue?: number;
+  /** -1..1 (green..magenta), 0 = unchanged */
+  tint?: number;
+  /** 0..1, lifts the darkest tones for a washed film look */
+  fade?: number;
+}
+
+/** how a clip's picture mixes with what is under it (canvas composite operations) */
+export type BlendMode = "normal" | "screen" | "multiply" | "overlay" | "soft-light" | "hard-light" | "lighten" | "darken" | "difference";
+
+/** share of the source picture cut away from each side, 0..0.9 */
+export interface CropRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** a named point on the timeline */
+export interface Marker {
+  id: string;
+  /** seconds */
+  t: number;
+  label?: string;
 }
 
 export type AnimationType =
@@ -181,6 +208,13 @@ export interface VideoClip extends ClipBase, MediaClipFields {
   animationIn?: ClipAnimation;
   animationOut?: ClipAnimation;
   zoom?: ZoomKey[];
+  /** mirror left-right / top-bottom */
+  flipH?: boolean;
+  flipV?: boolean;
+  crop?: CropRect;
+  /** default "normal" */
+  blend?: BlendMode;
+  motion?: LoopMotion;
 }
 
 export interface ImageClip extends ClipBase {
@@ -196,6 +230,12 @@ export interface ImageClip extends ClipBase {
   /** overlay pictures only (not the main track) */
   frame?: ImageFrame;
   motion?: LoopMotion;
+  /** mirror left-right / top-bottom */
+  flipH?: boolean;
+  flipV?: boolean;
+  crop?: CropRect;
+  /** default "normal" */
+  blend?: BlendMode;
 }
 
 export interface AudioClip extends ClipBase, MediaClipFields {
@@ -264,6 +304,8 @@ export interface Project {
   tracks: Track[];
   clips: Clip[];
   assets: MediaAsset[];
+  /** named points on the ruler (optional: older saved projects have none) */
+  markers?: Marker[];
 }
 
 export const ASPECT_SIZES: Record<AspectRatio, { w: number; h: number; label: string }> = {

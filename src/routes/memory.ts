@@ -3,6 +3,11 @@
  * Users can read, rename, set default, and delete everything here — nothing is hidden.
  *
  * Stored in two tables: creator_memory (habits, notes, events) and style_profiles.
+ *
+ * The creator can pause it (`enabled = false`, PUT /enabled). While paused the AI gets none of
+ * it (compactMemory returns nothing) and nothing new is learned (the routes that record edits
+ * and requests do nothing), so every clip is cut as if for a new creator. What is stored stays,
+ * and the creator can still read, edit and delete it.
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
@@ -31,6 +36,8 @@ async function loadCore(q: Q, userId: string, lock = false): Promise<Core> {
     notes: r.notes as string[],
     events: r.events as MemoryEvent[],
     updatedAt: (r.updated_at as Date).toISOString(),
+    // absent on a database from before the switch existed: on
+    enabled: r.enabled !== false,
   };
 }
 
@@ -55,9 +62,10 @@ function pushEvent(m: Core, kind: MemoryEventKind, text: string) {
   m.events = [{ id: id("mev"), at: now(), kind, text: text.slice(0, 240) }, ...m.events].slice(0, MAX_EVENTS);
 }
 
-/** append one line to the user's memory log (used by templates and the routes below) */
+/** append one line to the user's memory log (used by templates and the routes below); nothing while memory is paused */
 export async function logMemoryEvent(q: Q, userId: string, kind: MemoryEventKind, text: string) {
   const m = await loadCore(q, userId, true);
+  if (!m.enabled) return;
   pushEvent(m, kind, text);
   await saveCore(q, userId, m);
 }
@@ -77,7 +85,9 @@ const top = (r: Record<string, number>) => Object.entries(r).sort((a, b) => b[1]
 /** Small summary the prompts receive — never the raw event log. */
 export async function compactMemory(userId: string | undefined) {
   if (!userId) return undefined;
-  const [r] = await sql`select habits, notes, events from creator_memory where user_id = ${userId}`;
+  const [r] = await sql`select * from creator_memory where user_id = ${userId}`;
+  // paused: the prompts get nothing, the default style included
+  if (r && r.enabled === false) return undefined;
   const [def] = await sql`select name, dna from style_profiles where user_id = ${userId} and is_default limit 1`;
   if (!r && !def) return undefined;
   const h = { ...emptyHabits(), ...((r?.habits ?? {}) as CreatorMemory["habits"]) };
@@ -112,12 +122,32 @@ export const memory = new Hono<Env>()
       return toResponse(e);
     }
   })
+  /** pause or resume: `{ enabled: boolean }` */
+  .put("/enabled", async (c) => {
+    try {
+      const u = requireUser(c);
+      const b = (await c.req.json()) as { enabled?: unknown };
+      if (typeof b.enabled !== "boolean") throw bad("ต้องระบุว่าเปิดหรือปิด");
+      const on = b.enabled;
+      const m = await tx(async (q) => {
+        await loadCore(q, u.id, true);
+        await q`update creator_memory set enabled = ${on}, updated_at = now() where user_id = ${u.id}`;
+        return loadMemory(q, u.id);
+      });
+      return c.json(m);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
   .delete("/", async (c) => {
     try {
       const u = requireUser(c);
       const m = await tx(async (q) => {
+        // forgetting everything keeps the switch where the creator left it
+        const [was] = await q`select enabled from creator_memory where user_id = ${u.id}`;
         await q`delete from style_profiles where user_id = ${u.id}`;
         await q`delete from creator_memory where user_id = ${u.id}`;
+        if (was && was.enabled === false) await q`insert into creator_memory (user_id, enabled) values (${u.id}, false)`;
         return loadMemory(q, u.id);
       });
       return c.json(m);
@@ -188,6 +218,7 @@ export const memory = new Hono<Env>()
       const u = requireUser(c);
       const b = (await c.req.json()) as { preferences?: UserPreferences; summary?: string };
       const m = await updateCore(u.id, (core) => {
+        if (!core.enabled) return;
         const p = b.preferences;
         const h = core.habits;
         if (p) {

@@ -18,7 +18,10 @@ import { CREDITS_PER_USD, OVERDRAFT, SIGNUP_BONUS } from "./lib/pricing";
 import { market } from "./routes/market";
 import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
+import { sounds } from "./routes/sounds";
 import { files } from "./routes/files";
+import { hub } from "./routes/hub";
+import { employer } from "./routes/employer";
 import { uploads } from "./routes/uploads";
 
 /** whether the sign-in and credit tables exist (GET /health) */
@@ -67,7 +70,7 @@ export const app = new Hono<Env>()
         auth: db ? await tablesReady() : false,
         credits: { perUsd: CREDITS_PER_USD, signupBonus: SIGNUP_BONUS, overdraft: OVERDRAFT },
         service: "edity-backend",
-        version: "0.5.0",
+        version: "0.6.0",
       },
       db ? 200 : 503,
     );
@@ -88,7 +91,10 @@ export const app = new Hono<Env>()
   .route("/v1/credits", credits)
   .route("/v1/me/memory", memory)
   .route("/v1/templates", templates)
+  .route("/v1/sounds", sounds)
   .route("/v1/market", market)
+  .route("/v1/hub", hub)
+  .route("/v1/employer", employer)
   .route("/v1/uploads", uploads)
   .route("/v1/files", files)
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))

@@ -31,6 +31,12 @@ export const STAGES = {
   style: { model: envModel("GEMINI_MODEL_STYLE", "GEMINI_MODEL_ANALYZE", "GEMINI_MODEL"), thinking: "medium" as Thinking, budgetMs: 200_000 },
   // prompt → template skeleton (no footage)
   template: { model: envModel("GEMINI_MODEL_TEMPLATE", "GEMINI_MODEL_PLAN", "GEMINI_MODEL"), thinking: "medium" as Thinking, budgetMs: 150_000 },
+  // the user's own pictures → what each one shows (one batched look at up to 6 pictures). The small
+  // model reads them as well as the analyze model does at a sixth of the price (docs/AI.md), so it is
+  // the default here even when GEMINI_MODEL names a larger one.
+  pictures: { model: process.env.GEMINI_MODEL_PICTURES?.split("#")[0].trim() || "gemini-3.5-flash-lite", thinking: "low" as Thinking, budgetMs: 90_000 },
+  // employer's brief → the creators that fit it (reads profiles, no footage)
+  match: { model: envModel("GEMINI_MODEL_MATCH", "GEMINI_MODEL_CLARIFY", "GEMINI_MODEL"), thinking: "low" as Thinking, budgetMs: 50_000 },
 };
 export type Stage = keyof typeof STAGES;
 
@@ -125,7 +131,20 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isOverload = (e: unknown) => /\b(503|429)\b|high demand|overloaded|RESOURCE_EXHAUSTED|UNAVAILABLE|try again later/i.test(msgOf(e));
 const isTimeout = (e: unknown) => (e instanceof Error && /Timeout/i.test(e.name)) || /timed out|ContinuationInterrupted/i.test(msgOf(e));
 const isTransient = (e: unknown) => /\b(500|502|504)\b|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up/i.test(msgOf(e));
+/** the provider refused the account itself (no prepaid balance left, billing off, key revoked): no model in the chain will answer */
+const isAccountRefusal = (e: unknown) => !(e instanceof AIError) && /\b(401|402|403)\b|prepayment|billing|API key not valid|API_KEY_INVALID|PERMISSION_DENIED/i.test(msgOf(e));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const ACCOUNT_REFUSED = "ระบบ AI ของ Edity ใช้งานไม่ได้ชั่วคราว ลองใหม่อีกครั้งภายหลัง ขั้นตอนที่ไม่สำเร็จไม่คิดเครดิต";
+
+/**
+ * For provider calls made outside `runJson` (the footage upload): an account refusal becomes the
+ * same plain 503 the stages answer with, and the cause is logged. Any other error passes through.
+ */
+export function plainRefusal(e: unknown, where: string): unknown {
+  if (!isAccountRefusal(e)) return e;
+  console.error(`[ai:${where}] the provider refused this account (billing or key). Every AI call fails until that is fixed:`, msgOf(e).slice(0, 240));
+  return new AIError(ACCOUNT_REFUSED, 503);
+}
 
 /**
  * Runs one stage and returns parsed JSON that matches `schema`.
@@ -133,6 +152,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *   (the busy model is skipped for COOLDOWN_MS so later stages don't wait on it).
  * - `tools` (e.g. google_search) are optional; a non-API failure with tools retries without them.
  * - Transient errors / malformed JSON are retried on the same model.
+ * - The provider refusing the account (billing, key) fails at once with a plain 503.
  */
 export async function runJson<T>(opts: JsonCall): Promise<{ data: T; usage?: unknown; model: string }> {
   const ai = gemini();
@@ -181,6 +201,12 @@ export async function runJson<T>(opts: JsonCall): Promise<{ data: T; usage?: unk
           }
         } catch (e) {
           lastError = e;
+          if (isAccountRefusal(e)) {
+            // seen 2026-12-11: "402 Your prepayment credits are depleted". The creator can do nothing
+            // about it and must not read the provider's billing message: say it plainly, log the cause.
+            console.error(`[ai:${opts.stage}] ${model}: the provider refused this account (billing or key). Every AI call fails until that is fixed:`, msgOf(e).slice(0, 240));
+            throw new AIError(ACCOUNT_REFUSED, 503);
+          }
           if (isOverload(e) || isTimeout(e)) {
             cooldown.set(model, Date.now() + COOLDOWN_MS);
             console.warn(`[ai:${opts.stage}] ${model} busy after ${Date.now() - t0}ms → next model:`, msgOf(e).slice(0, 100));

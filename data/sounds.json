@@ -1,0 +1,2484 @@
+{
+ "about": "Edity sound library. Every file is public domain (CC0 1.0). Checked on 2026-12-11: the licence stated on each source page (OpenGameArt, Freesound) and the licence file inside each Kenney pack. Music is kept at its full length (MP3 160 kbps, loudness matched to -16 LUFS); two short loops are repeated to a usable length.",
+ "sources": [
+  {
+   "name": "Kenney",
+   "licence": "CC0-1.0",
+   "licenceUrl": "https://kenney.nl/support",
+   "evidence": "all game assets on the asset pages are public domain licensed (CC0)",
+   "pages": [
+    "https://kenney.nl/assets/interface-sounds",
+    "https://kenney.nl/assets/ui-audio",
+    "https://kenney.nl/assets/impact-sounds",
+    "https://kenney.nl/assets/digital-audio",
+    "https://kenney.nl/assets/music-jingles",
+    "https://kenney.nl/assets/casino-audio"
+   ]
+  },
+  {
+   "name": "OpenGameArt",
+   "licence": "CC0-1.0",
+   "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "evidence": "License(s): CC0"
+  },
+  {
+   "name": "Freesound",
+   "licence": "CC0-1.0",
+   "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "evidence": "You can copy, modify, distribute and perform the sound, even for commercial purposes"
+  }
+ ],
+ "sounds": [
+  {
+   "id": "upbeat-happy-vibes",
+   "kind": "music",
+   "file": "music/upbeat-happy-vibes.mp3",
+   "title": "Happy Vibes",
+   "labelTh": "แฮปปี้ไวบ์ส ซินธ์เรโทรสดใส",
+   "category": "upbeat",
+   "tags": [
+    "happy",
+    "upbeat",
+    "island",
+    "retro",
+    "synth",
+    "loop"
+   ],
+   "duration": 45.45,
+   "licence": "CC0-1.0",
+   "author": "Ruskerdax",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/happy-vibes"
+  },
+  {
+   "id": "upbeat-funky-house",
+   "kind": "music",
+   "file": "music/upbeat-funky-house.mp3",
+   "title": "Funky House",
+   "labelTh": "ฟังกี้เฮาส์ ซัมเมอร์ปาร์ตี้",
+   "category": "upbeat",
+   "tags": [
+    "house",
+    "dance",
+    "summer",
+    "tropical",
+    "party",
+    "happy"
+   ],
+   "duration": 68.73,
+   "licence": "CC0-1.0",
+   "author": "Of Far Different Nature",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/funky-house"
+  },
+  {
+   "id": "upbeat-happy-clappy-loop",
+   "kind": "music",
+   "file": "music/upbeat-happy-clappy-loop.mp3",
+   "title": "Happy Clappy Loop",
+   "labelTh": "เปียโนร่าเริง จังหวะตบมือ",
+   "category": "upbeat",
+   "tags": [
+    "piano",
+    "cheerful",
+    "happy",
+    "fun",
+    "loop"
+   ],
+   "duration": 69.8,
+   "licence": "CC0-1.0",
+   "author": "OwlishMedia",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/happy-clappy-loop"
+  },
+  {
+   "id": "upbeat-happier-tune",
+   "kind": "music",
+   "file": "music/upbeat-happier-tune.mp3",
+   "title": "Happier Tune",
+   "labelTh": "ซินธ์ป๊อปเร็ว อารมณ์ดี",
+   "category": "upbeat",
+   "tags": [
+    "synthpop",
+    "fast",
+    "upbeat",
+    "chill"
+   ],
+   "duration": 128.78,
+   "licence": "CC0-1.0",
+   "author": "Gena Sealov",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/happier-tune"
+  },
+  {
+   "id": "chill-lofi-inspired",
+   "kind": "music",
+   "file": "music/chill-lofi-inspired.mp3",
+   "title": "Chill lofi inspired",
+   "labelTh": "โลไฟชิล เปียโนแจ๊ส",
+   "category": "chill",
+   "tags": [
+    "lofi",
+    "chill",
+    "jazzy",
+    "piano",
+    "hiphop"
+   ],
+   "duration": 123.17,
+   "licence": "CC0-1.0",
+   "author": "omfgdude",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/chill-lofi-inspired"
+  },
+  {
+   "id": "chill-lofi-hip-hop",
+   "kind": "music",
+   "file": "music/chill-lofi-hip-hop.mp3",
+   "title": "lofi hip hop",
+   "labelTh": "โลไฟฮิปฮอป ผ่อนคลาย",
+   "category": "chill",
+   "tags": [
+    "lofi",
+    "hiphop",
+    "chill",
+    "beats",
+    "relaxing"
+   ],
+   "duration": 149.89,
+   "licence": "CC0-1.0",
+   "author": "omfgdude",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/lofi-hip-hop"
+  },
+  {
+   "id": "chill-happy-lofi-day",
+   "kind": "music",
+   "file": "music/chill-happy-lofi-day.mp3",
+   "title": "happy lofi day",
+   "labelTh": "โลไฟอารมณ์ดี",
+   "category": "chill",
+   "tags": [
+    "lofi",
+    "happy",
+    "rhodes",
+    "drums",
+    "vlog"
+   ],
+   "duration": 116.43,
+   "licence": "CC0-1.0",
+   "author": "Tarush Singhal",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/happy-lofi-day"
+  },
+  {
+   "id": "chill-mocha-frapp",
+   "kind": "music",
+   "file": "music/chill-mocha-frapp.mp3",
+   "title": "Mocha Frapp",
+   "labelTh": "แจ๊สชิล บรรยากาศคาเฟ่",
+   "category": "chill",
+   "tags": [
+    "jazz",
+    "chill",
+    "cafe",
+    "electronic"
+   ],
+   "duration": 129.93,
+   "licence": "CC0-1.0",
+   "author": "Pro Sensory",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/mocha-frapp"
+  },
+  {
+   "id": "chill-which-brand-of-mustard",
+   "kind": "music",
+   "file": "music/chill-which-brand-of-mustard.mp3",
+   "title": "Which Brand Of Mustard Shall I Buy",
+   "labelTh": "บอสซาโนวา เดินช้อปปิ้ง",
+   "category": "chill",
+   "tags": [
+    "bossa-nova",
+    "shopping",
+    "store",
+    "elevator",
+    "chill"
+   ],
+   "duration": 130.04,
+   "licence": "CC0-1.0",
+   "author": "congusbongus",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/which-brand-of-mustard-shall-i-buy"
+  },
+  {
+   "id": "luxury-snowfall",
+   "kind": "music",
+   "file": "music/luxury-snowfall.mp3",
+   "title": "Snowfall",
+   "labelTh": "เปียโนวอลทซ์ ละมุนหรู",
+   "category": "luxury",
+   "tags": [
+    "piano",
+    "waltz",
+    "elegant",
+    "slow"
+   ],
+   "duration": 60.79,
+   "licence": "CC0-1.0",
+   "author": "Kistol",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/snowfall"
+  },
+  {
+   "id": "luxury-daisy",
+   "kind": "music",
+   "file": "music/luxury-daisy.mp3",
+   "title": "Daisy",
+   "labelTh": "เปียโนคลาสสิก โรแมนติก",
+   "category": "luxury",
+   "tags": [
+    "piano",
+    "classical",
+    "romantic",
+    "calm",
+    "bittersweet"
+   ],
+   "duration": 128.03,
+   "licence": "CC0-1.0",
+   "author": "Kistol",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/daisy"
+  },
+  {
+   "id": "luxury-meadow-thoughts",
+   "kind": "music",
+   "file": "music/luxury-meadow-thoughts.mp3",
+   "title": "Meadow Thoughts",
+   "labelTh": "ฮาร์ปเดี่ยว สงบหรู",
+   "category": "luxury",
+   "tags": [
+    "harp",
+    "solo",
+    "calm",
+    "elegant"
+   ],
+   "duration": 149.79,
+   "licence": "CC0-1.0",
+   "author": "Écrivain",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/meadow-thoughts"
+  },
+  {
+   "id": "luxury-calm-piano-vaporware",
+   "kind": "music",
+   "file": "music/luxury-calm-piano-vaporware.mp3",
+   "title": "Calm Piano 1 (Vaporware)",
+   "labelTh": "เปียโนสงบ บรรยากาศพรีเมียม",
+   "category": "luxury",
+   "tags": [
+    "piano",
+    "ambient",
+    "calm",
+    "relaxing",
+    "premium"
+   ],
+   "duration": 163.29,
+   "licence": "CC0-1.0",
+   "author": "cynicmusic",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/calm-piano-1-vaporware"
+  },
+  {
+   "id": "luxury-slow-stride",
+   "kind": "music",
+   "file": "music/luxury-slow-stride.mp3",
+   "title": "Slow Stride",
+   "labelTh": "ช้า นุ่ม สมูท",
+   "category": "luxury",
+   "tags": [
+    "slow",
+    "smooth",
+    "chill",
+    "relax",
+    "loop"
+   ],
+   "duration": 131.06,
+   "licence": "CC0-1.0",
+   "author": "isaiah658",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/slow-stride"
+  },
+  {
+   "id": "cute-kawaii-8bit",
+   "kind": "music",
+   "file": "music/cute-kawaii-8bit.mp3",
+   "title": "kawaii 8bit",
+   "labelTh": "คาวาอี้ 8 บิต น่ารัก",
+   "category": "cute",
+   "tags": [
+    "kawaii",
+    "cute",
+    "8bit",
+    "chiptune"
+   ],
+   "duration": 67.29,
+   "licence": "CC0-1.0",
+   "author": "haruta",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/kawaii-8bit"
+  },
+  {
+   "id": "cute-candy-day",
+   "kind": "music",
+   "file": "music/cute-candy-day.mp3",
+   "title": "candy day",
+   "labelTh": "แคนดี้เดย์ หวานน่ารัก",
+   "category": "cute",
+   "tags": [
+    "cute",
+    "candy",
+    "sweet",
+    "playful"
+   ],
+   "duration": 96.08,
+   "licence": "CC0-1.0",
+   "author": "haruta",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/candy-day"
+  },
+  {
+   "id": "cute-happy-lullaby",
+   "kind": "music",
+   "file": "music/cute-happy-lullaby.mp3",
+   "title": "Happy Lullaby (song17)",
+   "labelTh": "กล่อมเบา ๆ เสียงระฆังใส",
+   "category": "cute",
+   "tags": [
+    "lullaby",
+    "bells",
+    "happy",
+    "calm",
+    "cute"
+   ],
+   "duration": 39.55,
+   "licence": "CC0-1.0",
+   "author": "cynicmusic",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/happy-lullaby-song17"
+  },
+  {
+   "id": "cute-flowerbed-fields",
+   "kind": "music",
+   "file": "music/cute-flowerbed-fields.mp3",
+   "title": "Flowerbed Fields [Loop]",
+   "labelTh": "ทุ่งดอกไม้ ชิปทูนสดใส",
+   "category": "cute",
+   "tags": [
+    "chiptune",
+    "cute",
+    "cheerful",
+    "loop"
+   ],
+   "duration": 105.98,
+   "licence": "CC0-1.0",
+   "author": "Zane Little Music",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/flowerbed-fields-loop"
+  },
+  {
+   "id": "hype-try-me",
+   "kind": "music",
+   "file": "music/hype-try-me.mp3",
+   "title": "Try me!",
+   "labelTh": "แทร็ปดิบ ตัดเร็ว",
+   "category": "hype",
+   "tags": [
+    "trap",
+    "gritty",
+    "loop",
+    "fast-cuts"
+   ],
+   "duration": 66.25,
+   "licence": "CC0-1.0",
+   "author": "iamoneabe",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/try-me"
+  },
+  {
+   "id": "hype-espelhar",
+   "kind": "music",
+   "file": "music/hype-espelhar.mp3",
+   "title": "Espelhar - LOUD Melodic EDM",
+   "labelTh": "อีดีเอ็มเมโลดิก ดังกระแทก",
+   "category": "hype",
+   "tags": [
+    "edm",
+    "dance",
+    "loud",
+    "140bpm",
+    "synth"
+   ],
+   "duration": 185.99,
+   "licence": "CC0-1.0",
+   "author": "Fupi",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/espelhar-loud-melodic-edm"
+  },
+  {
+   "id": "hype-black-diamond",
+   "kind": "music",
+   "file": "music/hype-black-diamond.mp3",
+   "title": "Black Diamond",
+   "labelTh": "ดรัมแอนด์เบส เร็วแรง",
+   "category": "hype",
+   "tags": [
+    "drum-and-bass",
+    "fast",
+    "143bpm",
+    "edm",
+    "loop"
+   ],
+   "duration": 201.48,
+   "licence": "CC0-1.0",
+   "author": "Joth",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/black-diamond"
+  },
+  {
+   "id": "hype-joyfully",
+   "kind": "music",
+   "file": "music/hype-joyfully.mp3",
+   "title": "Joyfully",
+   "labelTh": "อีดีเอ็มปาร์ตี้ 170 BPM",
+   "category": "hype",
+   "tags": [
+    "edm",
+    "party",
+    "synth",
+    "exciting",
+    "170bpm"
+   ],
+   "duration": 93.2,
+   "licence": "CC0-1.0",
+   "author": "MintoDog",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/joyfully"
+  },
+  {
+   "id": "hype-bouncer",
+   "kind": "music",
+   "file": "music/hype-bouncer.mp3",
+   "title": "Bouncer",
+   "labelTh": "อิเล็กโทรบีตหนัก",
+   "category": "hype",
+   "tags": [
+    "electro",
+    "techno",
+    "hard-beat",
+    "house"
+   ],
+   "duration": 93.78,
+   "licence": "CC0-1.0",
+   "author": "Of Far Different Nature",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/bouncer-0"
+  },
+  {
+   "id": "acoustic-etirwer",
+   "kind": "music",
+   "file": "music/acoustic-etirwer.mp3",
+   "title": "Etirwer",
+   "labelTh": "กีตาร์ไนลอน เรียบง่าย",
+   "category": "acoustic",
+   "tags": [
+    "acoustic",
+    "guitar",
+    "nylon",
+    "simple",
+    "loop"
+   ],
+   "duration": 130.27,
+   "licence": "CC0-1.0",
+   "author": "Kistol",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/etirwer"
+  },
+  {
+   "id": "acoustic-just-you-and-me",
+   "kind": "music",
+   "file": "music/acoustic-just-you-and-me.mp3",
+   "title": "Just you and me Guitar",
+   "labelTh": "กีตาร์แจ๊สป๊อป อบอุ่น",
+   "category": "acoustic",
+   "tags": [
+    "guitar",
+    "jazz",
+    "pop",
+    "warm"
+   ],
+   "duration": 99.08,
+   "licence": "CC0-1.0",
+   "author": "Pro Sensory",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/just-you-and-me-guitar"
+  },
+  {
+   "id": "acoustic-small-things",
+   "kind": "music",
+   "file": "music/acoustic-small-things.mp3",
+   "title": "Small Things",
+   "labelTh": "เปียโนกีตาร์ เหงาอบอุ่น",
+   "category": "acoustic",
+   "tags": [
+    "piano",
+    "guitar",
+    "strings",
+    "melancholy",
+    "honest"
+   ],
+   "duration": 63.19,
+   "licence": "CC0-1.0",
+   "author": "3xBlast",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/small-things"
+  },
+  {
+   "id": "acoustic-ukulele-forest",
+   "kind": "music",
+   "file": "music/acoustic-ukulele-forest.mp3",
+   "title": "Ukulele Forest (Beginning, Loop and End)",
+   "labelTh": "อูคูเลเล่เรียบง่าย บรรยากาศป่า",
+   "category": "acoustic",
+   "tags": [
+    "ukulele",
+    "acoustic",
+    "simple",
+    "forest"
+   ],
+   "duration": 57.31,
+   "licence": "CC0-1.0",
+   "author": "StarNinjas",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/ukulele-forest-beginning-loop-and-end"
+  },
+  {
+   "id": "cinematic-generic-trailer",
+   "kind": "music",
+   "file": "music/cinematic-generic-trailer.mp3",
+   "title": "Generic trailer music",
+   "labelTh": "เทรลเลอร์ดราม่า ยิ่งใหญ่",
+   "category": "cinematic",
+   "tags": [
+    "trailer",
+    "dramatic",
+    "epic"
+   ],
+   "duration": 161.12,
+   "licence": "CC0-1.0",
+   "author": "Emma_MA",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/generic-trailer-music"
+  },
+  {
+   "id": "cinematic-a-legend-will-rise",
+   "kind": "music",
+   "file": "music/cinematic-a-legend-will-rise.mp3",
+   "title": "A Legend Will Rise (Orchestral)",
+   "labelTh": "ออร์เคสตราฮึกเหิม",
+   "category": "cinematic",
+   "tags": [
+    "orchestral",
+    "epic",
+    "uplifting"
+   ],
+   "duration": 69.64,
+   "licence": "CC0-1.0",
+   "author": "CodeManu",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/a-legend-will-rise-orchestral"
+  },
+  {
+   "id": "cinematic-field-of-dreams",
+   "kind": "music",
+   "file": "music/cinematic-field-of-dreams.mp3",
+   "title": "The Field Of Dreams",
+   "labelTh": "ทุ่งแห่งฝัน บรรยากาศภาพยนตร์",
+   "category": "cinematic",
+   "tags": [
+    "cinematic",
+    "instrumental",
+    "background"
+   ],
+   "duration": 83.83,
+   "licence": "CC0-1.0",
+   "author": "pauliuw",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/the-field-of-dreams"
+  },
+  {
+   "id": "cinematic-beautiful-forest",
+   "kind": "music",
+   "file": "music/cinematic-beautiful-forest.mp3",
+   "title": "Beautiful Forest [Orchestra]",
+   "labelTh": "ป่างาม ออร์เคสตรา ท่องเที่ยว",
+   "category": "cinematic",
+   "tags": [
+    "orchestra",
+    "cinematic",
+    "calm",
+    "strings",
+    "flute",
+    "travel"
+   ],
+   "duration": 70.03,
+   "licence": "CC0-1.0",
+   "author": "nene",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/beautiful-forest-orchestra"
+  },
+  {
+   "id": "funny-fridge-is-hungry",
+   "kind": "music",
+   "file": "music/funny-fridge-is-hungry.mp3",
+   "title": "The Fridge is Hungry",
+   "labelTh": "ตลกกวน ๆ ตัวละครเพี้ยน",
+   "category": "funny",
+   "tags": [
+    "comedy",
+    "comedic",
+    "quirky"
+   ],
+   "duration": 189.2,
+   "licence": "CC0-1.0",
+   "author": "congusbongus",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/the-fridge-is-hungry"
+  },
+  {
+   "id": "funny-wacky-workings",
+   "kind": "music",
+   "file": "music/funny-wacky-workings.mp3",
+   "title": "Wacky Workings",
+   "labelTh": "เบสฟังกี้ กวน ๆ",
+   "category": "funny",
+   "tags": [
+    "wacky",
+    "funny",
+    "slap-bass",
+    "loop"
+   ],
+   "duration": 79.26,
+   "licence": "CC0-1.0",
+   "author": "Fupi",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/wacky-workings"
+  },
+  {
+   "id": "funny-recorder-jam",
+   "kind": "music",
+   "file": "music/funny-recorder-jam.mp3",
+   "title": "Recorder Jam",
+   "labelTh": "ขลุ่ยรีคอร์เดอร์ ของเล่นกวน ๆ",
+   "category": "funny",
+   "tags": [
+    "quirky",
+    "funny",
+    "recorder",
+    "glockenspiel",
+    "toys"
+   ],
+   "duration": 32.13,
+   "licence": "CC0-1.0",
+   "author": "Of Far Different Nature",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/recorder-jam"
+  },
+  {
+   "id": "funny-catchy-swing",
+   "kind": "music",
+   "file": "music/funny-catchy-swing.mp3",
+   "title": "Catchy Swing",
+   "labelTh": "สวิงแจ๊ส แซกโซโฟน ติดหู",
+   "category": "funny",
+   "tags": [
+    "swing",
+    "jazz",
+    "saxophone",
+    "happy",
+    "catchy"
+   ],
+   "duration": 60.08,
+   "licence": "CC0-1.0",
+   "author": "Doge",
+   "sourceName": "OpenGameArt",
+   "sourceUrl": "https://opengameart.org/content/catchy-swing"
+  },
+  {
+   "id": "click-soft-01",
+   "kind": "sfx",
+   "file": "sfx/click-soft-01.wav",
+   "title": "click_001.ogg",
+   "labelTh": "คลิกเบา",
+   "category": "click",
+   "tags": [
+    "click",
+    "soft",
+    "ui",
+    "tap"
+   ],
+   "duration": 0.1,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-button-01",
+   "kind": "sfx",
+   "file": "sfx/click-button-01.wav",
+   "title": "click1.ogg",
+   "labelTh": "คลิกปุ่ม 1",
+   "category": "click",
+   "tags": [
+    "click",
+    "button",
+    "ui"
+   ],
+   "duration": 0.09,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/ui-audio"
+  },
+  {
+   "id": "click-button-02",
+   "kind": "sfx",
+   "file": "sfx/click-button-02.wav",
+   "title": "click3.ogg",
+   "labelTh": "คลิกปุ่ม 2",
+   "category": "click",
+   "tags": [
+    "click",
+    "button",
+    "ui"
+   ],
+   "duration": 0.08,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/ui-audio"
+  },
+  {
+   "id": "click-mouse-01",
+   "kind": "sfx",
+   "file": "sfx/click-mouse-01.wav",
+   "title": "mouseclick1.ogg",
+   "labelTh": "คลิกเมาส์",
+   "category": "click",
+   "tags": [
+    "click",
+    "mouse",
+    "press"
+   ],
+   "duration": 0.06,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/ui-audio"
+  },
+  {
+   "id": "click-switch-01",
+   "kind": "sfx",
+   "file": "sfx/click-switch-01.wav",
+   "title": "switch1.ogg",
+   "labelTh": "สวิตช์ 1",
+   "category": "click",
+   "tags": [
+    "switch",
+    "click",
+    "toggle"
+   ],
+   "duration": 0.2,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/ui-audio"
+  },
+  {
+   "id": "click-switch-02",
+   "kind": "sfx",
+   "file": "sfx/click-switch-02.wav",
+   "title": "switch16.ogg",
+   "labelTh": "สวิตช์ 2",
+   "category": "click",
+   "tags": [
+    "switch",
+    "click",
+    "toggle"
+   ],
+   "duration": 0.29,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/ui-audio"
+  },
+  {
+   "id": "click-switch-03",
+   "kind": "sfx",
+   "file": "sfx/click-switch-03.wav",
+   "title": "switch_003.ogg",
+   "labelTh": "สวิตช์ 3",
+   "category": "click",
+   "tags": [
+    "switch",
+    "click",
+    "mechanical"
+   ],
+   "duration": 0.24,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-toggle-01",
+   "kind": "sfx",
+   "file": "sfx/click-toggle-01.wav",
+   "title": "toggle_001.ogg",
+   "labelTh": "สลับปุ่ม",
+   "category": "click",
+   "tags": [
+    "toggle",
+    "ui",
+    "click"
+   ],
+   "duration": 0.13,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-select-01",
+   "kind": "sfx",
+   "file": "sfx/click-select-01.wav",
+   "title": "select_003.ogg",
+   "labelTh": "เลือกเมนู",
+   "category": "click",
+   "tags": [
+    "select",
+    "ui",
+    "menu"
+   ],
+   "duration": 0.25,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-back-01",
+   "kind": "sfx",
+   "file": "sfx/click-back-01.wav",
+   "title": "back_003.ogg",
+   "labelTh": "ปุ่มย้อนกลับ",
+   "category": "click",
+   "tags": [
+    "back",
+    "ui",
+    "click"
+   ],
+   "duration": 0.09,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-open-01",
+   "kind": "sfx",
+   "file": "sfx/click-open-01.wav",
+   "title": "open_002.ogg",
+   "labelTh": "เปิดหน้าต่าง",
+   "category": "click",
+   "tags": [
+    "open",
+    "ui",
+    "window"
+   ],
+   "duration": 0.31,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "click-close-01",
+   "kind": "sfx",
+   "file": "sfx/click-close-01.wav",
+   "title": "close_002.ogg",
+   "labelTh": "ปิดหน้าต่าง",
+   "category": "click",
+   "tags": [
+    "close",
+    "ui",
+    "window"
+   ],
+   "duration": 0.31,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "pop-drop-01",
+   "kind": "sfx",
+   "file": "sfx/pop-drop-01.wav",
+   "title": "drop_002.ogg",
+   "labelTh": "ป๊อปหยดน้ำ 1",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "drop",
+    "bloop",
+    "ui"
+   ],
+   "duration": 0.19,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "pop-drop-02",
+   "kind": "sfx",
+   "file": "sfx/pop-drop-02.wav",
+   "title": "drop_004.ogg",
+   "labelTh": "ป๊อปหยดน้ำ 2",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "drop",
+    "bloop",
+    "ui"
+   ],
+   "duration": 0.28,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "pop-pluck-01",
+   "kind": "sfx",
+   "file": "sfx/pop-pluck-01.wav",
+   "title": "pluck_001.ogg",
+   "labelTh": "ป๊อปดีดสาย",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "pluck",
+    "ui"
+   ],
+   "duration": 0.1,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "pop-bong-01",
+   "kind": "sfx",
+   "file": "sfx/pop-bong-01.wav",
+   "title": "bong_001.ogg",
+   "labelTh": "เสียงบ๊องสั้น",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "bong",
+    "ui"
+   ],
+   "duration": 0.12,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "ding-bell-01",
+   "kind": "sfx",
+   "file": "sfx/ding-bell-01.wav",
+   "title": "impactBell_heavy_000.ogg",
+   "labelTh": "ระฆังกังวาน 1",
+   "category": "ding",
+   "tags": [
+    "bell",
+    "ding",
+    "ring",
+    "heavy"
+   ],
+   "duration": 1.47,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "ding-bell-02",
+   "kind": "sfx",
+   "file": "sfx/ding-bell-02.wav",
+   "title": "impactBell_heavy_001.ogg",
+   "labelTh": "ระฆังกังวาน 2",
+   "category": "ding",
+   "tags": [
+    "bell",
+    "ding",
+    "ring",
+    "heavy"
+   ],
+   "duration": 1.74,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "ding-bell-03",
+   "kind": "sfx",
+   "file": "sfx/ding-bell-03.wav",
+   "title": "impactBell_heavy_002.ogg",
+   "labelTh": "ระฆังสั้น",
+   "category": "ding",
+   "tags": [
+    "bell",
+    "ding",
+    "short"
+   ],
+   "duration": 0.7,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "ding-glass-01",
+   "kind": "sfx",
+   "file": "sfx/ding-glass-01.wav",
+   "title": "glass_001.ogg",
+   "labelTh": "แก้วกริ๊ง",
+   "category": "ding",
+   "tags": [
+    "glass",
+    "ting",
+    "ding",
+    "ui"
+   ],
+   "duration": 0.28,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "impact-punch-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-punch-heavy-01.wav",
+   "title": "impactPunch_heavy_000.ogg",
+   "labelTh": "ต่อยหนัก",
+   "category": "impact",
+   "tags": [
+    "punch",
+    "heavy",
+    "hit"
+   ],
+   "duration": 0.57,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-punch-medium-01",
+   "kind": "sfx",
+   "file": "sfx/impact-punch-medium-01.wav",
+   "title": "impactPunch_medium_000.ogg",
+   "labelTh": "ต่อยปานกลาง",
+   "category": "impact",
+   "tags": [
+    "punch",
+    "medium",
+    "hit"
+   ],
+   "duration": 0.31,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-soft-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-soft-heavy-01.wav",
+   "title": "impactSoft_heavy_000.ogg",
+   "labelTh": "ตุ้บหนัก",
+   "category": "impact",
+   "tags": [
+    "thud",
+    "soft",
+    "heavy",
+    "hit"
+   ],
+   "duration": 0.53,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-wood-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-wood-heavy-01.wav",
+   "title": "impactWood_heavy_000.ogg",
+   "labelTh": "ไม้กระแทกหนัก",
+   "category": "impact",
+   "tags": [
+    "wood",
+    "hit",
+    "heavy",
+    "knock"
+   ],
+   "duration": 0.31,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-metal-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-metal-heavy-01.wav",
+   "title": "impactMetal_heavy_001.ogg",
+   "labelTh": "โลหะกระแทก",
+   "category": "impact",
+   "tags": [
+    "metal",
+    "hit",
+    "heavy",
+    "clang"
+   ],
+   "duration": 0.36,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-plate-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-plate-heavy-01.wav",
+   "title": "impactPlate_heavy_000.ogg",
+   "labelTh": "แผ่นเหล็กกระแทก",
+   "category": "impact",
+   "tags": [
+    "plate",
+    "hit",
+    "heavy",
+    "metal"
+   ],
+   "duration": 0.49,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-plank-01",
+   "kind": "sfx",
+   "file": "sfx/impact-plank-01.wav",
+   "title": "impactPlank_medium_001.ogg",
+   "labelTh": "ไม้กระดานกระแทก",
+   "category": "impact",
+   "tags": [
+    "plank",
+    "wood",
+    "hit"
+   ],
+   "duration": 0.51,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "impact-glass-heavy-01",
+   "kind": "sfx",
+   "file": "sfx/impact-glass-heavy-01.wav",
+   "title": "impactGlass_heavy_001.ogg",
+   "labelTh": "แก้วกระแทกแรง",
+   "category": "impact",
+   "tags": [
+    "glass",
+    "hit",
+    "heavy"
+   ],
+   "duration": 0.43,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/impact-sounds"
+  },
+  {
+   "id": "cash-chips-stack-01",
+   "kind": "sfx",
+   "file": "sfx/cash-chips-stack-01.wav",
+   "title": "chips-stack-1.ogg",
+   "labelTh": "ชิปซ้อนกัน",
+   "category": "cash",
+   "tags": [
+    "chips",
+    "stack",
+    "casino",
+    "money"
+   ],
+   "duration": 0.21,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/casino-audio"
+  },
+  {
+   "id": "cash-chips-collide-01",
+   "kind": "sfx",
+   "file": "sfx/cash-chips-collide-01.wav",
+   "title": "chips-collide-1.ogg",
+   "labelTh": "ชิปกระทบกัน",
+   "category": "cash",
+   "tags": [
+    "chips",
+    "collide",
+    "casino",
+    "money"
+   ],
+   "duration": 0.18,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/casino-audio"
+  },
+  {
+   "id": "cash-chips-handle-01",
+   "kind": "sfx",
+   "file": "sfx/cash-chips-handle-01.wav",
+   "title": "chips-handle-6.ogg",
+   "labelTh": "หยิบกองชิป",
+   "category": "cash",
+   "tags": [
+    "chips",
+    "handle",
+    "casino",
+    "money"
+   ],
+   "duration": 0.41,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/casino-audio"
+  },
+  {
+   "id": "notify-confirm-01",
+   "kind": "sfx",
+   "file": "sfx/notify-confirm-01.wav",
+   "title": "confirmation_001.ogg",
+   "labelTh": "ยืนยันสำเร็จ 1",
+   "category": "notify",
+   "tags": [
+    "confirmation",
+    "success",
+    "notify",
+    "ui"
+   ],
+   "duration": 0.29,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "notify-confirm-02",
+   "kind": "sfx",
+   "file": "sfx/notify-confirm-02.wav",
+   "title": "confirmation_002.ogg",
+   "labelTh": "ยืนยันสำเร็จ 2",
+   "category": "notify",
+   "tags": [
+    "confirmation",
+    "success",
+    "notify",
+    "ui"
+   ],
+   "duration": 0.54,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "notify-error-01",
+   "kind": "sfx",
+   "file": "sfx/notify-error-01.wav",
+   "title": "error_003.ogg",
+   "labelTh": "แจ้งผิดพลาด 1",
+   "category": "notify",
+   "tags": [
+    "error",
+    "fail",
+    "notify",
+    "ui"
+   ],
+   "duration": 0.43,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "notify-error-02",
+   "kind": "sfx",
+   "file": "sfx/notify-error-02.wav",
+   "title": "error_005.ogg",
+   "labelTh": "แจ้งผิดพลาด 2",
+   "category": "notify",
+   "tags": [
+    "error",
+    "fail",
+    "notify",
+    "ui"
+   ],
+   "duration": 0.22,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "notify-question-01",
+   "kind": "sfx",
+   "file": "sfx/notify-question-01.wav",
+   "title": "question_001.ogg",
+   "labelTh": "เสียงถามยืนยัน",
+   "category": "notify",
+   "tags": [
+    "question",
+    "prompt",
+    "notify",
+    "ui"
+   ],
+   "duration": 0.49,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/interface-sounds"
+  },
+  {
+   "id": "notify-two-tone-01",
+   "kind": "sfx",
+   "file": "sfx/notify-two-tone-01.wav",
+   "title": "twoTone1.ogg",
+   "labelTh": "แจ้งเตือนสองโน้ต",
+   "category": "notify",
+   "tags": [
+    "two",
+    "tone",
+    "notify",
+    "digital",
+    "beep"
+   ],
+   "duration": 0.61,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/digital-audio"
+  },
+  {
+   "id": "notify-power-up-01",
+   "kind": "sfx",
+   "file": "sfx/notify-power-up-01.wav",
+   "title": "powerUp1.ogg",
+   "labelTh": "พาวเวอร์อัป",
+   "category": "notify",
+   "tags": [
+    "power",
+    "up",
+    "level",
+    "digital",
+    "rise"
+   ],
+   "duration": 1.0,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/digital-audio"
+  },
+  {
+   "id": "notify-jingle-pizzicato-01",
+   "kind": "sfx",
+   "file": "sfx/notify-jingle-pizzicato-01.wav",
+   "title": "jingles_PIZZI01.ogg",
+   "labelTh": "จิงเกิลพิซซิคาโต",
+   "category": "notify",
+   "tags": [
+    "jingle",
+    "pizzicato",
+    "strings",
+    "sting"
+   ],
+   "duration": 0.99,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/music-jingles"
+  },
+  {
+   "id": "notify-jingle-steel-01",
+   "kind": "sfx",
+   "file": "sfx/notify-jingle-steel-01.wav",
+   "title": "jingles_STEEL01.ogg",
+   "labelTh": "จิงเกิลสตีลดรัม",
+   "category": "notify",
+   "tags": [
+    "jingle",
+    "steel",
+    "drum",
+    "sting"
+   ],
+   "duration": 1.37,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/music-jingles"
+  },
+  {
+   "id": "notify-jingle-sax-01",
+   "kind": "sfx",
+   "file": "sfx/notify-jingle-sax-01.wav",
+   "title": "jingles_SAX07.ogg",
+   "labelTh": "จิงเกิลแซกโซโฟน",
+   "category": "notify",
+   "tags": [
+    "jingle",
+    "sax",
+    "sting"
+   ],
+   "duration": 1.74,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/music-jingles"
+  },
+  {
+   "id": "notify-jingle-8bit-01",
+   "kind": "sfx",
+   "file": "sfx/notify-jingle-8bit-01.wav",
+   "title": "jingles_NES00.ogg",
+   "labelTh": "จิงเกิล 8 บิต",
+   "category": "notify",
+   "tags": [
+    "jingle",
+    "8bit",
+    "chiptune",
+    "retro"
+   ],
+   "duration": 1.76,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/music-jingles"
+  },
+  {
+   "id": "comedy-low-down-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-low-down-01.wav",
+   "title": "lowDown.ogg",
+   "labelTh": "เสียงร่วงวูบ ล้มเหลว",
+   "category": "comedy",
+   "tags": [
+    "down",
+    "fail",
+    "descend",
+    "digital",
+    "comedy"
+   ],
+   "duration": 0.65,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/digital-audio"
+  },
+  {
+   "id": "comedy-three-tone-down-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-three-tone-down-01.wav",
+   "title": "zapThreeToneDown.ogg",
+   "labelTh": "สามโน้ตไล่ลง",
+   "category": "comedy",
+   "tags": [
+    "three",
+    "tone",
+    "down",
+    "fail",
+    "digital",
+    "comedy"
+   ],
+   "duration": 1.24,
+   "licence": "CC0-1.0",
+   "author": "Kenney",
+   "sourceName": "Kenney",
+   "sourceUrl": "https://kenney.nl/assets/digital-audio"
+  },
+  {
+   "id": "whoosh-air-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-air-01.wav",
+   "title": "Swosh swoosh whoosh air sound, free, high quality",
+   "labelTh": "วูบลมเร็ว",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "swoosh",
+    "air",
+    "fast"
+   ],
+   "duration": 0.49,
+   "licence": "CC0-1.0",
+   "author": "qubodup",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/qubodup/sounds/60026/"
+  },
+  {
+   "id": "whoosh-swipe-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-swipe-01.wav",
+   "title": "Swipe Whoosh",
+   "labelTh": "วูบปัดจอ",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "swipe",
+    "swish"
+   ],
+   "duration": 0.44,
+   "licence": "CC0-1.0",
+   "author": "qubodup",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/qubodup/sounds/60007/"
+  },
+  {
+   "id": "whoosh-double-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-double-01.wav",
+   "title": "Double Whoosh 2",
+   "labelTh": "วูบสองจังหวะ",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "double",
+    "swing"
+   ],
+   "duration": 0.92,
+   "licence": "CC0-1.0",
+   "author": "qubodup",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/qubodup/sounds/60025/"
+  },
+  {
+   "id": "whoosh-fast-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-fast-01.wav",
+   "title": "Whoosh #1",
+   "labelTh": "วูบเปลี่ยนฉากไว",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "transition",
+    "fast"
+   ],
+   "duration": 0.42,
+   "licence": "CC0-1.0",
+   "author": "Kinoton",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Kinoton/sounds/427823/"
+  },
+  {
+   "id": "whoosh-deep-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-deep-01.wav",
+   "title": "Deep Whoosh #1",
+   "labelTh": "วูบทุ้มลึก",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "deep",
+    "sweep",
+    "transition"
+   ],
+   "duration": 2.3,
+   "licence": "CC0-1.0",
+   "author": "Kinoton",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Kinoton/sounds/351256/"
+  },
+  {
+   "id": "whoosh-transition-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-transition-01.wav",
+   "title": "Transition Swoosh",
+   "labelTh": "วูบเปลี่ยนฉาก",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "swoosh",
+    "transition"
+   ],
+   "duration": 0.28,
+   "licence": "CC0-1.0",
+   "author": "adh.dreaming",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/adh.dreaming/sounds/632763/"
+  },
+  {
+   "id": "whoosh-short-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-short-01.wav",
+   "title": "Swoosh 3",
+   "labelTh": "วูบสั้น",
+   "category": "whoosh",
+   "tags": [
+    "swoosh",
+    "short",
+    "fx"
+   ],
+   "duration": 0.64,
+   "licence": "CC0-1.0",
+   "author": "D4XX",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/D4XX/sounds/607250/"
+  },
+  {
+   "id": "whoosh-wipe-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-wipe-01.wav",
+   "title": "wipe2.wav",
+   "labelTh": "ไวป์เปลี่ยนฉาก",
+   "category": "whoosh",
+   "tags": [
+    "wipe",
+    "transition",
+    "cinematic",
+    "whoosh"
+   ],
+   "duration": 0.88,
+   "licence": "CC0-1.0",
+   "author": "Sclolex",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Sclolex/sounds/179779/"
+  },
+  {
+   "id": "whoosh-reverse-01",
+   "kind": "sfx",
+   "file": "sfx/whoosh-reverse-01.wav",
+   "title": "Backwards Whoosh",
+   "labelTh": "วูบย้อนกลับ",
+   "category": "whoosh",
+   "tags": [
+    "whoosh",
+    "reverse",
+    "backwards"
+   ],
+   "duration": 0.66,
+   "licence": "CC0-1.0",
+   "author": "SlavicMagic",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/SlavicMagic/sounds/446010/"
+  },
+  {
+   "id": "pop-bubble-01",
+   "kind": "sfx",
+   "file": "sfx/pop-bubble-01.wav",
+   "title": "Bubble Pop",
+   "labelTh": "ป๊อปฟองสบู่ 1",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "bubble"
+   ],
+   "duration": 0.17,
+   "licence": "CC0-1.0",
+   "author": "Mafon2",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Mafon2/sounds/253956/"
+  },
+  {
+   "id": "pop-bubble-02",
+   "kind": "sfx",
+   "file": "sfx/pop-bubble-02.wav",
+   "title": "The Best Bubble Pop Sound For Game and UI",
+   "labelTh": "ป๊อปฟองสบู่ 2",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "bubble",
+    "ui",
+    "game"
+   ],
+   "duration": 0.26,
+   "licence": "CC0-1.0",
+   "author": "el_boss",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/el_boss/sounds/669918/"
+  },
+  {
+   "id": "pop-cartoon-01",
+   "kind": "sfx",
+   "file": "sfx/pop-cartoon-01.wav",
+   "title": "Pop Sound",
+   "labelTh": "ป๊อปการ์ตูน",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "cartoon",
+    "blip"
+   ],
+   "duration": 0.06,
+   "licence": "CC0-1.0",
+   "author": "ConarB13",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/ConarB13/sounds/401542/"
+  },
+  {
+   "id": "pop-cork-01",
+   "kind": "sfx",
+   "file": "sfx/pop-cork-01.wav",
+   "title": "Champagne Cork",
+   "labelTh": "เปิดจุกแชมเปญ",
+   "category": "pop",
+   "tags": [
+    "pop",
+    "cork",
+    "champagne",
+    "bottle"
+   ],
+   "duration": 0.53,
+   "licence": "CC0-1.0",
+   "author": "KenRT",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/KenRT/sounds/392624/"
+  },
+  {
+   "id": "camera-shutter-01",
+   "kind": "sfx",
+   "file": "sfx/camera-shutter-01.wav",
+   "title": "Camera Shutter",
+   "labelTh": "ชัตเตอร์กล้อง 1",
+   "category": "camera",
+   "tags": [
+    "camera",
+    "shutter",
+    "click"
+   ],
+   "duration": 0.28,
+   "licence": "CC0-1.0",
+   "author": "roachpowder",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/roachpowder/sounds/170229/"
+  },
+  {
+   "id": "camera-shutter-02",
+   "kind": "sfx",
+   "file": "sfx/camera-shutter-02.wav",
+   "title": "1/100 second camera shutter",
+   "labelTh": "ชัตเตอร์กล้อง 2",
+   "category": "camera",
+   "tags": [
+    "camera",
+    "shutter",
+    "click"
+   ],
+   "duration": 0.27,
+   "licence": "CC0-1.0",
+   "author": "FenrirFangs",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/FenrirFangs/sounds/213180/"
+  },
+  {
+   "id": "camera-shutter-film-01",
+   "kind": "sfx",
+   "file": "sfx/camera-shutter-film-01.wav",
+   "title": "Camera shutter analogue film SLR 1/4 01",
+   "labelTh": "ชัตเตอร์กล้องฟิล์ม",
+   "category": "camera",
+   "tags": [
+    "camera",
+    "shutter",
+    "film",
+    "slr",
+    "analog"
+   ],
+   "duration": 0.62,
+   "licence": "CC0-1.0",
+   "author": "cabled_mess",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/cabled_mess/sounds/338220/"
+  },
+  {
+   "id": "camera-shutter-analog-01",
+   "kind": "sfx",
+   "file": "sfx/camera-shutter-analog-01.wav",
+   "title": "Analog Camera Shutter",
+   "labelTh": "ชัตเตอร์กล้องอนาล็อก",
+   "category": "camera",
+   "tags": [
+    "camera",
+    "shutter",
+    "analog",
+    "film"
+   ],
+   "duration": 0.78,
+   "licence": "CC0-1.0",
+   "author": "Kinoton",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Kinoton/sounds/515652/"
+  },
+  {
+   "id": "camera-shutter-burst-01",
+   "kind": "sfx",
+   "file": "sfx/camera-shutter-burst-01.wav",
+   "title": "Camera shutter fast",
+   "labelTh": "ชัตเตอร์รัวเร็ว",
+   "category": "camera",
+   "tags": [
+    "camera",
+    "shutter",
+    "fast",
+    "burst"
+   ],
+   "duration": 0.85,
+   "licence": "CC0-1.0",
+   "author": "ToxicFilmzSRsounds",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/ToxicFilmzSRsounds/sounds/391518/"
+  },
+  {
+   "id": "camera-slate-clap-01",
+   "kind": "sfx",
+   "file": "sfx/camera-slate-clap-01.wav",
+   "title": "Film Slate Clap FX",
+   "labelTh": "ตีสเลตเปิดฉาก",
+   "category": "camera",
+   "tags": [
+    "slate",
+    "clapper",
+    "film",
+    "clap"
+   ],
+   "duration": 0.22,
+   "licence": "CC0-1.0",
+   "author": "chewyy56",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/chewyy56/sounds/194719/"
+  },
+  {
+   "id": "cash-register-chaching-01",
+   "kind": "sfx",
+   "file": "sfx/cash-register-chaching-01.wav",
+   "title": "cash register chching",
+   "labelTh": "เครื่องคิดเงิน กริ๊งเปิดลิ้นชัก",
+   "category": "cash",
+   "tags": [
+    "cash",
+    "register",
+    "cha-ching",
+    "money"
+   ],
+   "duration": 1.33,
+   "licence": "CC0-1.0",
+   "author": "disman",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/disman/sounds/728224/"
+  },
+  {
+   "id": "cash-coins-01",
+   "kind": "sfx",
+   "file": "sfx/cash-coins-01.wav",
+   "title": "Coins",
+   "labelTh": "เหรียญกระทบ",
+   "category": "cash",
+   "tags": [
+    "coins",
+    "money",
+    "cash"
+   ],
+   "duration": 0.3,
+   "licence": "CC0-1.0",
+   "author": "Mateusz_Chenc",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Mateusz_Chenc/sounds/512216/"
+  },
+  {
+   "id": "cash-coin-drop-01",
+   "kind": "sfx",
+   "file": "sfx/cash-coin-drop-01.wav",
+   "title": "Coin Dropped",
+   "labelTh": "เหรียญตก",
+   "category": "cash",
+   "tags": [
+    "coin",
+    "drop",
+    "clink"
+   ],
+   "duration": 0.3,
+   "licence": "CC0-1.0",
+   "author": "kermite607",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/kermite607/sounds/368203/"
+  },
+  {
+   "id": "cash-coin-table-01",
+   "kind": "sfx",
+   "file": "sfx/cash-coin-table-01.wav",
+   "title": "Coin dropped on table 3",
+   "labelTh": "เหรียญตกบนโต๊ะ",
+   "category": "cash",
+   "tags": [
+    "coin",
+    "drop",
+    "table",
+    "spin"
+   ],
+   "duration": 1.06,
+   "licence": "CC0-1.0",
+   "author": "HoseNoseSounds",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/HoseNoseSounds/sounds/510732/"
+  },
+  {
+   "id": "comedy-boing-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-boing-01.wav",
+   "title": "Funny Boing",
+   "labelTh": "โบอิ้งเด้งดึ๋ง",
+   "category": "comedy",
+   "tags": [
+    "boing",
+    "bounce",
+    "cartoon",
+    "spring"
+   ],
+   "duration": 0.79,
+   "licence": "CC0-1.0",
+   "author": "se2001",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/se2001/sounds/543641/"
+  },
+  {
+   "id": "comedy-buzzer-wrong-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-buzzer-wrong-01.wav",
+   "title": "Wrong Answer Buzzer",
+   "labelTh": "ออดตอบผิด",
+   "category": "comedy",
+   "tags": [
+    "buzzer",
+    "wrong",
+    "answer"
+   ],
+   "duration": 0.28,
+   "licence": "CC0-1.0",
+   "author": "-Andreas",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/-Andreas/sounds/650842/"
+  },
+  {
+   "id": "comedy-record-scratch-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-record-scratch-01.wav",
+   "title": "Record Scratch #4",
+   "labelTh": "แผ่นเสียงสะดุด",
+   "category": "comedy",
+   "tags": [
+    "record",
+    "scratch",
+    "vinyl",
+    "stop"
+   ],
+   "duration": 1.11,
+   "licence": "CC0-1.0",
+   "author": "musicvision31",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/musicvision31/sounds/431777/"
+  },
+  {
+   "id": "comedy-slide-whistle-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-slide-whistle-01.wav",
+   "title": "classic dizzy take slide whistle.wav",
+   "labelTh": "นกหวีดสไลด์ มึนงง",
+   "category": "comedy",
+   "tags": [
+    "slide",
+    "whistle",
+    "dizzy",
+    "cartoon"
+   ],
+   "duration": 0.9,
+   "licence": "CC0-1.0",
+   "author": "martian",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/martian/sounds/403002/"
+  },
+  {
+   "id": "comedy-rimshot-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-rimshot-01.wav",
+   "title": "Rimshot (sweet)",
+   "labelTh": "ริมช็อตกลอง",
+   "category": "comedy",
+   "tags": [
+    "rimshot",
+    "snare",
+    "drum"
+   ],
+   "duration": 1.07,
+   "licence": "CC0-1.0",
+   "author": "Sajmund",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Sajmund/sounds/132418/"
+  },
+  {
+   "id": "comedy-sting-drum-roll-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-sting-drum-roll-01.wav",
+   "title": "Sting, rimshot, drum roll (smooth)",
+   "labelTh": "รัวกลองปล่อยมุก",
+   "category": "comedy",
+   "tags": [
+    "sting",
+    "rimshot",
+    "drum",
+    "roll",
+    "comedy"
+   ],
+   "duration": 4.9,
+   "licence": "CC0-1.0",
+   "author": "tlwmdbt",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/tlwmdbt/sounds/440829/"
+  },
+  {
+   "id": "comedy-spin-01",
+   "kind": "sfx",
+   "file": "sfx/comedy-spin-01.wav",
+   "title": "Cartoon spin",
+   "labelTh": "หมุนติ้วการ์ตูน",
+   "category": "comedy",
+   "tags": [
+    "cartoon",
+    "spin",
+    "dizzy",
+    "whistle"
+   ],
+   "duration": 2.12,
+   "licence": "CC0-1.0",
+   "author": "hermengarde",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/hermengarde/sounds/235845/"
+  },
+  {
+   "id": "notify-tada-fanfare-01",
+   "kind": "sfx",
+   "file": "sfx/notify-tada-fanfare-01.wav",
+   "title": "Tada Fanfare A",
+   "labelTh": "แตรทาด้า ฉลอง",
+   "category": "notify",
+   "tags": [
+    "tada",
+    "fanfare",
+    "brass",
+    "success"
+   ],
+   "duration": 1.7,
+   "licence": "CC0-1.0",
+   "author": "plasterbrain",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/plasterbrain/sounds/397355/"
+  },
+  {
+   "id": "notify-chime-01",
+   "kind": "sfx",
+   "file": "sfx/notify-chime-01.wav",
+   "title": "Chime Notification",
+   "labelTh": "แจ้งเตือนไชม์",
+   "category": "notify",
+   "tags": [
+    "chime",
+    "notification",
+    "alert",
+    "message"
+   ],
+   "duration": 0.32,
+   "licence": "CC0-1.0",
+   "author": "Jofae",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Jofae/sounds/380482/"
+  },
+  {
+   "id": "ambient-riser-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-riser-01.wav",
+   "title": "Riser",
+   "labelTh": "ไรเซอร์ไล่ขึ้น",
+   "category": "ambient-hit",
+   "tags": [
+    "riser",
+    "uplift",
+    "transition",
+    "build"
+   ],
+   "duration": 1.75,
+   "licence": "CC0-1.0",
+   "author": "Rizzard",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Rizzard/sounds/561207/"
+  },
+  {
+   "id": "ambient-riser-energy-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-riser-energy-01.wav",
+   "title": "Energy Riser",
+   "labelTh": "ไรเซอร์พลังงาน",
+   "category": "ambient-hit",
+   "tags": [
+    "riser",
+    "energy",
+    "sci-fi",
+    "build"
+   ],
+   "duration": 1.45,
+   "licence": "CC0-1.0",
+   "author": "magnuswaker",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/magnuswaker/sounds/522095/"
+  },
+  {
+   "id": "ambient-heartbeat-single-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-heartbeat-single-01.wav",
+   "title": "Single Heartbeat Clean HQ_BeatSmith.wav",
+   "labelTh": "หัวใจเต้นหนึ่งจังหวะ",
+   "category": "ambient-hit",
+   "tags": [
+    "heartbeat",
+    "single",
+    "heart"
+   ],
+   "duration": 0.66,
+   "licence": "CC0-1.0",
+   "author": "Lunardrive",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Lunardrive/sounds/22440/"
+  },
+  {
+   "id": "ambient-heartbeat-four-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-heartbeat-four-01.wav",
+   "title": "Four Heartbeats HQ_BeatSmith.wav",
+   "labelTh": "หัวใจเต้นสี่จังหวะ",
+   "category": "ambient-hit",
+   "tags": [
+    "heartbeat",
+    "heart",
+    "tension"
+   ],
+   "duration": 3.6,
+   "licence": "CC0-1.0",
+   "author": "Lunardrive",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Lunardrive/sounds/22416/"
+  },
+  {
+   "id": "ambient-typing-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-typing-01.wav",
+   "title": "Keyboard Typing Tapping.wav",
+   "labelTh": "พิมพ์คีย์บอร์ด",
+   "category": "ambient-hit",
+   "tags": [
+    "keyboard",
+    "typing",
+    "keys"
+   ],
+   "duration": 4.12,
+   "licence": "CC0-1.0",
+   "author": "Psykophobia",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Psykophobia/sounds/250390/"
+  },
+  {
+   "id": "ambient-applause-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-applause-01.wav",
+   "title": "Applause 1.wav",
+   "labelTh": "เสียงปรบมือ 1",
+   "category": "ambient-hit",
+   "tags": [
+    "applause",
+    "clapping",
+    "audience"
+   ],
+   "duration": 4.8,
+   "licence": "CC0-1.0",
+   "author": "jayfrosting",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/jayfrosting/sounds/333387/"
+  },
+  {
+   "id": "ambient-applause-02",
+   "kind": "sfx",
+   "file": "sfx/ambient-applause-02.wav",
+   "title": "Applause 2.WAV",
+   "labelTh": "เสียงปรบมือ 2",
+   "category": "ambient-hit",
+   "tags": [
+    "applause",
+    "clapping",
+    "audience"
+   ],
+   "duration": 4.8,
+   "licence": "CC0-1.0",
+   "author": "Sandermotions",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Sandermotions/sounds/277021/"
+  },
+  {
+   "id": "ambient-drum-roll-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-drum-roll-01.wav",
+   "title": "Snare roll",
+   "labelTh": "รัวกลองสแนร์",
+   "category": "ambient-hit",
+   "tags": [
+    "snare",
+    "drum",
+    "roll"
+   ],
+   "duration": 1.47,
+   "licence": "CC0-1.0",
+   "author": "lucianodato",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/lucianodato/sounds/265179/"
+  },
+  {
+   "id": "ambient-clock-tick-01",
+   "kind": "sfx",
+   "file": "sfx/ambient-clock-tick-01.wav",
+   "title": "Ticking Clock",
+   "labelTh": "นาฬิกาเดินติ๊กต็อก",
+   "category": "ambient-hit",
+   "tags": [
+    "clock",
+    "ticking",
+    "tick",
+    "tock"
+   ],
+   "duration": 3.14,
+   "licence": "CC0-1.0",
+   "author": "AntumDeluge",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/AntumDeluge/sounds/188033/"
+  },
+  {
+   "id": "ding-elevator-01",
+   "kind": "sfx",
+   "file": "sfx/ding-elevator-01.wav",
+   "title": "Elevator Ding",
+   "labelTh": "ดิ๊งลิฟต์",
+   "category": "ding",
+   "tags": [
+    "elevator",
+    "ding"
+   ],
+   "duration": 0.67,
+   "licence": "CC0-1.0",
+   "author": "collierhs_colinlib",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/collierhs_colinlib/sounds/588718/"
+  },
+  {
+   "id": "ding-correct-01",
+   "kind": "sfx",
+   "file": "sfx/ding-correct-01.wav",
+   "title": "correct",
+   "labelTh": "ดิ๊งตอบถูก",
+   "category": "ding",
+   "tags": [
+    "ding",
+    "correct",
+    "chime",
+    "feedback"
+   ],
+   "duration": 0.31,
+   "licence": "CC0-1.0",
+   "author": "ertfelda",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/ertfelda/sounds/243701/"
+  },
+  {
+   "id": "ding-sparkle-01",
+   "kind": "sfx",
+   "file": "sfx/ding-sparkle-01.wav",
+   "title": "Sparkle",
+   "labelTh": "ประกายวิ้ง",
+   "category": "ding",
+   "tags": [
+    "sparkle",
+    "magic",
+    "synth",
+    "cute"
+   ],
+   "duration": 2.67,
+   "licence": "CC0-1.0",
+   "author": "nomiqbomi",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/nomiqbomi/sounds/578803/"
+  },
+  {
+   "id": "ding-wind-chime-01",
+   "kind": "sfx",
+   "file": "sfx/ding-wind-chime-01.wav",
+   "title": "Wind Chime (G-003) +.wav",
+   "labelTh": "กระดิ่งลม",
+   "category": "ding",
+   "tags": [
+    "wind",
+    "chime",
+    "mellow"
+   ],
+   "duration": 3.03,
+   "licence": "CC0-1.0",
+   "author": "GnoteSoundz",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/GnoteSoundz/sounds/169855/"
+  },
+  {
+   "id": "ding-glass-toast-01",
+   "kind": "sfx",
+   "file": "sfx/ding-glass-toast-01.wav",
+   "title": "Glass Ding / Toast with champagne glasses",
+   "labelTh": "ชนแก้วฉลอง",
+   "category": "ding",
+   "tags": [
+    "glass",
+    "toast",
+    "clink",
+    "champagne"
+   ],
+   "duration": 1.22,
+   "licence": "CC0-1.0",
+   "author": "Breviceps",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Breviceps/sounds/458408/"
+  },
+  {
+   "id": "ding-shop-bell-01",
+   "kind": "sfx",
+   "file": "sfx/ding-shop-bell-01.wav",
+   "title": "Ryuuzan_shop_door_bell00.wav",
+   "labelTh": "กระดิ่งประตูร้าน",
+   "category": "ding",
+   "tags": [
+    "shop",
+    "door",
+    "bell",
+    "ding"
+   ],
+   "duration": 0.93,
+   "licence": "CC0-1.0",
+   "author": "ryuuzan",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/ryuuzan/sounds/192761/"
+  },
+  {
+   "id": "impact-thud-slam-01",
+   "kind": "sfx",
+   "file": "sfx/impact-thud-slam-01.wav",
+   "title": "thud bassy slam.aiff",
+   "labelTh": "ตึงกระแทกทุ้ม",
+   "category": "impact",
+   "tags": [
+    "thud",
+    "slam",
+    "bassy"
+   ],
+   "duration": 2.04,
+   "licence": "CC0-1.0",
+   "author": "kyles",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/kyles/sounds/51817/"
+  },
+  {
+   "id": "impact-boom-cinematic-01",
+   "kind": "sfx",
+   "file": "sfx/impact-boom-cinematic-01.wav",
+   "title": "BOOM IMPACT 2",
+   "labelTh": "ตูมซีเนมาติก",
+   "category": "impact",
+   "tags": [
+    "boom",
+    "impact",
+    "cinematic",
+    "dark"
+   ],
+   "duration": 2.0,
+   "licence": "CC0-1.0",
+   "author": "XHALE303",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/XHALE303/sounds/535592/"
+  },
+  {
+   "id": "impact-bass-drop-01",
+   "kind": "sfx",
+   "file": "sfx/impact-bass-drop-01.wav",
+   "title": "Sine Bass Drop",
+   "labelTh": "เบสดรอป",
+   "category": "impact",
+   "tags": [
+    "bass",
+    "drop",
+    "sine",
+    "sub"
+   ],
+   "duration": 1.75,
+   "licence": "CC0-1.0",
+   "author": "josheb_policarpio",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/josheb_policarpio/sounds/612930/"
+  },
+  {
+   "id": "impact-whoosh-boom-01",
+   "kind": "sfx",
+   "file": "sfx/impact-whoosh-boom-01.wav",
+   "title": "whoosh+boom.wav",
+   "labelTh": "วูบแล้วตูม",
+   "category": "impact",
+   "tags": [
+    "whoosh",
+    "boom",
+    "impact",
+    "deep"
+   ],
+   "duration": 3.74,
+   "licence": "CC0-1.0",
+   "author": "Capashen",
+   "sourceName": "Freesound",
+   "sourceUrl": "https://freesound.org/people/Capashen/sounds/118934/"
+  }
+ ]
+}

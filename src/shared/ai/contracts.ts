@@ -161,6 +161,47 @@ export interface IllustrationPrefs {
   subjects: string[];
 }
 
+/* ---------------- the user's own pictures ---------------- */
+/** pictures a creator may hand over with one clip */
+export const MAX_USER_PICTURES = 6;
+export const PICTURE_KINDS = ["product", "screenshot", "chart", "promo", "person", "before-after", "logo", "scenery", "food", "document", "other"] as const;
+export type PictureKind = (typeof PICTURE_KINDS)[number];
+/**
+ * How a picture sits in the frame:
+ *   full    = takes the screen for a moment (a portrait picture fills it; a wide one spans the width)
+ *   pip     = picture-in-picture, about 40% of the width, clear of the face and the captions
+ *   side    = a card at the side, about a third of the width
+ *   sticker = small, about a fifth of the width
+ */
+export const PICTURE_LAYOUTS = ["full", "pip", "side", "sticker"] as const;
+export type PictureLayout = (typeof PICTURE_LAYOUTS)[number];
+
+/** what Edity read from one picture (kept on the asset, so planning again reads nothing again) */
+export interface PictureInfo {
+  /** one line a creator can read: what this picture is */
+  description: string;
+  /** what is in it, concretely */
+  shows: string;
+  /** words readable in the picture, "" when there are none */
+  text: string;
+  kind: PictureKind;
+  /** from the pixel size, not from the model */
+  orientation: "portrait" | "landscape" | "square";
+  /** still clear at a fifth of the screen width (one plain subject, no small print) */
+  readsSmall: boolean;
+  /** where the subject is inside the picture, 0-100 from the left / from the top (crops keep it in view) */
+  focusX: number;
+  focusY: number;
+}
+
+/** one picture as the planner sees it */
+export interface UserPicture extends PictureInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
 export interface PlanOp {
   tool: OpTool;
   why: string;
@@ -208,6 +249,11 @@ export interface PlanOp {
   frame?: string;
   /** filled by the client after it found or made the picture (not by the model) */
   imageAssetId?: string;
+  // ---- the user's own picture ----
+  /** id from userPictures: place that picture (no imageQuery / imagePrompt needed) */
+  pictureId?: string;
+  /** how it sits in the frame (PICTURE_LAYOUTS) */
+  layout?: string;
 }
 
 export interface PlanSegment {
@@ -228,6 +274,8 @@ export interface EditScript {
   segments: PlanSegment[];
   ops: PlanOp[];
   review?: { issues: string[]; fixes: string[]; warnings: string[] };
+  /** the user's pictures the plan leaves out, each with a reason the creator will read */
+  skippedPictures?: { pictureId: string; reason: string }[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -319,7 +367,9 @@ export const CHUNK_SCHEMA = obj({
   claims: arr(obj({ start: num(), end: num(), text: str(), risk: en(["low", "medium", "high"]), note: str() })),
 });
 
-export const OP_SCHEMA = obj(
+/** `pictures`: the op may also place one of the user's own pictures (only offered to the model when there are some) */
+const opSchema = (pictures: boolean) =>
+  obj(
   {
     tool: en(["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image"]),
     why: str("เหตุผลสั้น ๆ ภาษาไทย"),
@@ -359,11 +409,19 @@ export const OP_SCHEMA = obj(
     imageSubject: en(IMAGE_SUBJECTS, "image: สิ่งที่อยู่ในภาพ"),
     imageLook: en(Object.keys(IMAGE_LOOKS), "image: แนวภาพ"),
     frame: en(IMAGE_FRAMES, "image: กรอบ outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
+    ...(pictures
+      ? {
+          pictureId: str("image: id ของรูปที่ผู้ใช้อัปโหลด (จาก userPictures เท่านั้น) ใส่แล้วไม่ต้องมี imageQuery/imagePrompt"),
+          layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: full=ขึ้นเต็มจอชั่วครู่ pip=กรอบภาพซ้อน ~40% ของความกว้าง side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
+        }
+      : {}),
   },
   ["tool", "why", "timeRef", "assetId", "start", "end"],
 );
+export const OP_SCHEMA = opSchema(false);
 
-export const EDIT_SCRIPT_SCHEMA = obj(
+const editScriptSchema = (pictures: boolean) =>
+  obj(
   {
     version: num(),
     summary: str("สรุปสิ่งที่ตัดต่อ ภาษาไทย ให้ผู้ใช้อ่าน 2-4 ประโยค"),
@@ -381,11 +439,39 @@ export const EDIT_SCRIPT_SCHEMA = obj(
       }),
       "ลำดับช่วงที่เก็บไว้บนแทร็กหลัก (ช่วงที่ไม่อยู่ในนี้ = ถูกตัดออก)",
     ),
-    ops: arr(OP_SCHEMA),
+    ops: arr(pictures ? opSchema(true) : OP_SCHEMA),
     review: obj({ issues: arr(str()), fixes: arr(str()), warnings: arr(str()) }),
+    ...(pictures
+      ? {
+          skippedPictures: arr(
+            obj({ pictureId: str("id จาก userPictures"), reason: str("เหตุผลสั้น ๆ ภาษาไทยให้เจ้าของรูปอ่าน ห้ามอีโมจิ") }),
+            "รูปของผู้ใช้ที่ตัดสินใจไม่ใส่ (ปกติว่าง: ต้องใช้ทุกรูป)",
+          ),
+        }
+      : {}),
   },
   ["version", "summary", "aspectRatio", "filterPreset", "sourceVolume", "segments", "ops"],
 );
+export const EDIT_SCRIPT_SCHEMA = editScriptSchema(false);
+/** the same script, for an edit that comes with the user's own pictures */
+export const EDIT_SCRIPT_SCHEMA_PICTURES = editScriptSchema(true);
+
+/** POST /v1/ai/pictures: one entry per picture, in the order they were sent */
+export const PICTURES_SCHEMA = obj({
+  pictures: arr(
+    obj({
+      index: num("ลำดับภาพตามที่ส่งมา เริ่มที่ 1"),
+      description: str("บอกว่านี่คือภาพอะไร 1 บรรทัด ภาษาไทยธรรมดา ไม่เกิน 60 ตัวอักษร ห้ามอีโมจิ"),
+      shows: str("สิ่งที่เห็นในภาพจริง ๆ: วัตถุ คน ฉาก สี จุดเด่น 1-2 ประโยค"),
+      text: str("ข้อความที่อ่านได้ในภาพ ตามตัวอักษร (ตัวเลข ราคา ชื่อแบรนด์ หัวข้อ) ถ้าไม่มีให้เป็นสตริงว่าง"),
+      kind: en(PICTURE_KINDS, "product=ภาพสินค้า screenshot=ภาพหน้าจอ/แชต/รีวิว chart=กราฟ/ตาราง promo=ป้ายโปรโมชัน/ป้ายราคา/โปสเตอร์ที่มีตัวหนังสือเป็นหลัก person=ภาพคน before-after=ภาพเทียบก่อนหลัง logo=โลโก้ scenery=วิว/สถานที่ food=อาหาร document=เอกสาร/ใบรับรอง other=อื่น ๆ"),
+      readsSmall: bool("true ถ้าย่อเหลือราว 1/5 ของความกว้างจอมือถือแล้วยังดูออกว่าเป็นอะไร (วัตถุเดียวชัด ๆ ไม่มีตัวหนังสือเล็ก)"),
+      focusX: num("จุดกึ่งกลางของสิ่งสำคัญในภาพ 0-100 จากซ้าย"),
+      focusY: num("จุดกึ่งกลางของสิ่งสำคัญในภาพ 0-100 จากบน"),
+    }),
+    "หนึ่งรายการต่อหนึ่งภาพ ครบทุกภาพ เรียงตามลำดับที่ส่งมา",
+  ),
+});
 
 /* ------------------------------------------------------------------ */
 /* LLM2 ↔ LLM_tool: Interactive Clarification before Final Planning   */

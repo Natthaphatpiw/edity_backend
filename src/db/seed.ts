@@ -4,6 +4,8 @@
  * (public/brand/...), which carries the Edity v14 brand assets.
  */
 import type {
+  ContentStyle,
+  DealType,
   CreatorProfile,
   JobPost,
   MarketCategory,
@@ -18,6 +20,7 @@ import type {
 } from "../shared/api/types";
 import type { TemplateSpec, TemplateSlot, TemplateText } from "../shared/ai/template-spec";
 import { normalizeTemplateSpec, templateDuration } from "../shared/ai/template-spec";
+import { KOL_TEMPLATES } from "./templates-kol";
 
 const day = 86_400_000;
 const T0 = Date.parse("2026-12-01T09:00:00+07:00");
@@ -76,6 +79,8 @@ function tpl(
 
 function templates(): Template[] {
   return [
+    // Edity's own product-line templates: real rows, so they start with no uses
+    ...KOL_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0 })),
     tpl(
       "full",
       {
@@ -405,11 +410,29 @@ const pk = (tier: ServicePackage["tier"], p: Pk): ServicePackage => ({
 });
 
 interface Seed {
-  c: Omit<CreatorProfile, "demo" | "joinedAt" | "portfolio"> & { joinedDays: number; portfolio: [string, Platform, number, string][] };
+  c: Omit<CreatorProfile, "demo" | "joinedAt" | "portfolio" | "status" | "avatar" | "tagline" | "styles" | "dealTypes" | "rateFrom" | "availability" | "audience"> & {
+    joinedDays: number;
+    portfolio: [string, Platform, number, string][];
+  };
   s: { title: string; category: MarketCategory; platforms: Platform[]; cover: string; description: string; packages: [Pk, Pk, Pk?]; faq: [string, string][] }[];
 }
 
 const P = (platform: Platform, followers: number, avgViews: number) => ({ platform, followers, avgViews });
+
+/** what Creator Hub adds to a profile, for the sample creators: [tagline, content styles, deal types] */
+const HUB: Record<string, [string, ContentStyle[], DealType[]]> = {
+  cr_mint: ["รีวิวสกินแคร์ที่ใช้จริงทุกวัน ผิวผสมเป็นสิวง่าย", ["honest", "beforeafter", "howto"], ["paid", "affiliate"]],
+  cr_noi: ["ป้ายยาของใช้ในบ้านกับเครื่องสำอางราคาไม่แรง", ["funny", "honest", "live"], ["paid", "affiliate", "barter"]],
+  cr_guy: ["พากินร้านเด็ดทั่วไทย รีวิวตรง จ่ายเองก็บอก", ["honest", "story", "daily"], ["paid", "barter"]],
+  cr_faii: ["แต่งบ้านกับแต่งตัวโทนมินิมอล ภาพสวย ข้อความน้อย", ["aesthetic", "daily"], ["paid", "barter"]],
+  cr_oat: ["ทดสอบแกดเจ็ตจริงจัง มีตัวเลขวัดผล", ["honest", "howto", "unbox"], ["paid", "affiliate"]],
+  cr_puk: ["แม่ลูกสอง รีวิวของใช้เด็กที่ใช้จริงในบ้าน", ["daily", "honest", "story"], ["paid", "affiliate", "barter"]],
+  cr_ham: ["แมวสามตัวในคอนโด คลิปตลกกับของใช้แมว", ["funny", "daily", "unbox"], ["paid", "affiliate", "barter"]],
+  cr_beam: ["เที่ยวเหนือแบบไม่แพง ที่พัก คาเฟ่ วิวสวย", ["aesthetic", "story"], ["paid", "barter"]],
+  cr_toey: ["ถ่ายคลิป UGC สำหรับยิงแอด ส่งไฟล์ต้นฉบับครบ", ["voiceover", "howto", "unbox"], ["paid", "retainer"]],
+  cr_ton: ["ไลฟ์ขายของ TikTok และ Shopee มีทีมแอดมินตอบแชต", ["live", "funny"], ["paid", "affiliate", "retainer"]],
+  cr_plai: ["ผิวแพ้ง่าย รีวิวช้า ๆ ใช้นาน บอกส่วนผสมที่ควรระวัง", ["honest", "howto", "beforeafter"], ["paid", "affiliate"]],
+};
 
 const SEEDS: Seed[] = [
   {
@@ -675,6 +698,10 @@ function jobs(): JobPost[] {
     deliverables,
     followerMin,
     due: ahead(dueIn),
+    dealType: "paid",
+    creatorsWanted: 1,
+    usageRights: "",
+    sendsProduct: true,
     status: "open",
     proposalCount: 0,
     createdAt: ago(postedDays),
@@ -713,11 +740,19 @@ export function seed() {
   const reviews: Review[] = [];
   SEEDS.forEach(({ c, s }, ci) => {
     const { joinedDays, portfolio, ...rest } = c;
+    const [tagline, styles, dealTypes] = HUB[c.id] ?? ["", [], ["paid"]];
     creators.push({
       ...rest,
       joinedAt: ago(joinedDays),
       portfolio: portfolio.map(([title, platform, views, thumb]) => ({ title, platform, views, thumb })),
       demo: true,
+      status: "published",
+      tagline,
+      styles,
+      dealTypes,
+      rateFrom: Math.min(...s.flatMap((sv) => sv.packages.filter((p): p is Pk => !!p).map((p) => p[2]))),
+      availability: "open",
+      audience: {},
     });
     s.forEach((sv, si) => {
       const id = `svc_${c.id.slice(3)}_${si + 1}`;
@@ -736,6 +771,7 @@ export function seed() {
         reviewCount: Math.min(c.reviewCount, 3),
         orders: Math.round(c.completedOrders * 0.8),
         createdAt: ago(Math.max(10, joinedDays - 20)),
+        status: "published",
       });
       for (let r = 0; r < 3; r++) {
         const k = (ci + r) % REVIEW_TEXTS.length;
@@ -767,7 +803,7 @@ export function seed() {
   }
 
   const users: User[] = [
-    { id: "usr_edity", name: "ทีม Edity", email: "team@edity.local", role: "brand", createdAt: ago(700), demo: true, emailVerified: false, status: "standard", credits: 0 },
+    { id: "usr_edity", name: "ทีม Edity", email: "team@edity.local", role: "brand", createdAt: ago(700), demo: true, emailVerified: false, status: "standard", credits: 0, plan: "free" },
   ];
 
   return {

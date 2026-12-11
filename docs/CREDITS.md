@@ -34,8 +34,9 @@ Measured on the live pipeline (December 2026), real cost at list prices:
 | One AI-drawn picture | $0.025–0.044 | **2–4** | by provider and quality |
 | One revision of a clip | ≈ $0.02 | **2** | |
 | One picture search | ≈ $0.0015 | **0.1** | only the query translation; fractions add up, see below |
+| Edity places the creator's own pictures | ≈ $0.007 for 1, ≈ $0.023 for 6 | **about 1 to 2** on top of the clip | reading them is its own call and its own ledger line (kind `pictures`; measured $0.0028 for 4 pictures); the rest is what their notes and placements add to plan and review, which is charged inside those lines. Adding pictures by hand in the Editor costs nothing |
 
-`GET /v1/ai/status` returns the rounded typical numbers (`credits.typical`), and the web app shows them as "about N credits" before the work starts. They are estimates: a long clip or a detailed brief uses more. Update `typicalCredits()` in `src/lib/pricing.ts` when the pipeline changes.
+`GET /v1/ai/status` returns the rounded typical numbers (`credits.typical`), and the web app shows them as "about N credits" before the work starts. They are estimates: a long clip or a detailed brief uses more. Update `typicalCredits()` in `src/lib/pricing.ts` when the pipeline changes. `credits.typical.pictures` (`{ base, each, max }`, from `src/ai/pictures-cost.ts`) is what the note beside the composer's "your pictures" control quotes: `base + each × n` credits for n pictures, worked out from measured token counts and the prices of the models set in env.
 
 ## Proposed prices
 
@@ -110,6 +111,38 @@ select kind, count(*), round(avg(cost_usd), 4) as avg_usd, round(avg(-amount), 1
 from credit_ledger where kind <> 'grant' group by 1 order by 3 desc;
 ```
 
+## Plans (Creator Hub)
+
+A plan is separate from credits. Credits pay for AI work and can be granted at any time; a plan
+pays for keeping video files with Edity. The paid plan also adds credits every 30 days, and those
+are ordinary credits.
+
+| Plan | Price | Video library | Monthly credits |
+| --- | --- | --- | --- |
+| `free` | 0 | none (portfolio items can still link out) | none |
+| `pro` | `PLAN_PRO_PRICE_THB` (199) baht a month | `PLAN_PRO_STORAGE_GB` (10) GB, one file up to `PLAN_PRO_MAX_VIDEO_MB` (500) MB | `PLAN_PRO_CREDITS` (150) |
+
+These numbers are a proposal, not a decision: change the env vars and both the API and the web
+app follow (`GET /v1/hub/plan` carries them).
+
+- `users.plan`, `users.plan_until` (null = no end) and `users.plan_credits_at` hold the state. A
+  `pro` row past `plan_until` reads as `free` everywhere; nothing runs on a schedule.
+- Monthly credits are added when the account is next read (`/v1/auth/me`, `/v1/hub/plan`) and 30
+  days have passed since the last time, with the ledger note "เครดิตประจำเดือนของแพ็กเกจ Pro".
+- When Pro ends, clips already stored stay viewable and stay on the profile; uploading is refused.
+  No job deletes them. Decide a retention rule before charging real money.
+- There is no payment provider. Switch a plan by hand:
+
+```sql
+-- 30 days of Pro (monthly credits arrive at the account's next visit)
+update users set plan = 'pro', plan_until = now() + interval '30 days' where email = 'someone@example.com';
+-- back to free
+update users set plan = 'free', plan_until = null where email = 'someone@example.com';
+```
+
+- `PLANS_SELF_SERVE=1` lets any account switch itself on `/hub/plan` without paying. It is a test
+  mode: the page says so. Leave it unset in production until payment exists.
+
 ## Settings
 
 | Env var | Default | Meaning |
@@ -117,6 +150,11 @@ from credit_ledger where kind <> 'grant' group by 1 order by 3 desc;
 | `CREDITS_PER_USD` | 85 | Credits taken per 1 USD of real AI cost |
 | `CREDITS_SIGNUP_BONUS` | 100 | Free credits for a new account, once its email is verified. 0 turns it off |
 | `CREDITS_OVERDRAFT` | 60 | How far below 0 an edit already under way may go |
+| `PLAN_PRO_PRICE_THB`, `PLAN_PRO_CREDITS`, `PLAN_PRO_STORAGE_GB`, `PLAN_PRO_MAX_VIDEO_MB` | 199, 150, 10, 500 | The paid plan (see Plans) |
+| `PLANS_SELF_SERVE` | unset | `1` = accounts may switch plans themselves, without paying (test mode) |
+| `GEMINI_MODEL_MATCH` | the clarify model | Model that ranks creators for an employer's brief |
+| `GEMINI_MODEL_PICTURES` | `gemini-3.5-flash-lite` | Model that reads the creator's own pictures |
+| `AI_REVIEW` | `always` | `auto` = the review call is made only when the web app's own checks find something in the plan (saves about 7 credits on a clean plan) |
 | `AI_PRICES_JSON` | none | Override or add model prices, e.g. `{"gemini-4-neon":{"in":3,"out":15,"cached":0.15}}` (USD per 1M tokens) or `{"some-image-model":{"image":0.04}}` |
 
 A model missing from the price table is charged at the dearest text price, so a new model is never given away; add it to `PRICES` or `AI_PRICES_JSON` when a stage changes model.
@@ -124,5 +162,6 @@ A model missing from the price table is charged at the dearest text price, so a 
 ## Not built yet
 
 - Buying credits (payment provider, top-up page, receipts). Until then: `grant_credits`.
-- Credits that expire, subscriptions with a monthly allowance, and referral bonuses.
+- Paying for a plan (the plan and its monthly credits exist; the charge does not).
+- Credits that expire, and referral bonuses.
 - An admin page. Status and grants are SQL for now.

@@ -9,6 +9,11 @@
  * - `{ kind: "ai" }`: a clip for the AI to watch, under `${prefix}/ai/`. Open to guests like the
  *   AI routes themselves. POST /v1/ai/upload hands it to Gemini and deletes it; a 1-day expiry
  *   cleans up clips that never got that far.
+ * - `{ kind: "image" }`: a picture a creator or employer publishes (profile picture, cover,
+ *   portfolio thumbnail), under `${prefix}/images/<user id>/`. Small, and limited per day.
+ * - `{ kind: "video" }`: a clip for the creator's video library, under
+ *   `${prefix}/videos/<user id>/`. Paid plans only, and never past the plan's storage limit.
+ *   POST /v1/hub/videos then records it (and checks the real size again).
  */
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { Hono } from "hono";
@@ -17,8 +22,20 @@ import { ENV } from "../env";
 import { requireUser, type Env } from "../lib/auth";
 import { blobAccess, blobPath, blobReady } from "../lib/blob";
 import { bad, HttpError, notFound, toResponse } from "../lib/http";
+import { underDailyLimit } from "../lib/limits";
+import { planOf, storageUsed } from "../lib/plans";
 
 const MAX_BYTES = 500 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** pictures one account may upload in a day */
+const IMAGES_PER_DAY = 80;
+
+/** room left in the creator's video library, and the largest file the plan takes */
+export async function videoRoom(u: { id: string; plan: "free" | "pro" }) {
+  const info = planOf(u as never);
+  const { usedBytes } = await storageUsed(u.id);
+  return { limit: info.storageBytes, left: Math.max(0, info.storageBytes - usedBytes), maxFile: info.maxVideoBytes };
+}
 
 export const uploads = new Hono<Env>()
   /** the web app uploads to Blob only when ready; see the header for where files go */
@@ -49,6 +66,28 @@ export const uploads = new Hono<Env>()
               maximumSizeInBytes: MAX_BYTES,
               addRandomSuffix: true,
               ttlDays: 1,
+              tokenPayload: JSON.stringify({ userId: u.id, kind }),
+            };
+          }
+          if (kind === "image") {
+            if (!pathname.startsWith(`${blobPath("images", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
+            if (!(await underDailyLimit(u.id, "image-upload", IMAGES_PER_DAY))) throw new HttpError(429, "วันนี้อัปโหลดรูปครบจำนวนแล้ว ลองใหม่พรุ่งนี้");
+            return {
+              allowedContentTypes: ["image/jpeg", "image/png", "image/webp"],
+              maximumSizeInBytes: MAX_IMAGE_BYTES,
+              addRandomSuffix: true,
+              tokenPayload: JSON.stringify({ userId: u.id, kind }),
+            };
+          }
+          if (kind === "video") {
+            if (!pathname.startsWith(`${blobPath("videos", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
+            if (u.plan === "free") throw new HttpError(402, "คลังวิดีโอเป็นของแพ็กเกจ Pro", "plan");
+            const room = await videoRoom(u);
+            if (room.left <= 0) throw new HttpError(413, "พื้นที่เก็บวิดีโอเต็มแล้ว ลบคลิปที่ไม่ใช้ก่อน", "storage");
+            return {
+              allowedContentTypes: ["video/mp4", "video/quicktime", "video/webm"],
+              maximumSizeInBytes: Math.min(room.maxFile, room.left),
+              addRandomSuffix: true,
               tokenPayload: JSON.stringify({ userId: u.id, kind }),
             };
           }

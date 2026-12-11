@@ -16,12 +16,21 @@ const en = (values: readonly string[], description?: string) => ({ type: "string
 const arr = (items: object, description?: string) => ({ type: "array", items, ...(description ? { description } : {}) });
 const obj = (properties: Record<string, object>, required: string[] = Object.keys(properties)) => ({ type: "object", properties, required });
 
+/**
+ * What the clip sells first (creators look for "a perfume template"), then the general formats.
+ * The order is the order of the chips in the store. Keys are stored on every template row.
+ */
 export const TEMPLATE_CATEGORIES = {
-  review: "รีวิว/ป้ายยา",
-  beauty: "บิวตี้",
-  food: "อาหาร/คาเฟ่",
+  perfume: "น้ำหอม",
+  skincare: "สกินแคร์",
+  beauty: "เมคอัพ",
+  supplement: "อาหารเสริม",
+  food: "อาหาร/เครื่องดื่ม",
   fashion: "แฟชั่น",
-  shop: "ขายของ/โปร",
+  home: "ของใช้ในบ้าน",
+  gadget: "แกดเจ็ต",
+  shop: "โปร/ลดราคา",
+  review: "รีวิวทั่วไป",
   tutorial: "สอน/ทีละขั้น",
   vlog: "วล็อก",
   travel: "ท่องเที่ยว",

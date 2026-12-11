@@ -13,6 +13,7 @@ import {
   ANALYZE_SYSTEM,
   ASSESS_SYSTEM,
   CLARIFY_SYSTEM,
+  PICTURES_SYSTEM,
   PLAN_SYSTEM,
   REFINE_SYSTEM,
   REVIEW_SYSTEM,
@@ -23,6 +24,8 @@ import {
   analyzeInput,
   assessInput,
   clarifyInput,
+  pictureLabel,
+  picturesInput,
   planInput,
   refineInput,
   reviewInput,
@@ -39,6 +42,10 @@ import {
   CHUNK_SCHEMA,
   CLARIFY_SCHEMA,
   EDIT_SCRIPT_SCHEMA,
+  EDIT_SCRIPT_SCHEMA_PICTURES,
+  MAX_USER_PICTURES,
+  PICTURES_SCHEMA,
+  PICTURE_KINDS,
   REVISE_SCHEMA,
   SYNTHESIZE_SCHEMA,
   type ChunkAnalysis,
@@ -48,6 +55,8 @@ import {
   type ClarifySliderConfig,
   type CreativeBrief,
   type EditScript,
+  type PictureInfo,
+  type PictureKind,
   type PlannerAssessment,
   type ReviseResult,
   type UserPreferences,
@@ -221,6 +230,26 @@ function illustrationQuestions(prompt: string, aiImages: boolean, provider: stri
   return out;
 }
 
+/** the script schema offers `pictureId` / `layout` / `skippedPictures` only when the user gave pictures */
+const scriptSchema = (body: { userPictures?: unknown[] }) => (Array.isArray(body.userPictures) && body.userPictures.length ? EDIT_SCRIPT_SCHEMA_PICTURES : EDIT_SCRIPT_SCHEMA);
+
+/** one picture as the browser sends it: already scaled down, base64 without the data: prefix */
+type PictureIn = { id: string; name?: string; width?: number; height?: number; data: string; mimeType: string };
+type PictureRead = Partial<Omit<PictureInfo, "orientation">> & { index?: number };
+const PICTURE_MIME = /^image\/(jpeg|png|webp)$/;
+/** base64 for the whole batch (the browser sends about 0.2 MB a picture and stays under 3.6 MB) */
+const MAX_PICTURE_CHARS = 4_200_000; // Vercel refuses request bodies over 4.5 MB
+/** "#rrggbb" from what a model wrote for a colour ("FFFFFF", " #fff", "#FFFFFF"), or undefined when it is not one */
+const hex = (v: unknown): string | undefined => {
+  const m = typeof v === "string" ? /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(v.trim()) : null;
+  if (!m) return undefined;
+  const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+  return `#${h.toLowerCase()}`;
+};
+const NO_EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu;
+const oneLine = (v: unknown, max: number) => String(v ?? "").replace(NO_EMOJI, "").replace(/\s+/g, " ").trim().slice(0, max);
+const share = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 50);
+
 /* ---------------- stages ---------------- */
 
 type Body = Record<string, unknown>;
@@ -302,15 +331,15 @@ const stages = {
 
   /** LLM2 — EditScript draft */
   plan: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown; imageOptions?: { aiImages?: boolean } };
-    const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
+    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown; imageOptions?: { aiImages?: boolean }; userPictures?: unknown[] };
+    const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
 
   /** LLM3 — QA'd EditScript */
   review: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown; imageOptions?: { aiImages?: boolean } };
-    const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: EDIT_SCRIPT_SCHEMA });
+    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown; imageOptions?: { aiImages?: boolean }; userPictures?: unknown[] };
+    const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
 
@@ -349,6 +378,8 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
     if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปตัวอย่าง", 400);
     // long references: look at the first 3 minutes only (style is consistent; cost stays bounded)
     const end = b.duration > 180 ? 180 : undefined;
+    // text motion only shows between frames: watch short references densely and sharp
+    const fps = b.duration <= 75 ? 4 : b.duration <= 120 ? 3 : 1.5;
     const { data, model } = await run<StyleDNA>({
       stage: "style",
       system: STYLE_REF_SYSTEM,
@@ -356,8 +387,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
         {
           type: "user_input",
           content: [
-            // text motion only shows between frames: watch short references densely and sharp
-            videoPart(b.file, { start: end ? 0 : undefined, end, fps: b.duration <= 75 ? 4 : b.duration <= 120 ? 3 : 1.5, resolution: b.duration <= 75 ? "high" : "medium" }),
+            videoPart(b.file, { start: end ? 0 : undefined, end, fps, resolution: b.duration <= 75 ? "high" : "medium" }),
             { type: "text", text: styleRefInput({ name: b.name, duration: b.duration, note: b.note, start: end ? 0 : undefined, end }) },
           ],
         },
@@ -370,7 +400,12 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
       pacing: { ...data.pacing, avgShotSeconds: Math.max(0.4, Math.min(30, data.pacing.avgShotSeconds || 2)) },
       confidence: Math.max(0, Math.min(1, data.confidence ?? 0.5)),
       observations: (data.observations ?? []).slice(0, 40),
-      textRoles: (data.textRoles ?? []).filter((r, i, a) => r?.role && a.findIndex((x) => x.role === r.role) === i),
+      // colours as "#rrggbb", whatever the model wrote (measured: 15 of 57 came back as "ffffff" or
+      // " #ffffff"; the planner copied them into the plan and the renderer cannot draw them)
+      textRoles: (data.textRoles ?? [])
+        .filter((r, i, a) => r?.role && a.findIndex((x) => x.role === r.role) === i)
+        .map((r) => ({ ...r, color: hex(r.color) ?? "#ffffff", highlightColor: hex(r.highlightColor) ?? hex(r.color) ?? "#ffffff", strokeColor: hex(r.strokeColor) ?? "none", background: hex(r.background) ?? "none" })),
+      text: data.text ? { ...data.text, primaryColor: hex(data.text.primaryColor) ?? "#ffffff", highlightColor: hex(data.text.highlightColor) ?? "#ffffff", strokeColor: hex(data.text.strokeColor) ?? "#000000" } : data.text,
       illustrations: data.illustrations
         ? {
             ...data.illustrations,
@@ -380,6 +415,56 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
         : undefined,
     };
     return { dna, model };
+  },
+
+  /**
+   * Reads the user's own pictures in one call: what each shows, its text, kind, and whether it
+   * works small. The answer is kept on the asset by the browser, so it is paid for once.
+   */
+  pictures: async (body, { run }) => {
+    const b = body as { pictures?: PictureIn[]; about?: string };
+    const list = (b.pictures ?? []).filter((p) => p && typeof p.id === "string" && typeof p.data === "string" && p.data.length > 0 && PICTURE_MIME.test(p.mimeType)).slice(0, MAX_USER_PICTURES);
+    if (!list.length) throw new AIError("ไม่พบรูปที่อ่านได้ รองรับ JPG, PNG และ WebP", 400);
+    if (list.reduce((n, p) => n + p.data.length, 0) > MAX_PICTURE_CHARS) throw new AIError("รูปใหญ่เกินไป ลองลดขนาดรูปแล้วส่งใหม่", 413);
+    const { data, model } = await run<{ pictures?: PictureRead[] }>({
+      stage: "pictures",
+      system: PICTURES_SYSTEM,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            // a label before each picture, so "index" in the answer has something to point at
+            ...list.flatMap((p, i): Interactions.Content[] => [
+              { type: "text", text: pictureLabel(i, p) },
+              { type: "image", data: p.data, mime_type: p.mimeType as Interactions.ImageContent["mime_type"], resolution: "high" },
+            ]),
+            { type: "text", text: picturesInput({ count: list.length, about: b.about }) },
+          ],
+        },
+      ],
+      schema: PICTURES_SCHEMA,
+    });
+    const read = data.pictures ?? [];
+    const pictures = list.map((p, i) => {
+      const r = read.find((x) => x?.index === i + 1) ?? (read.length === list.length ? read[i] : undefined);
+      const w = p.width && p.width > 0 ? p.width : 1,
+        h = p.height && p.height > 0 ? p.height : 1;
+      const kind: PictureKind = (PICTURE_KINDS as readonly string[]).includes(r?.kind ?? "") ? (r!.kind as PictureKind) : "other";
+      const info: PictureInfo = {
+        // a picture the model skipped still gets a row: its file name, and nothing claimed about it
+        description: oneLine(r?.description, 60) || oneLine(p.name, 60) || `รูปที่ ${i + 1}`,
+        shows: oneLine(r?.shows, 300),
+        text: oneLine(r?.text, 200),
+        kind,
+        // from the pixels, not from the model
+        orientation: w / h > 1.15 ? "landscape" : h / w > 1.15 ? "portrait" : "square",
+        readsSmall: r ? !!r.readsSmall && !["screenshot", "chart", "document", "promo", "before-after"].includes(kind) : false,
+        focusX: share(r?.focusX),
+        focusY: share(r?.focusY),
+      };
+      return { id: p.id, read: !!r, ...info };
+    });
+    return { pictures, model };
   },
 
   /** prompt → template skeleton (no footage needed) */

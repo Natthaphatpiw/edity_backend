@@ -14,12 +14,19 @@ import { blobPath, viewableUrl } from "../lib/blob";
 import { contains, sql, tx, type Q } from "../db/sql";
 import { byKey, CREATORS, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
-import { bad, forbidden, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { creatorCard, creatorPublic } from "../lib/creators";
+import { employerOf, employerPublic, ensureEmployer } from "../lib/employers";
+import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import {
+  CONTENT_STYLES,
+  DEAL_TYPES,
   FEES,
   MARKET_CATEGORIES,
   PLATFORMS,
+  type ContentStyle,
+  type CreatorContact,
   type CreatorProfile,
+  type DealType,
   type JobPost,
   type MarketCategory,
   type Order,
@@ -44,15 +51,13 @@ function card(row: Record<string, unknown>): ServiceCard {
   const c = fromRow(CREATORS, row.creator_row as Record<string, unknown>);
   return {
     ...s,
-    creator: { id: c.id, handle: c.handle, name: c.name, level: c.level, verified: c.verified, platforms: c.platforms, responseHours: c.responseHours },
+    creator: { id: c.id, handle: c.handle, name: c.name, level: c.level, verified: c.verified, platforms: c.platforms, responseHours: c.responseHours, demo: c.demo, avatar: c.avatar },
     startingPrice: Math.min(...s.packages.map((p) => p.price)),
   };
 }
 
-function creatorPublic(c: CreatorProfile) {
-  const { userId: _u, ...rest } = c;
-  return rest;
-}
+/** a draft profile is its owner's alone */
+const canSee = (c: CreatorProfile, u: User | null) => (c.status ?? "published") === "published" || (!!c.userId && c.userId === u?.id);
 
 /* ---------------- orders ---------------- */
 /** an order and the creator it belongs to; the creator decides who may act */
@@ -140,8 +145,14 @@ async function sweepDue(orders: Order[]) {
     });
 }
 
-function orderView(ctx: Ctx, u: User) {
+async function orderView(ctx: Ctx, u: User) {
   const { o, c } = ctx;
+  // what the creator chose to share with paying buyers (Creator Hub → profile); the buyer sees it once the order is paid
+  let reach: Partial<CreatorContact> = {};
+  if (o.contactUnlocked && c && o.buyerId === u.id) {
+    const [r] = await sql`select contact from creators where id = ${c.id}`;
+    reach = (r?.contact ?? {}) as Partial<CreatorContact>;
+  }
   // files attached from a private Blob store open through signed links that expire
   const folder = blobPath("orders", o.id);
   const deliveries = o.deliveries.map((d) => ({ ...d, link: viewableUrl(d.link, folder) }));
@@ -150,7 +161,16 @@ function orderView(ctx: Ctx, u: User) {
     party: partyOf(ctx, u),
     actingAsDemoCreator: !!c?.demo && !c.userId && o.buyerId === u.id,
     creator: c ? creatorPublic(c) : undefined,
-    contact: o.contactUnlocked && c ? { handle: c.handle, note: "ติดต่อผ่านแชตนี้ได้เลย ข้อมูลติดต่อเปิดให้หลังชำระเงิน" } : undefined,
+    contact:
+      o.contactUnlocked && c
+        ? {
+            handle: c.handle,
+            note: "ติดต่อผ่านแชตนี้ได้เลย ข้อมูลติดต่อเปิดให้หลังชำระเงิน",
+            ...(reach.line ? { line: reach.line } : {}),
+            ...(reach.phone ? { phone: reach.phone } : {}),
+            ...(reach.email ? { email: reach.email } : {}),
+          }
+        : undefined,
   };
 }
 
@@ -214,7 +234,7 @@ function act(ctx: Ctx, u: User, action: OrderAction, b: { note?: string; link?: 
   const note = str(b.note, 1000);
   const link = str(b.link, 400);
   const need = (who: "buyer" | "creator") => {
-    if (!canActAs(ctx, u, who)) throw forbidden(who === "buyer" ? "ขั้นนี้ผู้ว่าจ้างเป็นคนกด" : "ขั้นนี้ครีเอเตอร์เป็นคนกด");
+    if (!canActAs(ctx, u, who)) throw forbidden(who === "buyer" ? "ขั้นนี้นายจ้างเป็นคนกด" : "ขั้นนี้ครีเอเตอร์เป็นคนกด");
   };
   const from = (...s: OrderStatus[]) => {
     if (!s.includes(o.status)) throw bad("ทำรายการนี้ในสถานะปัจจุบันไม่ได้");
@@ -315,7 +335,7 @@ export const market = new Hono<Env>()
       const rows = await sql`
         select s.*, to_jsonb(c.*) as creator_row
         from services s join creators c on c.id = s.creator_id
-        where true
+        where s.status = 'published' and c.status = 'published'
         ${category && category in MARKET_CATEGORIES ? sql`and (s.category = ${category} or c.categories @> jsonb_build_array(${category}::text))` : sql``}
         ${platform && platform in PLATFORMS ? sql`and s.platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${minF ? sql`and ${followers} >= ${minF}` : sql``}
@@ -337,10 +357,69 @@ export const market = new Hono<Env>()
       if (!row) throw notFound("บริการ");
       const service = card(row);
       const cr = fromRow(CREATORS, row.creator_row as Record<string, unknown>);
+      const u = c.get("user");
+      const mine = !!cr.userId && cr.userId === u?.id;
+      // drafts and paused services open only for their owner (a preview)
+      if (!mine && (service.status !== "published" || !canSee(cr, u))) throw notFound("บริการ");
       const reviews = await sql`select * from reviews where creator_id = ${cr.id} order by created_at desc limit 50`;
-      const more = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} and s.id <> ${service.id} order by s.created_at`;
-      const similar = await sql`${withCreator(sql)} where s.category = ${service.category} and s.creator_id <> ${cr.id} order by s.created_at limit 4`;
-      return c.json({ service, creator: creatorPublic(cr), reviews: fromRows(REVIEWS, reviews), more: more.map(card), similar: similar.map(card) });
+      const more = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} and s.id <> ${service.id} and s.status = 'published' order by s.created_at`;
+      const similar = await sql`
+        ${withCreator(sql)} where s.category = ${service.category} and s.creator_id <> ${cr.id} and s.status = 'published' and c.status = 'published'
+        order by s.created_at limit 4`;
+      return c.json({ service, creator: creatorPublic(cr), reviews: fromRows(REVIEWS, reviews), more: more.map(card), similar: similar.map(card), mine });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** creators employers can find: published profiles, filtered and sorted */
+  .get("/creators", async (c) => {
+    try {
+      const u = c.get("user");
+      const q = str(c.req.query("q"), 80);
+      const category = c.req.query("category") as MarketCategory | undefined;
+      const platform = c.req.query("platform") as Platform | undefined;
+      const style = c.req.query("style") as ContentStyle | undefined;
+      const deal = c.req.query("deal") as DealType | undefined;
+      const minF = int(c.req.query("minFollowers"));
+      const maxPrice = int(c.req.query("maxPrice"));
+      const sort = c.req.query("sort") || "recommended";
+      const followers = sql`coalesce((select max((p->>'followers')::bigint) from jsonb_array_elements(c.platforms) p), 0)`;
+      // a creator's lowest price: what they stated, else the cheapest package they sell
+      const price = sql`coalesce(nullif(c.rate_from, 0), (select min((p->>'price')::int) from services s, jsonb_array_elements(s.packages) p where s.creator_id = c.id and s.status = 'published'), 0)`;
+      const order =
+        sort === "followers"
+          ? sql`${followers} desc`
+          : sort === "rating"
+            ? sql`c.rating desc, c.review_count desc`
+            : sort === "new"
+              ? sql`c.joined_at desc`
+              : sort === "price_asc"
+                ? sql`nullif(${price}, 0) asc nulls last`
+                : // open for work first, then track record; a new profile with no orders still gets a turn
+                  sql`(case c.availability when 'closed' then 0 else 1 end) desc, (c.rating * 20 + log(1 + c.completed_orders) * 8 + (case when c.verified then 6 else 0 end)) desc, c.joined_at desc`;
+      const rows = await sql`
+        select c.*, ${price} as price_from,
+          (select count(*)::int from services s where s.creator_id = c.id and s.status = 'published') as service_count,
+          ${u ? sql`exists (select 1 from saved_creators sc where sc.user_id = ${u.id} and sc.creator_id = c.id)` : sql`false`} as saved
+        from creators c
+        where c.status = 'published'
+        ${category && category in MARKET_CATEGORIES ? sql`and c.categories @> jsonb_build_array(${category}::text)` : sql``}
+        ${platform && platform in PLATFORMS ? sql`and exists (select 1 from jsonb_array_elements(c.platforms) p where p->>'platform' = ${platform})` : sql``}
+        ${style && style in CONTENT_STYLES ? sql`and c.styles @> jsonb_build_array(${style}::text)` : sql``}
+        ${deal && deal in DEAL_TYPES ? sql`and c.deal_types @> jsonb_build_array(${deal}::text)` : sql``}
+        ${minF ? sql`and ${followers} >= ${minF}` : sql``}
+        ${maxPrice ? sql`and ${price} between 1 and ${maxPrice}` : sql``}
+        ${c.req.query("open") === "1" ? sql`and c.availability <> 'closed'` : sql``}
+        ${c.req.query("verified") === "1" ? sql`and c.verified` : sql``}
+        ${q ? sql`and concat_ws(' ', c.name, c.handle, c.tagline, c.bio, c.city) ilike ${contains(q)}` : sql``}
+        order by ${order}, c.id
+        limit 200`;
+      const items = rows.map((r) => {
+        const cr = fromRow(CREATORS, r);
+        return creatorCard({ ...cr, rateFrom: Number(r.price_from ?? 0) }, { serviceCount: Number(r.service_count), ...(u ? { saved: !!r.saved } : {}) });
+      });
+      return c.json({ items, total: items.length });
     } catch (e) {
       return toResponse(e);
     }
@@ -349,14 +428,25 @@ export const market = new Hono<Env>()
   .get("/creators/:id", async (c) => {
     try {
       const key = c.req.param("id");
+      const u = c.get("user");
       const [row] = await sql`select * from creators where id = ${key} or handle = ${key} limit 1`;
       if (!row) throw notFound("ครีเอเตอร์");
       const cr = fromRow(CREATORS, row);
-      const services = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} order by s.created_at`;
+      if (!canSee(cr, u)) throw notFound("ครีเอเตอร์");
+      const mine = !!cr.userId && cr.userId === u?.id;
+      const [sv] = u && !mine ? await sql`select 1 from saved_creators where user_id = ${u.id} and creator_id = ${cr.id}` : [];
+      const services = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} ${mine ? sql`` : sql`and s.status = 'published'`} order by s.created_at`;
       const reviews = await sql`select * from reviews where creator_id = ${cr.id} order by created_at desc limit 50`;
       const authors = cr.userId ? [cr.id, cr.userId] : [cr.id];
       const templates = await sql`select * from templates where status = 'published' and author_id in ${sql(authors)} order by uses desc`;
-      return c.json({ creator: creatorPublic(cr), services: services.map(card), reviews: fromRows(REVIEWS, reviews), templates: fromRows(TEMPLATES, templates) });
+      return c.json({
+        creator: creatorPublic(cr),
+        services: services.map(card),
+        reviews: fromRows(REVIEWS, reviews),
+        templates: fromRows(TEMPLATES, templates),
+        mine,
+        ...(u && !mine ? { saved: !!sv } : {}),
+      });
     } catch (e) {
       return toResponse(e);
     }
@@ -368,10 +458,10 @@ export const market = new Hono<Env>()
       const u = requireUser(c);
       const b = (await c.req.json()) as { serviceId?: string; tier?: string; note?: string };
       const s: Service | undefined = await byKey(sql, SERVICES, b.serviceId);
-      if (!s) throw notFound("บริการ");
+      if (!s || (s.status ?? "published") !== "published") throw notFound("บริการ");
       const p = s.packages.find((x) => x.tier === b.tier) ?? s.packages[0];
       const cr = await byKey(sql, CREATORS, s.creatorId);
-      if (!cr) throw notFound("ครีเอเตอร์");
+      if (!cr || (cr.status ?? "published") !== "published") throw notFound("ครีเอเตอร์");
       if (cr.userId === u.id) throw bad("สั่งงานตัวเองไม่ได้");
       const o = await newOrder(sql, {
         buyer: u,
@@ -385,7 +475,7 @@ export const market = new Hono<Env>()
         serviceId: s.id,
         note: str(b.note, 1000) || undefined,
       });
-      return c.json(orderView({ o, c: cr }, u));
+      return c.json(await orderView({ o, c: cr }, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -411,7 +501,7 @@ export const market = new Hono<Env>()
     try {
       const u = requireUser(c);
       const { ctx } = await withOrder(c.req.param("id"), u, () => undefined);
-      return c.json(orderView(ctx, u));
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -424,7 +514,7 @@ export const market = new Hono<Env>()
       const { ctx } = await withOrder(c.req.param("id"), u, async (ctx, q) => {
         if (act(ctx, u, b.action, b)) await bumpCreator(q, ctx.o);
       });
-      return c.json(orderView(ctx, u));
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -446,7 +536,7 @@ export const market = new Hono<Env>()
         const from: OrderParty = b.as === "creator" && canActAs(ctx, u, "creator") ? "creator" : (partyOf(ctx, u) ?? "buyer");
         o.messages.push({ id: id("msg"), at: now(), from, text });
       });
-      return c.json(orderView(ctx, u));
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -481,7 +571,7 @@ export const market = new Hono<Env>()
         },
         { buyerOnly: true },
       );
-      return c.json(orderView(ctx, u));
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -546,7 +636,8 @@ export const market = new Hono<Env>()
       const proposals = rows.map((r) =>
         proposalWithCreator(fromRow(PROPOSALS, r), r.creator_row ? fromRow(CREATORS, r.creator_row as Record<string, unknown>) : undefined),
       );
-      return c.json({ job: j, isOwner, proposals });
+      const emp = await employerOf(sql, j.ownerId);
+      return c.json({ job: j, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -562,25 +653,35 @@ export const market = new Hono<Env>()
       if (body.length < 20) throw bad("รายละเอียดงานอย่างน้อย 20 ตัวอักษร");
       const budgetMin = Math.max(0, int(b.budgetMin));
       const budgetMax = Math.max(budgetMin, int(b.budgetMax, budgetMin));
-      const j: JobPost = {
-        id: id("job"),
-        ownerId: u.id,
-        brandName: str(b.brandName, 60) || u.name,
-        title,
-        body,
-        category: b.category && b.category in MARKET_CATEGORIES ? b.category : "beauty",
-        platforms: (b.platforms ?? []).filter((p): p is Platform => p in PLATFORMS).slice(0, 4),
-        budgetMin,
-        budgetMax,
-        deliverables: (b.deliverables ?? []).map((d) => str(d, 120)).filter(Boolean).slice(0, 8),
-        followerMin: Math.max(0, int(b.followerMin)),
-        due: /^\d{4}-\d{2}-\d{2}$/.test(String(b.due)) ? String(b.due) : new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10),
-        status: "open",
-        proposalCount: 0,
-        createdAt: now(),
-      };
-      if (!j.platforms.length) j.platforms = ["tiktok"];
-      await insert(sql, JOBS, j);
+      const platforms = (b.platforms ?? []).filter((p): p is Platform => p in PLATFORMS).slice(0, 4);
+      const referenceUrl = str(b.referenceUrl, 300);
+      const j = await tx(async (q) => {
+        // a first post also starts the employer profile; later posts go out under its name
+        const emp = await ensureEmployer(q, u, str(b.brandName, 60));
+        const j: JobPost = {
+          id: id("job"),
+          ownerId: u.id,
+          brandName: emp.name,
+          title,
+          body,
+          category: b.category && b.category in MARKET_CATEGORIES ? b.category : "beauty",
+          platforms: platforms.length ? platforms : ["tiktok"],
+          budgetMin,
+          budgetMax,
+          deliverables: (b.deliverables ?? []).map((d) => str(d, 120)).filter(Boolean).slice(0, 8),
+          followerMin: Math.max(0, int(b.followerMin)),
+          due: /^\d{4}-\d{2}-\d{2}$/.test(String(b.due)) ? String(b.due) : new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10),
+          status: "open",
+          proposalCount: 0,
+          createdAt: now(),
+          dealType: b.dealType && b.dealType in DEAL_TYPES ? b.dealType : "paid",
+          ...(/^https?:\/\/[^\s<>"']+$/i.test(referenceUrl) ? { referenceUrl } : {}),
+          creatorsWanted: Math.min(50, Math.max(1, int(b.creatorsWanted, 1))),
+          usageRights: str(b.usageRights, 120),
+          sendsProduct: !!b.sendsProduct,
+        };
+        return insert(q, JOBS, j);
+      });
       return c.json({ job: j });
     } catch (e) {
       return toResponse(e);
@@ -608,7 +709,10 @@ export const market = new Hono<Env>()
     try {
       const u = requireUser(c);
       const creatorId = u.creatorId;
-      if (!creatorId) throw forbidden("ยื่นข้อเสนอได้เฉพาะบัญชีครีเอเตอร์ (เปลี่ยนบทบาทได้ที่หน้าบัญชี)");
+      const me = await byKey(sql, CREATORS, creatorId);
+      // the poster decides from the profile, so there has to be one they can open
+      if (!creatorId || !me || (me.status ?? "published") !== "published")
+        throw new HttpError(403, "เปิดโปรไฟล์ครีเอเตอร์ใน Creator Hub ก่อน แล้วค่อยยื่นข้อเสนอ", "profile");
       const b = (await c.req.json()) as { message?: string; price?: number; days?: number };
       const message = str(b.message, 2000);
       const price = int(b.price);
@@ -665,7 +769,7 @@ export const market = new Hono<Env>()
         });
         return { o, c: cr };
       });
-      return c.json(orderView(ctx, u));
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }

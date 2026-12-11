@@ -61,14 +61,21 @@ export const templates = new Hono<Env>()
       const uid = c.get("user")?.id;
       const q = str(c.req.query("q"), 80);
       const category = c.req.query("category") as TemplateCategory | undefined;
-      const sort = (c.req.query("sort") as TemplateSort) || "popular";
+      const sort = (c.req.query("sort") as TemplateSort) || "recommended";
       const rows = await sql`
         select * from templates
         where status = 'published'
         ${category && category in TEMPLATE_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${q ? sql`and concat_ws(' ', title, description, tags::text, author_name) ilike ${contains(q)}` : sql``}
         ${sort === "free" ? sql`and price = 0` : sort === "paid" ? sql`and price > 0` : sql``}
-        order by ${sort === "new" ? sql`created_at desc` : sql`uses desc`}, id
+        order by ${
+          sort === "new"
+            ? sql`created_at desc`
+            : sort === "recommended"
+              ? // Edity's own templates lead, newest first; everyone else follows by how much they are used
+                sql`(source = 'edity') desc, case when source = 'edity' then extract(epoch from created_at) else uses end desc`
+              : sql`uses desc`
+        }, id
         limit 500`;
       const view = await viewer(sql, uid);
       const items = fromRows(TEMPLATES, rows).map(view);

@@ -7,11 +7,15 @@
  */
 import type {
   CreatorProfile,
+  CreatorVideo,
+  EmployerProfile,
   JobPost,
   Order,
+  PlannerItem,
   Proposal,
   Review,
   Service,
+  Sound,
   StyleProfile,
   Template,
   User,
@@ -44,6 +48,9 @@ export const USERS = table<User>("users", [
   ["image", "image", "text"],
   ["status", "status", "text"],
   ["credits", "credits", "int"],
+  // as stored; lib/plans.ts turns a plan past its end date into "free"
+  ["plan", "plan", "text"],
+  ["planUntil", "plan_until", "ts"],
 ]);
 
 export type StyleRow = StyleProfile & { userId: string };
@@ -54,6 +61,25 @@ export const STYLES = table<StyleRow>("style_profiles", [
   ["sourceName", "source_name", "text"],
   ["dna", "dna", "json"],
   ["isDefault", "is_default", "bool"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export type SoundRow = Sound & { bytes: number; status: string; createdAt: string };
+export const SOUNDS = table<SoundRow>("sounds", [
+  ["id", "id", "text"],
+  ["kind", "kind", "text"],
+  ["title", "title", "text"],
+  ["label", "label", "text"],
+  ["category", "category", "text"],
+  ["tags", "tags", "json"],
+  ["duration", "duration", "num"],
+  ["url", "url", "text"],
+  ["bytes", "bytes", "int"],
+  ["licence", "licence", "text"],
+  ["author", "author", "text"],
+  ["sourceName", "source_name", "text"],
+  ["sourceUrl", "source_url", "text"],
+  ["status", "status", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 
@@ -100,7 +126,17 @@ export const CREATORS = table<CreatorProfile>("creators", [
   ["portfolio", "portfolio", "json"],
   ["joinedAt", "joined_at", "ts"],
   ["demo", "demo", "bool"],
+  ["status", "status", "text"],
+  ["avatar", "avatar", "text"],
+  ["tagline", "tagline", "text"],
+  ["styles", "styles", "json"],
+  ["dealTypes", "deal_types", "json"],
+  ["rateFrom", "rate_from", "int"],
+  ["availability", "availability", "text"],
+  ["audience", "audience", "json"],
 ]);
+// creators.contact (LINE, phone, email) is private and has no place in CreatorProfile:
+// routes/hub.ts reads and writes it by name
 
 export const SERVICES = table<Service>("services", [
   ["id", "id", "text"],
@@ -116,6 +152,7 @@ export const SERVICES = table<Service>("services", [
   ["reviewCount", "review_count", "int"],
   ["orders", "orders", "int"],
   ["createdAt", "created_at", "ts"],
+  ["status", "status", "text"],
 ]);
 
 export const REVIEWS = table<Review>("reviews", [
@@ -146,6 +183,11 @@ export const JOBS = table<JobPost>("jobs", [
   ["status", "status", "text"],
   ["proposalCount", "proposal_count", "int"],
   ["createdAt", "created_at", "ts"],
+  ["dealType", "deal_type", "text"],
+  ["referenceUrl", "reference_url", "text"],
+  ["creatorsWanted", "creators_wanted", "int"],
+  ["usageRights", "usage_rights", "text"],
+  ["sendsProduct", "sends_product", "bool"],
 ]);
 
 export const PROPOSALS = table<Proposal>("proposals", [
@@ -184,6 +226,64 @@ export const ORDERS = table<Order>("orders", [
   ["messages", "messages", "json"],
   ["review", "review", "json"],
   ["contactUnlocked", "contact_unlocked", "bool"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export type VideoRow = CreatorVideo & { userId: string };
+export const VIDEOS = table<VideoRow>("creator_videos", [
+  ["id", "id", "text"],
+  ["userId", "user_id", "text"],
+  ["title", "title", "text"],
+  ["url", "url", "text"],
+  ["thumb", "thumb", "text"],
+  ["bytes", "bytes", "int"],
+  ["duration", "duration", "num"],
+  ["width", "width", "int"],
+  ["height", "height", "int"],
+  ["source", "source", "text"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export type PlannerRow = PlannerItem & { userId: string };
+export const PLANNER = table<PlannerRow>("planner_items", [
+  ["id", "id", "text"],
+  ["userId", "user_id", "text"],
+  ["kind", "kind", "text"],
+  ["title", "title", "text"],
+  ["status", "status", "text"],
+  ["date", "date", "text"],
+  ["time", "time", "text"],
+  ["platforms", "platforms", "json"],
+  ["brand", "brand", "text"],
+  ["dealType", "deal_type", "text"],
+  ["amount", "amount", "int"],
+  ["pay", "pay", "text"],
+  ["notes", "notes", "text"],
+  ["checklist", "checklist", "json"],
+  ["draftUrl", "draft_url", "text"],
+  ["postUrl", "post_url", "text"],
+  ["views", "views", "int"],
+  ["createdAt", "created_at", "ts"],
+  ["updatedAt", "updated_at", "ts"],
+]);
+
+/** jobsPosted and hires are counted when the profile is read, not stored */
+export type EmployerRow = Omit<EmployerProfile, "jobsPosted" | "hires"> & { userId: string };
+export const EMPLOYERS = table<EmployerRow>("employers", [
+  ["id", "id", "text"],
+  ["userId", "user_id", "text"],
+  ["name", "name", "text"],
+  ["kind", "kind", "text"],
+  ["logo", "logo", "text"],
+  ["about", "about", "text"],
+  ["categories", "categories", "json"],
+  ["website", "website", "text"],
+  ["shopUrl", "shop_url", "text"],
+  ["city", "city", "text"],
+  ["verified", "verified", "bool"],
+  ["contactName", "contact_name", "text"],
+  ["contactLine", "contact_line", "text"],
+  ["contactPhone", "contact_phone", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 

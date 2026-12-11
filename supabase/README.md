@@ -26,6 +26,34 @@ update users set status = 'trial' where email = 'someone@example.com';
 select public.grant_credits('someone@example.com', 300, 'เติมเครดิต 299 บาท');
 ```
 
+### Creator Hub นายจ้าง และแพ็กเกจ (v0.6)
+
+รัน [`migrations/2026-12-11-creator-hub.sql`](migrations/2026-12-11-creator-hub.sql) ใน **SQL Editor** หนึ่งครั้ง **ก่อน** deploy backend และเว็บรุ่นใหม่ (รันซ้ำได้ ไม่ลบข้อมูลเดิม) ได้คอลัมน์ใหม่ของ `users` (`plan`, `plan_until`, `plan_credits_at`), `creators` (`status`, `avatar`, `tagline`, `styles`, `deal_types`, `rate_from`, `availability`, `audience`, `contact`), `services.status`, คอลัมน์ใหม่ของ `jobs`, `creator_memory.enabled` และตารางใหม่ `employers`, `saved_creators`, `creator_videos`, `planner_items`
+
+โปรไฟล์ครีเอเตอร์ที่มีอยู่แล้วและกรอกครบจะเป็น `published` ต่อไป ที่ยังไม่ครบจะเป็น `draft` (เจ้าของเห็นคนเดียว) จนกว่าจะกรอกครบใน Creator Hub
+
+เปิดแพ็กเกจ Pro ให้ผู้ใช้ด้วยมือ (ยังไม่มีระบบชำระเงิน รายละเอียดใน [`../docs/CREDITS.md`](../docs/CREDITS.md)):
+
+```sql
+update users set plan = 'pro', plan_until = now() + interval '30 days' where email = 'someone@example.com';
+```
+
+### คลังเสียงและเทมเพลตของ Edity (v0.6)
+
+ตาราง `sounds` (เพลงและเสียงเอฟเฟกต์ในตัวตัดต่อ) อยู่ใน [`migrations/2026-12-10-sounds.sql`](migrations/2026-12-10-sounds.sql) รันซ้ำได้ และสคริปต์ด้านล่างรันให้เองอยู่แล้ว
+
+```bash
+# บันทึกรายการเสียงลงตาราง sounds (รายการอยู่ใน data/sounds.json)
+# อัปโหลดไฟล์ขึ้น Vercel Blob (ต้องมี BLOB_READ_WRITE_TOKEN ใน .env) ไฟล์ที่ขนาดเท่าเดิมจะไม่อัปโหลดซ้ำ
+# BLOB_PREFIX ต้องเป็นของสภาพแวดล้อมเดียวกับ DATABASE_URL: ถ้า .env ชี้ฐานข้อมูล production
+# แต่ BLOB_PREFIX เป็นของ dev ให้ระบุค่าของ production ตอนรัน (สคริปต์พิมพ์โฟลเดอร์และฐานข้อมูลให้ดูก่อนเขียน)
+BLOB_PREFIX=edity npm run db:sounds -- --files <โฟลเดอร์ที่มีไฟล์เสียง>
+# เพิ่มเทมเพลตของ Edity (src/db/templates-kol.ts) โดยไม่แตะข้อมูลตัวอย่างอื่น
+npm run db:templates
+```
+
+ทั้งสองคำสั่งรันซ้ำได้: ไฟล์เสียงใช้ชื่อเดิม แถวเดิมถูกอัปเดตแทนการเพิ่มซ้ำ ส่วนเทมเพลตที่มีอยู่แล้วจะไม่ถูกแก้ (ใส่ `--sync` ถ้าต้องการเขียนทับดีไซน์ โดยคงยอดใช้และยอดบันทึกไว้)
+
 ## 2. ต่อ backend เข้ากับฐานข้อมูล
 
 1. ใน Supabase กดปุ่ม **Connect** แถบบน → แท็บ **Connection string** → เลือก **Transaction pooler** (พอร์ต 6543)

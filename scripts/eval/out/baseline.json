@@ -1,0 +1,946 @@
+{
+ "label": "baseline",
+ "at": "2026-12-11T03:26:22.460Z",
+ "models": {
+  "refine": "gemini-3.8-flash (low)",
+  "analyze": "gemini-4-hydrogen (medium)",
+  "assess": "gemini-4-hydrogen (low)",
+  "clarify": "gemini-4-hydrogen (low)",
+  "synthesize": "gemini-4-hydrogen (low)",
+  "plan": "gemini-4-neon (medium)",
+  "review": "gemini-4-hydrogen (medium)",
+  "revise": "gemini-3.8-flash (low)",
+  "style": "gemini-4-hydrogen (medium)",
+  "template": "gemini-4-neon (medium)",
+  "match": "gemini-4-hydrogen (low)"
+ },
+ "style": [
+  {
+   "ref": "perfume-notes",
+   "seconds": 13.4,
+   "hasAudio": false,
+   "textRecall": 1,
+   "textPrecision": 1,
+   "timeErr": 0.1,
+   "entranceAcc": 0,
+   "roleAcc": 1,
+   "positionAcc": 0.86,
+   "presetAcc": 0.8,
+   "shotErr": 0.01,
+   "shotRead": 2.2,
+   "shotTrue": 2.23,
+   "sfxBandMiss": 0,
+   "musicOk": true,
+   "filterOk": true,
+   "aspectOk": true,
+   "falseIllustrations": false,
+   "transitionsJaccard": 1,
+   "observations": 7,
+   "calls": 1,
+   "ms": 23646,
+   "input": 20768,
+   "cached": 0,
+   "output": 4290,
+   "usd": 0.0633,
+   "confidence": 0.85,
+   "agreement": {
+    "traits": 0.89,
+    "roleFields": 0.85,
+    "rolesShared": 1,
+    "sfxPctDiff": 0,
+    "shotDiff": 0
+   }
+  },
+  {
+   "ref": "outfit-price",
+   "seconds": 11.8,
+   "hasAudio": false,
+   "textRecall": 1,
+   "textPrecision": 1,
+   "timeErr": 0.1,
+   "entranceAcc": 0.6,
+   "roleAcc": 0.5,
+   "positionAcc": 0.8,
+   "presetAcc": 0.5,
+   "shotErr": 0.02,
+   "shotRead": 2,
+   "shotTrue": 1.97,
+   "sfxBandMiss": 0,
+   "musicOk": true,
+   "filterOk": false,
+   "aspectOk": true,
+   "falseIllustrations": false,
+   "transitionsJaccard": 0,
+   "observations": 10,
+   "calls": 1,
+   "ms": 24790,
+   "input": 18842,
+   "cached": 0,
+   "output": 4746,
+   "usd": 0.0639,
+   "confidence": 0.85
+  },
+  {
+   "ref": "compare-two",
+   "seconds": 11.6,
+   "hasAudio": false,
+   "textRecall": 1,
+   "textPrecision": 1,
+   "timeErr": 0.07,
+   "entranceAcc": 0.63,
+   "roleAcc": 0.63,
+   "positionAcc": 0.88,
+   "presetAcc": 0.4,
+   "shotErr": 0.01,
+   "shotRead": 2.3,
+   "shotTrue": 2.32,
+   "sfxBandMiss": 0,
+   "musicOk": true,
+   "filterOk": false,
+   "aspectOk": true,
+   "falseIllustrations": false,
+   "transitionsJaccard": 0.33,
+   "observations": 8,
+   "calls": 1,
+   "ms": 45741,
+   "input": 18933,
+   "cached": 0,
+   "output": 5377,
+   "usd": 0.0687,
+   "confidence": 0.85
+  },
+  {
+   "ref": "skincare-7days",
+   "seconds": 15,
+   "hasAudio": false,
+   "textRecall": 1,
+   "textPrecision": 1,
+   "timeErr": 0.05,
+   "entranceAcc": 0.5,
+   "roleAcc": 1,
+   "positionAcc": 0.6,
+   "presetAcc": 0.4,
+   "shotErr": 0,
+   "shotRead": 2.5,
+   "shotTrue": 2.5,
+   "sfxBandMiss": 0,
+   "musicOk": true,
+   "filterOk": false,
+   "aspectOk": true,
+   "falseIllustrations": false,
+   "transitionsJaccard": 0,
+   "observations": 10,
+   "calls": 1,
+   "ms": 27488,
+   "input": 22419,
+   "cached": 0,
+   "output": 5825,
+   "usd": 0.0773,
+   "confidence": 0.78
+  }
+ ],
+ "styleMean": {
+  "textRecall": 1,
+  "textPrecision": 1,
+  "timeErr": 0.08,
+  "entranceAcc": 0.43,
+  "roleAcc": 0.78,
+  "positionAcc": 0.79,
+  "presetAcc": 0.53,
+  "shotErr": 0.01,
+  "sfxBandMiss": 0,
+  "transitionsJaccard": 0.33,
+  "ms": 30416.25,
+  "usd": 0.07,
+  "musicOk": "4/4",
+  "filterOk": "1/4",
+  "falseIllustrations": "0/4"
+ },
+ "footage": {
+  "file": "talk.mp4",
+  "duration": 45.13333333333333,
+  "width": 320,
+  "height": 568,
+  "hasAudio": true,
+  "bytes": 2821566
+ },
+ "understanding": {
+  "lines": 19,
+  "scenes": 1,
+  "highlights": 3,
+  "products": 1,
+  "spoken": 29.9,
+  "longLines": 0,
+  "overlappingLines": 0,
+  "outside": 0,
+  "phrasesHeard": 0.91,
+  "timingErr": 0.03,
+  "worstTimingErr": 0.48,
+  "fillersFlagged": 1,
+  "wordsInSilence": 0
+ },
+ "plans": [
+  {
+   "case": "ref-perfume",
+   "draft": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "text": 9
+    },
+    "finalDuration": 28.14,
+    "keptShare": 0.62,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 1,
+     "captionCoverage": 0.13,
+     "flashTexts": 0,
+     "texts": 8,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 0,
+     "avgShot": 2.56,
+     "compileWarnings": 0
+    }
+   },
+   "final": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "text": 9
+    },
+    "finalDuration": 28.14,
+    "keptShare": 0.62,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 1,
+     "captionCoverage": 0.13,
+     "flashTexts": 0,
+     "texts": 8,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 0,
+     "avgShot": 2.56,
+     "compileWarnings": 0
+    }
+   },
+   "repairs": 0,
+   "planCost": {
+    "calls": 1,
+    "ms": 45582,
+    "input": 20894,
+    "cached": 0,
+    "output": 6737,
+    "usd": 0.1637
+   },
+   "reviewCost": {
+    "calls": 1,
+    "ms": 21339,
+    "input": 22026,
+    "cached": 0,
+    "output": 6217,
+    "usd": 0.0797
+   },
+   "cost": {
+    "calls": 4,
+    "ms": 95710,
+    "input": 58908,
+    "cached": 0,
+    "output": 18918,
+    "usd": 0.3121
+   },
+   "finalDetails": [],
+   "draftDetails": [],
+   "cutDraft": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   },
+   "cutFinal": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   },
+   "traitsDraft": {
+    "share": 0.94,
+    "checks": [
+     {
+      "trait": "captions",
+      "ok": true,
+      "want": "no captions",
+      "got": "none"
+     },
+     {
+      "trait": "music",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "sfx density",
+      "ok": true,
+      "want": "0% (band 0)",
+      "got": "0/min (band 0)"
+     },
+     {
+      "trait": "filter",
+      "ok": true,
+      "want": "warm",
+      "got": "warm"
+     },
+     {
+      "trait": "aspect",
+      "ok": true,
+      "want": "9:16",
+      "got": "9:16"
+     },
+     {
+      "trait": "zoom",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "text role product-header",
+      "ok": true,
+      "want": "used",
+      "got": "product-luxury"
+     },
+     {
+      "trait": "preset for product-header",
+      "ok": true,
+      "want": "product-luxury",
+      "got": "product-luxury"
+     },
+     {
+      "trait": "text role headline",
+      "ok": false,
+      "want": "used",
+      "got": "missing"
+     },
+     {
+      "trait": "text role badge",
+      "ok": true,
+      "want": "used",
+      "got": "badge-note"
+     },
+     {
+      "trait": "preset for badge",
+      "ok": true,
+      "want": "badge-note",
+      "got": "badge-note"
+     },
+     {
+      "trait": "text role keyword",
+      "ok": true,
+      "want": "used",
+      "got": "keyword-pop"
+     },
+     {
+      "trait": "preset for keyword",
+      "ok": true,
+      "want": "keyword-pop",
+      "got": "keyword-pop"
+     },
+     {
+      "trait": "text role cta",
+      "ok": true,
+      "want": "used",
+      "got": "cta-basket"
+     },
+     {
+      "trait": "preset for cta",
+      "ok": true,
+      "want": "cta-basket",
+      "got": "cta-basket"
+     },
+     {
+      "trait": "illustrations",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     }
+    ]
+   },
+   "traitsFinal": {
+    "share": 0.94,
+    "checks": [
+     {
+      "trait": "captions",
+      "ok": true,
+      "want": "no captions",
+      "got": "none"
+     },
+     {
+      "trait": "music",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "sfx density",
+      "ok": true,
+      "want": "0% (band 0)",
+      "got": "0/min (band 0)"
+     },
+     {
+      "trait": "filter",
+      "ok": true,
+      "want": "warm",
+      "got": "warm"
+     },
+     {
+      "trait": "aspect",
+      "ok": true,
+      "want": "9:16",
+      "got": "9:16"
+     },
+     {
+      "trait": "zoom",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "text role product-header",
+      "ok": true,
+      "want": "used",
+      "got": "product-luxury"
+     },
+     {
+      "trait": "preset for product-header",
+      "ok": true,
+      "want": "product-luxury",
+      "got": "product-luxury"
+     },
+     {
+      "trait": "text role headline",
+      "ok": false,
+      "want": "used",
+      "got": "missing"
+     },
+     {
+      "trait": "text role badge",
+      "ok": true,
+      "want": "used",
+      "got": "badge-note"
+     },
+     {
+      "trait": "preset for badge",
+      "ok": true,
+      "want": "badge-note",
+      "got": "badge-note"
+     },
+     {
+      "trait": "text role keyword",
+      "ok": true,
+      "want": "used",
+      "got": "keyword-pop"
+     },
+     {
+      "trait": "preset for keyword",
+      "ok": true,
+      "want": "keyword-pop",
+      "got": "keyword-pop"
+     },
+     {
+      "trait": "text role cta",
+      "ok": true,
+      "want": "used",
+      "got": "cta-basket"
+     },
+     {
+      "trait": "preset for cta",
+      "ok": true,
+      "want": "cta-basket",
+      "got": "cta-basket"
+     },
+     {
+      "trait": "illustrations",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     }
+    ]
+   },
+   "rhythm": {
+    "reference": 2.23,
+    "read": 2.2,
+    "draft": 2.56,
+    "final": 2.56
+   },
+   "agreement": {
+    "keptIoU": 1,
+    "opCounts": 1,
+    "sameTexts": 1,
+    "sameFilter": true
+   }
+  },
+  {
+   "case": "ref-outfit",
+   "draft": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "text": 14
+    },
+    "finalDuration": 28.14,
+    "keptShare": 0.62,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 0,
+     "captionCoverage": 0,
+     "flashTexts": 0,
+     "texts": 14,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 0,
+     "avgShot": 2.56,
+     "compileWarnings": 0
+    }
+   },
+   "final": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "text": 14
+    },
+    "finalDuration": 28.14,
+    "keptShare": 0.62,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 0,
+     "captionCoverage": 0,
+     "flashTexts": 0,
+     "texts": 14,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 0,
+     "avgShot": 2.56,
+     "compileWarnings": 0
+    }
+   },
+   "repairs": 0,
+   "planCost": {
+    "calls": 1,
+    "ms": 47151,
+    "input": 20654,
+    "cached": 0,
+    "output": 7850,
+    "usd": 0.1797
+   },
+   "reviewCost": {
+    "calls": 1,
+    "ms": 94485,
+    "input": 22424,
+    "cached": 20375,
+    "output": 5611,
+    "usd": 0.0467
+   },
+   "cost": {
+    "calls": 3,
+    "ms": 149561,
+    "input": 48328,
+    "cached": 20375,
+    "output": 14384,
+    "usd": 0.2412
+   },
+   "finalDetails": [],
+   "draftDetails": [],
+   "cutDraft": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   },
+   "cutFinal": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   },
+   "traitsDraft": {
+    "share": 0.92,
+    "checks": [
+     {
+      "trait": "captions",
+      "ok": true,
+      "want": "no captions",
+      "got": "none"
+     },
+     {
+      "trait": "music",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "sfx density",
+      "ok": true,
+      "want": "0% (band 0)",
+      "got": "0/min (band 0)"
+     },
+     {
+      "trait": "filter",
+      "ok": true,
+      "want": "warm",
+      "got": "warm"
+     },
+     {
+      "trait": "aspect",
+      "ok": true,
+      "want": "9:16",
+      "got": "9:16"
+     },
+     {
+      "trait": "zoom",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "text role headline",
+      "ok": true,
+      "want": "used",
+      "got": "title-tiktok"
+     },
+     {
+      "trait": "preset for headline",
+      "ok": true,
+      "want": "title-tiktok",
+      "got": "title-tiktok"
+     },
+     {
+      "trait": "text role product-header",
+      "ok": false,
+      "want": "used",
+      "got": "missing"
+     },
+     {
+      "trait": "text role price",
+      "ok": true,
+      "want": "used",
+      "got": "price-tag"
+     },
+     {
+      "trait": "preset for price",
+      "ok": true,
+      "want": "price-tag",
+      "got": "price-tag"
+     },
+     {
+      "trait": "illustrations",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     }
+    ]
+   },
+   "traitsFinal": {
+    "share": 0.92,
+    "checks": [
+     {
+      "trait": "captions",
+      "ok": true,
+      "want": "no captions",
+      "got": "none"
+     },
+     {
+      "trait": "music",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "sfx density",
+      "ok": true,
+      "want": "0% (band 0)",
+      "got": "0/min (band 0)"
+     },
+     {
+      "trait": "filter",
+      "ok": true,
+      "want": "warm",
+      "got": "warm"
+     },
+     {
+      "trait": "aspect",
+      "ok": true,
+      "want": "9:16",
+      "got": "9:16"
+     },
+     {
+      "trait": "zoom",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     },
+     {
+      "trait": "text role headline",
+      "ok": true,
+      "want": "used",
+      "got": "title-tiktok"
+     },
+     {
+      "trait": "preset for headline",
+      "ok": true,
+      "want": "title-tiktok",
+      "got": "title-tiktok"
+     },
+     {
+      "trait": "text role product-header",
+      "ok": false,
+      "want": "used",
+      "got": "missing"
+     },
+     {
+      "trait": "text role price",
+      "ok": true,
+      "want": "used",
+      "got": "price-tag"
+     },
+     {
+      "trait": "preset for price",
+      "ok": true,
+      "want": "price-tag",
+      "got": "price-tag"
+     },
+     {
+      "trait": "illustrations",
+      "ok": true,
+      "want": "none",
+      "got": "none"
+     }
+    ]
+   },
+   "rhythm": {
+    "reference": 1.97,
+    "read": 2,
+    "draft": 2.56,
+    "final": 2.56
+   }
+  },
+  {
+   "case": "brief-captions",
+   "draft": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "captions": 1,
+     "music": 1,
+     "text": 6,
+     "sfx": 3,
+     "zoom": 1
+    },
+    "finalDuration": 28.22,
+    "keptShare": 0.63,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 21,
+     "captionCoverage": 0.94,
+     "flashTexts": 0,
+     "texts": 6,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 6.4,
+     "avgShot": 2.57,
+     "compileWarnings": 0
+    }
+   },
+   "final": {
+    "errors": 0,
+    "invalidValues": 0,
+    "timesOutside": 0,
+    "reusedSeconds": 0,
+    "midSpeechCuts": 0,
+    "cuts": 22,
+    "rawUnsafe": 0,
+    "segments": 11,
+    "ops": {
+     "captions": 1,
+     "music": 1,
+     "text": 6,
+     "sfx": 3,
+     "zoom": 1
+    },
+    "finalDuration": 28.22,
+    "keptShare": 0.63,
+    "timeline": {
+     "textCollisions": 0,
+     "unsafeTexts": 0,
+     "unreadableCaptions": 0,
+     "captions": 21,
+     "captionCoverage": 0.94,
+     "flashTexts": 0,
+     "texts": 6,
+     "pictureCollisions": 0,
+     "pictures": 0,
+     "sfxPerMin": 6.4,
+     "avgShot": 2.57,
+     "compileWarnings": 0
+    }
+   },
+   "repairs": 0,
+   "planCost": {
+    "calls": 1,
+    "ms": 45464,
+    "input": 15953,
+    "cached": 0,
+    "output": 7497,
+    "usd": 0.1603
+   },
+   "reviewCost": {
+    "calls": 1,
+    "ms": 25943,
+    "input": 17546,
+    "cached": 0,
+    "output": 6987,
+    "usd": 0.0787
+   },
+   "cost": {
+    "calls": 3,
+    "ms": 79553,
+    "input": 35412,
+    "cached": 0,
+    "output": 15321,
+    "usd": 0.2482
+   },
+   "finalDetails": [],
+   "draftDetails": [],
+   "cutDraft": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   },
+   "cutFinal": {
+    "speechLost": 3.02,
+    "speechTotal": 30.16,
+    "fillerKept": 0,
+    "fillerTotal": 0.9,
+    "longPauseKept": 0.96,
+    "longPauseTotal": 11.22,
+    "cutsInsideSpeech": 1,
+    "cutPoints": 22
+   }
+  }
+ ],
+ "perCall": {
+  "style": {
+   "calls": 5,
+   "ms": 29546,
+   "input": 20346,
+   "cached": 3744,
+   "output": 5192,
+   "usd": 0.0641,
+   "model": "gemini-4-hydrogen"
+  },
+  "refine": {
+   "calls": 3,
+   "ms": 8032,
+   "input": 4188,
+   "cached": 0,
+   "output": 906,
+   "usd": 0.0131,
+   "model": "gemini-3.8-flash"
+  },
+  "analyze": {
+   "calls": 1,
+   "ms": 20763,
+   "input": 10587,
+   "cached": 0,
+   "output": 5007,
+   "usd": 0.0534,
+   "model": "gemini-4-hydrogen"
+  },
+  "plan": {
+   "calls": 4,
+   "ms": 45867,
+   "input": 19599,
+   "cached": 4709,
+   "output": 7368,
+   "usd": 0.1559,
+   "model": "gemini-4-neon"
+  },
+  "review": {
+   "calls": 3,
+   "ms": 47256,
+   "input": 20665,
+   "cached": 6792,
+   "output": 6272,
+   "usd": 0.0684,
+   "model": "gemini-4-hydrogen"
+  }
+ },
+ "total": {
+  "calls": 16,
+  "ms": 517824,
+  "input": 265272,
+  "cached": 57931,
+  "output": 81972,
+  "usd": 1.2419
+ },
+ "liveCalls": 11
+}

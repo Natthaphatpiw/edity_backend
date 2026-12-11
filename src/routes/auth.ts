@@ -4,46 +4,20 @@
  * Signing in, signing up, passwords and Google all belong to Better Auth, which runs in the web
  * app (etidy: /api/auth/*) and writes users / auth_sessions. This API reads the session token
  * (lib/auth.ts) and owns what an account means in Edity: its role, creator profile and credits.
+ *
+ * `role` only says which side the account started on. One account can hold a creator profile
+ * (Creator Hub, /v1/hub) and an employer profile (/v1/employer) at the same time, and neither
+ * is gated on the role.
  */
 import { Hono } from "hono";
-import { sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, insert, save, USERS } from "../db/tables";
+import { sql, tx } from "../db/sql";
+import { byKey, CREATORS, save, USERS } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
+import { createCreatorFor } from "../lib/creators";
 import { grantSignupBonus } from "../lib/credits";
-import { id, now, str, toResponse } from "../lib/http";
+import { str, toResponse } from "../lib/http";
+import { grantPlanCredits, withPlan } from "../lib/plans";
 import type { CreatorProfile, Role, User } from "../shared/api/types";
-
-/** a creator profile for a user who just became a creator, with a free handle */
-async function createCreatorFor(q: Q, user: User): Promise<CreatorProfile> {
-  const base = user.email.split("@")[0].toLowerCase().replace(/[^a-z0-9._]/g, "").slice(0, 24) || "creator";
-  const taken = new Set((await q`select handle from creators where handle like ${`${base}%`}`).map((r) => r.handle as string));
-  let handle = base;
-  for (let i = 2; taken.has(handle); i++) handle = `${base}${i}`;
-  const cr: CreatorProfile = {
-    id: id("cr"),
-    userId: user.id,
-    handle,
-    name: user.name,
-    bio: "",
-    city: "",
-    categories: [],
-    platforms: [],
-    rating: 0,
-    reviewCount: 0,
-    completedOrders: 0,
-    repeatClients: 0,
-    responseHours: 0,
-    onTimePct: 100,
-    verified: false,
-    level: "new",
-    portfolio: [],
-    joinedAt: now(),
-    demo: false,
-  };
-  await insert(q, CREATORS, cr);
-  user.creatorId = cr.id;
-  return cr;
-}
 
 export const auth = new Hono<Env>()
   /**
@@ -55,6 +29,8 @@ export const auth = new Hono<Env>()
       const me = requireUser(c);
       let bonus = false;
       if (me.emailVerified) bonus = await grantSignupBonus(me.id);
+      // a paid Creator Hub plan adds its credits once a month, the first time the account is read
+      if (me.plan === "pro") await grantPlanCredits(me.id);
       if (me.role === "creator" && !me.creatorId) {
         await tx(async (q) => {
           const u = (await byKey(q, USERS, me.id, true))!;
@@ -63,7 +39,7 @@ export const auth = new Hono<Env>()
           await q`update users set creator_id = ${u.creatorId ?? null} where id = ${u.id}`;
         });
       }
-      const user = (await byKey(sql, USERS, me.id))!;
+      const user = withPlan(await byKey(sql, USERS, me.id))!;
       const creator = await byKey(sql, CREATORS, user.creatorId);
       return c.json({ user, creator, ...(bonus ? { welcomeCredits: user.credits } : {}) });
     } catch (e) {
@@ -90,7 +66,7 @@ export const auth = new Hono<Env>()
           if (Array.isArray(b.creator?.platforms)) cr.platforms = b.creator.platforms.slice(0, 7);
           await save(q, CREATORS, cr);
         }
-        return { user: u, creator: cr };
+        return { user: withPlan(u), creator: cr };
       });
       return c.json(out);
     } catch (e) {

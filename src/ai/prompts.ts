@@ -1,5 +1,6 @@
 import { STYLE_PRESETS } from "../shared/ai/contracts";
-import { toolCatalog } from "../shared/ai/catalog";
+import { POSITIONS, toolCatalog } from "../shared/ai/catalog";
+import { TEXT_PRESETS } from "../shared/editor/presets";
 
 /* ---------------- personal context: style reference + what the AI remembers ---------------- */
 export interface PersonalContext {
@@ -290,8 +291,8 @@ export function imageToolBlock(o: { imageOptions?: { aiImages?: boolean } }) {
 `;
 }
 
-export function planInput(o: { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; imageOptions?: { aiImages?: boolean } } & PersonalContext) {
-  return `${personalBlock(o)}${imageToolBlock(o)}${o.request ? `คำขอล่าสุดของผู้ใช้: """${o.request}"""\n\n` : ""}${
+export function planInput(o: { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; imageOptions?: { aiImages?: boolean }; userPictures?: unknown } & PersonalContext) {
+  return `${personalBlock(o)}${imageToolBlock(o)}${userPicturesBlock(o.userPictures)}${o.request ? `คำขอล่าสุดของผู้ใช้: """${o.request}"""\n\n` : ""}${
     o.preferences ? `ความต้องการที่ผู้ใช้เลือกและยืนยันแล้ว (UserPreferences — ต้องทำตาม 100%!):\n${JSON.stringify(o.preferences, null, 1)}\n\n` : ""
   }บรีฟ:
 ${JSON.stringify(o.brief, null, 1)}
@@ -323,8 +324,8 @@ ${toolCatalog()}
 ส่ง review = { issues: ปัญหาที่เจอ, fixes: สิ่งที่แก้, warnings: สิ่งที่ผู้ใช้ควรรู้ เช่น คำเคลมเสี่ยงที่พูดในคลิป }
 ตอบเป็น JSON ตาม schema เท่านั้น ใส่ version=1`;
 
-export function reviewInput(o: { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; imageOptions?: { aiImages?: boolean } } & PersonalContext) {
-  return `${personalBlock(o)}${imageToolBlock(o)}${o.errors?.length ? `ระบบตรวจอัตโนมัติพบข้อผิดพลาด ต้องแก้ให้หมด:\n${o.errors.map((e) => `- ${e}`).join("\n")}\n\n` : ""}${
+export function reviewInput(o: { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; imageOptions?: { aiImages?: boolean }; userPictures?: unknown } & PersonalContext) {
+  return `${personalBlock(o)}${imageToolBlock(o)}${userPicturesBlock(o.userPictures)}${o.errors?.length ? `ระบบตรวจอัตโนมัติพบข้อผิดพลาด ต้องแก้ให้หมด:\n${o.errors.map((e) => `- ${e}`).join("\n")}\n\n` : ""}${
     o.preferences ? `ความต้องการที่ผู้ใช้ยืนยันไว้ (UserPreferences — ต้องตรวจให้ตรง 100%!):\n${JSON.stringify(o.preferences, null, 1)}\n\n` : ""
   }บรีฟ:
 ${JSON.stringify(o.brief, null, 1)}
@@ -379,18 +380,44 @@ ${JSON.stringify(o.timeline, null, 1)}`;
 
 
 /* ---------------- Style reference: read the creator's own edited clip ---------------- */
+/**
+ * What each text preset looks like, written from the preset data itself. The reader picks a
+ * preset id per kind of text; without this it only saw the ids and matched by name.
+ */
+const presetLooks = () =>
+  Object.entries(TEXT_PRESETS)
+    .map(([id, p]) => {
+      const s = p.style;
+      const box = s.background ? `กล่องพื้นหลัง ${s.background.startsWith("rgba") ? "ดำโปร่ง" : s.background}` : "ไม่มีกล่องพื้นหลัง";
+      const stroke = s.strokeWidth > 0 ? `ขอบ ${s.strokeColor.startsWith("rgba") ? "ดำ" : s.strokeColor} ${s.strokeWidth >= 10 ? "หนา" : "บาง"}` : "ไม่มีขอบ";
+      return `- ${id}: ตัว ${s.color} ${s.weight >= 700 ? "หนา" : "ปกติ"} · ${stroke} · ${box} · ฟอนต์ ${s.font}${s.secondLineScale ? " · สองบรรทัด บรรทัดล่างเล็กกว่า" : ""} (${p.label})`;
+    })
+    .join("\n");
+
+const pct = (v: number) => Math.round(v * 100);
+
 export const STYLE_REF_SYSTEM = `คุณคือมือตัดต่อคลิปสั้นไทยระดับท็อปที่ถูกจ้างมา "รับช่วง" ตัดคลิปให้ครีเอเตอร์คนหนึ่ง
 ครีเอเตอร์ส่งคลิปที่ตัดเสร็จแล้วและชอบมาเป็นต้นแบบ งานของคุณคือถอด "ลายเซ็นการตัดต่อ" ออกมาให้ละเอียดพอที่มือตัดต่ออีกคนทำซ้ำได้จนคนดูแยกไม่ออก
+คนอ่านคำตอบนี้คือมือตัดต่ออีกคนหนึ่ง (อีกโมเดลหนึ่ง) ที่ "ไม่เห็นคลิปตัวอย่าง" เห็นแค่ JSON นี้ แล้วใช้เครื่องมือในคลังด้านล่างตัดคลิปใหม่ ทุกค่าที่ตอบจึงต้องเป็นค่าจากคลัง ไม่ใช่คำบรรยายลอย ๆ
 
 วิธีทำ (ทำตามลำดับ ห้ามข้าม):
 1. observations ก่อน: ไล่ดูคลิปทีละช่วงตั้งแต่ต้นจนจบ บันทึกทุกข้อความ ภาพประกอบ และสติกเกอร์ที่ขึ้นจอ พร้อมวินาที
    - entrance: ดูเฟรมติดกันตอนที่มันเพิ่งโผล่ ข้อความขึ้นทีละตัวอักษร (typewriter) ต่างจากเด้งทีละตัว (letter-pop) ต่างจากเด้งทั้งก้อน (pop) ต่างจากช่องไฟบีบเข้า (tracking-in) ต่างจากแกว่ง (swing) ต่างจากตกลงมา (drop) ต่างจากชัดขึ้นจากเบลอ (blur-in) ต่างจากโผล่เฉย ๆ (none) ถ้าไม่แน่ใจให้ดูเฟรมก่อนและหลังอีกครั้ง
+   - position ของข้อความ วัดจากจุดกึ่งกลางของมันเทียบความสูงจอ: top ≈ ${pct(POSITIONS.top)}% จากขอบบน · upper ≈ ${pct(POSITIONS.upper)}% · center ≈ ${pct(POSITIONS.center)}% · lower ≈ ${pct(POSITIONS.lower)}% · bottom ≈ ${pct(POSITIONS.bottom)}% (เลือกค่าที่ใกล้ที่สุด)
    - idle: ระหว่างค้างบนจอ ข้อความ/ภาพนิ่งสนิท หรือลอยขึ้นลง โยก ตุ้บ ๆ ดุ๊กดิ๊ก (ดูตำแหน่งเทียบขอบจอในหลายเฟรม)
    - rotation ตามจริง (คำเด้งมักเอียงสลับซ้ายขวา) · curved = ตัวหนังสือเรียงเป็นโค้ง · underline = มีเส้นใต้
    - ภาพประกอบ: เป็นภาพของอะไร (ขวดสินค้าไดคัท ผลไม้ ดอกไม้ ส่วนผสม รูปคน) มีขอบขาวแบบสติกเกอร์ไหม กระดาษฉีกไหม วงกลมไหม ขึ้นตอนพูดถึงอะไร
-2. textRoles: รวม observations ที่บทบาทเดียวกันเป็นสไตล์ของบทบาทนั้น เลือก preset ฟอนต์ และแอนิเมชันจากคลังที่ใกล้ที่สุด (ถ้าแต่ละครั้งเอียงต่างกันให้ rotationVaries=true)
+2. textRoles: รวม observations ที่บทบาทเดียวกันเป็นสไตล์ของบทบาทนั้น (ถ้าแต่ละครั้งเอียงต่างกันให้ rotationVaries=true)
+   - preset: เลือกจาก "หน้าตา" ที่เห็นก่อน (มีกล่องพื้นหลังไหม สีกล่อง สีตัว สีขอบ) เทียบกับตารางพรีเซ็ตด้านล่าง แล้วค่อยดูชื่อ ข้อความสองแบบที่หน้าตาต่างกันต้องได้ preset ต่างกัน
+   - animationIn / motion / position ของบทบาท = ค่าที่พบบ่อยที่สุดใน observations ของบทบาทนั้น
 3. illustrations: สรุปการใช้ภาพประกอบ ถ้าไม่มีเลยให้ used=false (อีโมจิไม่นับ)
 4. ส่วนที่เหลือ: จังหวะ (นับรอยตัด หาความยาวช็อตเฉลี่ย) ซับ เสียงเพลง/เอฟเฟกต์ (ความถี่ 0-100) ซูม ทรานสิชัน โทนสี ฮุก 3 วิแรก การปิดคลิป สิ่งที่เขาไม่ทำ
+   - transitions: ดูเฟรมตรงรอยตัดแต่ละจุด · มีเฟรมขาวจ้า/สว่างวาบ = flash · ภาพขยายพุ่งเข้าหรือออกเร็ว ๆ = zoom · สองช็อตซ้อนจางเข้าหากัน = fade · ภาพเบลอทั้งเฟรมชั่วครู่ = blur · ภาพลากเบลอไปด้านข้างเร็ว ๆ = whip · มีเฟรมมืด/ดำคั่น = dip-black · ช็อตใหม่เลื่อนเข้ามาดันช็อตเก่า = slide-left / slide-up · เปลี่ยนภาพทันทีไม่มีเฟรมคั่น = none (ใส่เฉพาะแบบที่เห็นจริง ถ้าตัดตรงทั้งคลิปให้ตอบ ["none"])
+   - filterPreset: เลือกโทนสีก็ต่อเมื่อเห็นชัดว่า "ทั้งคลิป" ถูกย้อมสีเดียวกันจนต่างจากสีธรรมชาติของฉาก (เช่น ขาวดำ ซีดวินเทจ ส้มจัดทั้งเฟรม) ถ้าเป็นแค่สีของฉาก แสง หรือของในภาพ หรือไม่แน่ใจ ให้ตอบ none เพราะค่านี้จะถูกนำไปย้อมสีคลิปใหม่ของเขาทั้งคลิป
+   - เสียง: ถ้าไฟล์ไม่มีเสียงเลย ให้ musicMode=none, sfxIntensityPct=0 และเขียนใน avoid ว่า "ไฟล์ตัวอย่างไม่มีเสียง จึงไม่รู้ว่าใช้เพลงหรือเสียงเอฟเฟกต์ไหม" (ไม่ใช่ข้อสรุปว่าเขาไม่ใช้)
+
+ตารางพรีเซ็ตข้อความ (id: หน้าตาจริงของมัน):
+${presetLooks()}
 
 กฎ:
 - อย่าเดา ถ้าไม่เห็นให้บอกว่าไม่มี ความแม่นยำสำคัญกว่าความครบ
@@ -401,6 +428,50 @@ export const STYLE_REF_SYSTEM = `คุณคือมือตัดต่อ�
 export function styleRefInput(o: { name: string; duration: number; note?: string; start?: number; end?: number }) {
   return `คลิปตัวอย่าง: "${o.name}" ยาว ${o.duration.toFixed(1)} วินาที${o.start !== undefined && o.end !== undefined ? ` (ดูช่วง ${o.start.toFixed(0)}-${o.end.toFixed(0)} วินาที)` : ""}
 ${o.note ? `ผู้ใช้บอกเพิ่ม: """${o.note}"""` : "ผู้ใช้ไม่ได้บอกอะไรเพิ่ม ให้ถอดสไตล์จากคลิปล้วน ๆ"}`;
+}
+
+/* ---------------- the user's own pictures ---------------- */
+export const PICTURES_SYSTEM = `คุณคือผู้ช่วยมือตัดต่อคลิปสั้นไทย ครีเอเตอร์แนบรูปของตัวเองมากับคลิป เพื่อให้ใส่รูปเหล่านี้ลงในคลิป
+งานของคุณ: ดูรูปทีละรูปแล้วจดว่าแต่ละรูปคืออะไร คนอ่านคำตอบนี้คือมือตัดต่อ (อีกโมเดลหนึ่ง) ที่ "ไม่เห็นรูป" เห็นแค่สิ่งที่คุณจด แล้วต้องเลือกว่าจะขึ้นรูปไหนตอนพูดถึงอะไร ใหญ่แค่ไหน
+
+ระบบจะตรวจคำตอบตามนี้:
+- pictures มีจำนวนเท่ากับรูปที่ส่งมา เรียงตามลำดับ index 1, 2, 3 … ห้ามข้าม ห้ามรวมสองรูปเป็นรายการเดียว
+- description: บอกว่ารูปนี้คืออะไรใน 1 บรรทัด ภาษาไทยธรรมดา ไม่เกิน 60 ตัวอักษร ไม่มีอีโมจิ เขียนให้เจ้าของรูปอ่านแล้วรู้ว่าหมายถึงรูปไหน (เช่น "ขวดเซรั่มสีส้มบนพื้นขาว" "ภาพหน้าจอรีวิวลูกค้า 5 ดาว")
+- shows: สิ่งที่เห็นจริง ๆ ในรูป (วัตถุ คน ฉาก สี จุดเด่น) 1–2 ประโยค ห้ามเดาสิ่งที่ไม่เห็น ห้ามแต่งชื่อแบรนด์ที่ไม่มีในรูป
+- text: ตัวหนังสือที่อ่านได้ในรูป คัดตามตัวอักษร (ราคา ตัวเลข ชื่อแบรนด์ หัวข้อ) คั่นแต่ละส่วนด้วย " / " ถ้ายาวมากเอาเฉพาะส่วนสำคัญไม่เกิน 200 ตัวอักษร ถ้าไม่มีตัวหนังสือให้เป็นสตริงว่าง
+- kind: เลือกค่าเดียวที่ตรงที่สุด ถ้าเป็นภาพหน้าจอมือถือ/แชต/รีวิว/ร้านค้า = screenshot แม้ในนั้นจะมีรูปสินค้า · ป้ายโปรโมชัน ป้ายราคา โปสเตอร์ ที่ตัวหนังสือเป็นเนื้อหาหลัก = promo
+- readsSmall: true เฉพาะรูปที่มีวัตถุหลักชิ้นเดียวชัด ๆ และไม่ต้องอ่านตัวหนังสือเล็ก (ย่อเหลือ 1/5 ของความกว้างจอมือถือแล้วยังรู้ว่าคืออะไร) ภาพหน้าจอ กราฟ เอกสาร ป้ายโปรโมชัน ภาพเทียบก่อนหลัง = false
+- focusX, focusY: จุดกึ่งกลางของสิ่งสำคัญที่สุดในรูป เป็นเปอร์เซ็นต์ 0–100 จากซ้ายและจากบน (ระบบใช้ค่านี้ตอนครอปรูป สิ่งสำคัญต้องไม่หลุดกรอบ)
+ตอบเป็น JSON ตาม schema เท่านั้น`;
+
+export const pictureLabel = (i: number, p: { name?: string; width?: number; height?: number }) =>
+  `รูปที่ ${i + 1}${p.name ? ` (ไฟล์ "${p.name}")` : ""}${p.width && p.height ? ` ขนาด ${p.width}×${p.height} พิกเซล` : ""}:`;
+
+export function picturesInput(o: { count: number; about?: string }) {
+  return `ทั้งหมด ${o.count} รูป ตอบ pictures ${o.count} รายการ index 1 ถึง ${o.count}${o.about ? `\nคลิปนี้เกี่ยวกับ: """${o.about.slice(0, 400)}"""` : ""}`;
+}
+
+/**
+ * The user's own pictures, for the planner and the reviewer. This block is only added when
+ * there are pictures, so an edit without them reads exactly the prompt it always did.
+ */
+export function userPicturesBlock(pictures: unknown) {
+  if (!Array.isArray(pictures) || !pictures.length) return "";
+  return `รูปที่ผู้ใช้อัปโหลดมาเองเพื่อให้ใส่ในคลิปนี้ (userPictures) ผู้ใช้จ่ายเครดิตเพิ่มเพื่อให้วางรูปเหล่านี้ จึงต้องใช้ทุกรูป:
+${JSON.stringify(pictures, null, 1)}
+
+กฎการวางรูปของผู้ใช้ (ระบบตรวจตามนี้ทุกข้อ):
+- หนึ่ง op ต่อหนึ่งรูป: tool="image", pictureId = id จากรายการข้างบน, layout = full / pip / side / sticker · ไม่ต้องใส่ imageQuery, imagePrompt, imageLook · กฎ "ทำภาพประกอบเฉพาะเมื่อ illustrations.use=true" ไม่ใช้กับรูปของผู้ใช้
+- จังหวะ: timeRef="source", assetId ของคลิป, start = วินาทีที่เริ่มพูดถึงสิ่งที่รูปนั้นแสดง (เทียบ description / shows / text ของรูปกับ transcript) และต้องอยู่ในช่วงที่ segments เก็บไว้ · รูปสองรูปห้ามซ้อนเวลากัน
+- ความยาว (end − start): full 1.5–4 วินาที · pip และ side 2–6 วินาที · sticker 1.2–5 วินาที · รูปที่มีตัวหนังสือให้นานพออ่านจบ
+- layout: full = รูปที่ต้องเห็นเต็มจอถึงจะรู้เรื่อง (kind = screenshot, chart, document, promo, before-after หรือรูปที่ readsSmall=false) · pip = รูปสินค้า คน อาหาร สถานที่ ที่ควรเห็นคู่กับคนพูด · side = การ์ดเล็กข้างจอ · sticker = โลโก้หรือวัตถุชิ้นเดียวที่ readsSmall=true เท่านั้น
+- ตำแหน่งและขนาด: ไม่ต้องใส่ x, y, scale ระบบวางให้เองโดยหลบหน้าคน ซับ และข้อความ · ใส่ animationIn / animationOut ได้ถ้าต้องการ
+- ถ้าไม่มีช่วงไหนพูดถึงสิ่งในรูปตรง ๆ ให้วางตรงช่วงที่ใกล้เคียงที่สุด (เช่น รูปสินค้าตอนเปิดคลิปหรือตอนชวนกดตะกร้า) · ใส่ skippedPictures เฉพาะรูปที่ใช้ไม่ได้จริง ๆ (ซ้ำกับอีกรูป หรือไม่เกี่ยวกับคลิปนี้เลย) พร้อมเหตุผลสั้น ๆ ที่เจ้าของรูปอ่านเข้าใจ
+- ทุก id ใน userPictures ต้องอยู่ใน op image หนึ่งตัว หรืออยู่ใน skippedPictures อย่างใดอย่างหนึ่ง
+- ห้ามวาง op image ที่ค้นหรือวาดภาพ (imageQuery / imagePrompt) ในช่วงเวลาเดียวกับรูปของผู้ใช้ และไม่ต้องหาภาพของสิ่งที่ผู้ใช้ให้รูปมาแล้ว
+- why ของ op: บอกว่าขึ้นรูปนี้ตอนพูดถึงอะไร · ใน summary บอกสั้น ๆ ว่าใส่รูปของผู้ใช้ตรงไหนบ้าง
+
+`;
 }
 
 /* ---------------- Template generator: prompt → timeline skeleton ---------------- */

@@ -89,7 +89,7 @@ Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The 
 - **Writes that read first** (order actions, proposals, saves, memory updates) run in one transaction and lock the row with `select … for update`, so two tabs cannot both apply a step.
 - **Row Level Security** is on for every table with no policies. Only the backend (the `postgres` role) can read or write. The Supabase anon key sees nothing.
 
-**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters; creator_memory, style_profiles; templates, saved_templates, template_purchases; creators, services, reviews; jobs, proposals, orders.
+**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters; creator_memory, style_profiles; templates, saved_templates, template_purchases; sounds; creators, services, reviews; employers, saved_creators; creator_videos, planner_items; jobs, proposals, orders.
 
 ## Files
 
@@ -100,6 +100,28 @@ Files go to Vercel Blob; rows keep only the URL.
 - **Draft clips attached to orders.** The browser uploads straight to Blob with `@vercel/blob/client`. `POST /v1/uploads` only checks that the user is a party to the order and issues a short-lived client token for `${BLOB_PREFIX}/orders/<orderId>/…`. Large files never pass through this server.
 - **Clips for the AI.** Same direct upload, under `${BLOB_PREFIX}/ai/`. `POST /v1/ai/upload` with `{ blobUrl }` (or an `upload` job when the queue is on) checks the URL belongs to this store, streams it into a resumable Gemini upload 8 MB at a time (`src/ai/files.ts`), and deletes the blob. A 1-day expiry removes clips that never got that far. This is how clips over 4.5 MB get past Vercel's request limit.
 - **Reference clips for AI analysis** still go to the Gemini Files API (kept 48 hours) and are not stored by Edity.
+- **Profile pictures and covers** (`${BLOB_PREFIX}/images/<user id>/`) and **Creator Hub videos** (`${BLOB_PREFIX}/videos/<user id>/`) are direct uploads too. The token route checks the plan and the room left before a video token is issued, and `POST /v1/hub/videos` reads the stored file's real size before it writes the row, so the limit does not rest on what the browser says. A picture or clip URL is accepted on a profile only when it sits in that account's own folder. These folders are public through `/v1/files`, because a profile is public.
+- **Library sounds** (`${BLOB_PREFIX}/sounds/`) are uploaded by `scripts/sounds.ts`, never by users. Their rows keep a path without a host, so the files route also serves a sound stored under another environment's prefix; every other file outside the API's own prefix is a 404.
+
+## Two sides, one account
+
+An account is not a creator or an employer; it may have a row in `creators`, a row in `employers`, or both. `users.role` only records where the account started and gates nothing.
+
+- **Creator profile** (`src/lib/creators.ts`, `/v1/hub`). A profile is `draft` until it has a name, a bio of 40+ characters, a category and a channel; only `published` profiles appear in search, in match results and on the public page, and only they may send offers. Saving a published profile without a required field puts it back to draft. Contact details live in `creators.contact`, which is not in the public column list: they leave the API only on the owner's own profile and on a paid order.
+- **Services** have a `status` (`draft`, `published`, `paused`). Publishing needs a published profile. A service with orders cannot be deleted, only paused, so old orders keep their record.
+- **Employer profile** (`src/lib/employers.ts`, `/v1/employer`). Two fields are enough to start, and posting a first job creates it. The public part (`EmployerPublic`) is shown on that account's job posts.
+- **Plans** (`src/lib/plans.ts`) are separate from credits: see `docs/CREDITS.md`.
+- **Planner** (`planner_items`) is the creator's private board: content and paid work, including work taken outside Edity, with a stage, a date, an amount and whether it was paid. Marketplace orders are merged in read-only at read time; they are not copied into the table.
+
+## Matching creators to a brief
+
+`POST /v1/employer/match` (`src/ai/match.ts`) answers "who should I hire for this?" with up to five creators and the reasons.
+
+1. Every published creator gets a rule score from data only: category, platform, followers against the minimum asked, starting price against the budget, deal type, record on Edity, availability. A brief with no category picked gets the one it names first (`hintCategory`: a keyword table with look-arounds, because Thai words nest inside longer ones).
+2. The best 24 go to Gemini with the brief. Profiles are sent as data inside the prompt, with a note that text in them is not an instruction, and the answer is a strict JSON schema of ids, scores, reasons and one caution. Ids not in the list are dropped.
+3. The call is charged as credits (kind `match`). With no key, no credits or an error, step 1's ranking is returned with rule-written reasons, `by: "rules"`, and nothing is charged. The page says which of the two the visitor is looking at.
+
+The model never sees contact details, and demo profiles are marked so the page can label them.
 
 ## Marketplace rules
 
@@ -120,9 +142,13 @@ The marketplace follows Fastwork's model, adapted for creator work:
 ## Before launch
 
 - [x] Real auth: Better Auth in the web app (email and password, email OTP, Google), sessions that expire, rate-limited sign-in.
-- [ ] Selling credits: a payment provider and a top-up page. Until then credits are granted by hand (`grant_credits`).
+- [ ] Selling credits and the Pro plan: a payment provider, a top-up page and a subscription. Until then credits are granted by hand (`grant_credits`) and plans are switched by SQL.
+- [ ] Terms of use and a privacy notice (the API now stores creators' and employers' contact details), and a way to ask for deletion.
+- [ ] Notifications (email, LINE) for offers, drafts, payments and due dates.
+- [ ] Proof that a creator owns the channels on the profile; follower counts are self-reported.
+- [ ] A retention rule for stored videos after a plan ends, and a report button for uploaded content.
 - [x] Postgres (Supabase) and object storage (Vercel Blob) for covers and order files.
-- [ ] Versioned migrations (`supabase/migrations/`) once the schema starts changing; `schema.sql` only creates what is missing.
+- [x] Dated migrations in `supabase/migrations/` for databases that already exist; `schema.sql` creates a new one whole.
 - [ ] Payment provider (Omise or 2C2P, with PromptPay plus cards) and an escrow ledger. Payouts need KYC (Thai ID / bank book).
 - [ ] A dispute desk and admin tools.
 - [ ] Move the order sweep to a scheduled job.

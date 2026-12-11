@@ -14,7 +14,7 @@
  * server-side (the client never sends it).
  */
 import { Hono, type Context } from "hono";
-import { AIError, STAGES, gemini, runJson } from "../ai/gemini";
+import { AIError, STAGES, gemini, plainRefusal, runJson } from "../ai/gemini";
 import { requireUser, type Env } from "../lib/auth";
 import { HttpError, notFound, toResponse } from "../lib/http";
 import { Meter, allow, charge, runOf } from "../lib/credits";
@@ -23,7 +23,8 @@ import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/fil
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage } from "../ai/images";
-import type { ImageLook, ImageProvider } from "../shared/ai/contracts";
+import { picturesTypical } from "../ai/pictures-cost";
+import { MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
 
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
@@ -76,8 +77,12 @@ const routes = new Hono<Env>()
       queueMaxBytes: queueMaxBytes(),
       // what the image tool can do here: free search always, AI pictures per provider key
       images: providersReady(),
+      // "auto": the browser calls the review stage only when its own checks of the draft find
+      // something (src/lib/ai/plan-check.ts in the web app); "always": every plan is reviewed
+      review: process.env.AI_REVIEW?.split("#")[0].trim() === "auto" ? "auto" : "always",
       // for "about N credits" hints and the sign-up offer (no account needed to read them)
-      credits: { signupBonus: SIGNUP_BONUS, typical: typicalCredits() },
+      // typical.pictures: what the user's own pictures add to an edit (credits = base + each × pictures)
+      credits: { signupBonus: SIGNUP_BONUS, typical: { ...typicalCredits(), pictures: picturesTypical(MAX_USER_PICTURES) } },
     }),
   )
 
@@ -191,7 +196,7 @@ const routes = new Hono<Env>()
       const f = await settle(file, 45_000);
       return c.json({ name: f.name, uri: f.uri, mimeType: f.mimeType, state: f.state });
     } catch (e) {
-      return toResponse(e);
+      return toResponse(plainRefusal(e, "upload"));
     }
   })
 

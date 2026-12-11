@@ -73,6 +73,8 @@ supabase/
 docs/
   API.md              every endpoint
   ARCHITECTURE.md     decisions, data model, what to change before launch
+  AI.md               every model call, what it costs, how it is measured (scripts/eval), last tuning results
+  CREDITS.md          what each action costs and the env vars behind it
 ```
 
 ## Things that are not real yet
@@ -97,6 +99,8 @@ See `docs/ARCHITECTURE.md` for the checklist before production.
 The function runs in `sin1` (Singapore, next to a Supabase project there) with a 300-second limit. Set `FUNCTION_REGION` or `FUNCTION_MAX_DURATION` as build-time variables to change them.
 
 **AI job queue (optional).** Create a QStash project at [console.upstash.com](https://console.upstash.com) and add `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY` and `QSTASH_NEXT_SIGNING_KEY` to the Vercel project (and `QSTASH_URL` if the console shows a regional one). Run `supabase/schema.sql` again so the `ai_jobs` table exists, then redeploy; `/health` shows `"queue": true`. From then on each AI stage is a queued job and no function waits on Gemini (see `docs/ARCHITECTURE.md`). If the production URL sits behind Vercel Deployment Protection, QStash cannot reach `/v1/workflows/ai`; this project's production domain is public. Locally, `QSTASH_DEV=true` runs the same queue against a QStash dev server with no account.
+
+**Creator Hub (v0.6).** Run `supabase/migrations/2026-12-11-creator-hub.sql` in the Supabase SQL Editor before deploying this version: the creator, employer, plan and planner routes (`/v1/hub`, `/v1/employer`) need its columns and tables. The plan's price and limits are env vars (`PLAN_PRO_*`), and there is no payment provider: see `docs/CREDITS.md` for switching an account by SQL and for `PLANS_SELF_SERVE`. Library sounds and Creator Hub files are served through `/v1/files`, so deploy the API together with the web app.
 
 **Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 
