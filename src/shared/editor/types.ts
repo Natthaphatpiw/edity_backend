@@ -73,6 +73,61 @@ export interface FilterSettings {
   tint?: number;
   /** 0..1, lifts the darkest tones for a washed film look */
   fade?: number;
+  // ---- the fields below need the per-pixel stage (stage.ts); without WebGL they are left out of the picture
+  /** -1..1: darkens or lifts the bright tones (0 = unchanged) */
+  highlights?: number;
+  /** -1..1: darkens or lifts the dark tones (0 = unchanged) */
+  shadows?: number;
+  /** 0..1 */
+  sharpen?: number;
+  /** 0..1 film grain */
+  grain?: number;
+  /** master tone curve from (0,0) to (1,1), x ascending; absent = a straight line */
+  curve?: CurvePoint[];
+  /** shifts for one colour family at a time */
+  hsl?: Partial<Record<HueRange, HueShift>>;
+}
+
+export interface CurvePoint {
+  x: number; // 0..1 input level
+  y: number; // 0..1 output level
+}
+
+/** the six colour families the HSL controls work on, 60 degrees apart */
+export type HueRange = "red" | "yellow" | "green" | "cyan" | "blue" | "magenta";
+export const HUE_RANGES: HueRange[] = ["red", "yellow", "green", "cyan", "blue", "magenta"];
+
+export interface HueShift {
+  /** -1..1, turns the colour toward its neighbours (1 = 30 degrees) */
+  hue: number;
+  /** -1..1 */
+  sat: number;
+  /** -1..1 */
+  lum: number;
+}
+
+/** green screen: pixels near `color` become see-through */
+export interface ChromaKey {
+  color: string; // #rrggbb
+  /** 0..1, how far from the key colour still counts as background */
+  tolerance: number;
+  /** 0..1, width of the soft edge */
+  softness: number;
+  /** 0..1, how much of the key colour's cast is taken out of what stays */
+  spill: number;
+}
+
+/** shows only part of a clip's picture; position and size are shares of that picture (after crop) */
+export interface ClipMask {
+  shape: "rect" | "ellipse";
+  x: number; // centre 0..1
+  y: number;
+  w: number; // full width and height, 0..1 (may go past 1)
+  h: number;
+  /** 0..1 soft edge */
+  feather: number;
+  /** show everything except the shape */
+  invert?: boolean;
 }
 
 /** how a clip's picture mixes with what is under it (canvas composite operations) */
@@ -148,6 +203,26 @@ export interface ZoomKey {
   y: number;
 }
 
+/** how a value travels from one keyframe to the next */
+export type KeyEase = "linear" | "in" | "out" | "in-out";
+
+/** one keyframe of one value: `t` is seconds from the clip's start, `ease` shapes the way to the next key */
+export interface PropKey {
+  t: number;
+  v: number;
+  ease?: KeyEase;
+}
+
+/** the values of a clip that can change over time */
+export type KeyProp = "x" | "y" | "scale" | "rotation" | "opacity" | "volume";
+
+/**
+ * Keyframes per value. A value with keys follows them (holding the first before it and the last after it)
+ * and the clip's own field is ignored; a value without keys reads the clip's field as before. Keys may lie
+ * outside 0..duration after a trim or a split: they still shape the part that is left.
+ */
+export type ClipKeys = Partial<Record<KeyProp, PropKey[]>>;
+
 export interface TextStyle {
   font: string; // VideoFontKey
   size: number; // px at 1080 ref width
@@ -186,6 +261,8 @@ interface ClipBase {
   name?: string;
   /** set by the AI so the user can see why it was added */
   aiNote?: string;
+  /** keyframes (optional: clips saved before keyframes have none) */
+  keys?: ClipKeys;
 }
 
 export interface MediaClipFields {
@@ -215,6 +292,8 @@ export interface VideoClip extends ClipBase, MediaClipFields {
   /** default "normal" */
   blend?: BlendMode;
   motion?: LoopMotion;
+  chroma?: ChromaKey;
+  mask?: ClipMask;
 }
 
 export interface ImageClip extends ClipBase {
@@ -236,6 +315,8 @@ export interface ImageClip extends ClipBase {
   crop?: CropRect;
   /** default "normal" */
   blend?: BlendMode;
+  chroma?: ChromaKey;
+  mask?: ClipMask;
 }
 
 export interface AudioClip extends ClipBase, MediaClipFields {
