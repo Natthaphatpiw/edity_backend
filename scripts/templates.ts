@@ -1,5 +1,5 @@
 /**
- * Edity's own templates (src/db/templates-kol.ts) → the `templates` table.
+ * Edity's own templates (src/db/templates-kol.ts, src/db/templates-creator.ts) → the `templates` table.
  *
  *   npm run db:templates            adds the ones that are missing; existing rows are left alone
  *   npm run db:templates -- --sync  also rewrites the design (spec, title, texts, cover paths) of the
@@ -12,9 +12,10 @@ import { sql } from "../src/db/sql";
 import { TEMPLATES, toRow } from "../src/db/tables";
 import { seed } from "../src/db/seed";
 import { KOL_TEMPLATES } from "../src/db/templates-kol";
+import { CREATOR_TEMPLATES } from "../src/db/templates-creator";
 
 async function main() {
-  const ids = new Set(KOL_TEMPLATES.map((t) => `tpl_${t.id}`));
+  const ids = new Set([...KOL_TEMPLATES, ...CREATOR_TEMPLATES].map((t) => `tpl_${t.id}`));
   const rows = seed().templates.filter((t) => ids.has(t.id));
   if (rows.length !== ids.size) throw new Error("some templates are missing from the seed");
   const sync = process.argv.includes("--sync");

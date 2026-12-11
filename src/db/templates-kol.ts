@@ -13,14 +13,14 @@
  */
 import type { TemplateSlot, TemplateSpec, TemplateText } from "../shared/ai/template-spec";
 
-const slot = (label: string, duration: number, hint = "", transition = "none", motion: TemplateSlot["motion"] = "none"): TemplateSlot => ({
+export const slot = (label: string, duration: number, hint = "", transition = "none", motion: TemplateSlot["motion"] = "none"): TemplateSlot => ({
   label,
   hint,
   duration,
   transition,
   motion,
 });
-const tx = (
+export const tx = (
   s: number,
   offset: number,
   duration: number,
@@ -30,7 +30,7 @@ const tx = (
   animationIn = "pop",
   highlights: string[] = [],
 ): TemplateText => ({ slot: s, offset, duration, text, preset, position, animationIn, highlights });
-const fx = (s: number, offset: number, id: string) => ({ slot: s, offset, id });
+export const fx = (s: number, offset: number, id: string) => ({ slot: s, offset, id });
 
 export interface KolTemplate {
   id: string;

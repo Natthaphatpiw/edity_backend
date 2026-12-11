@@ -72,9 +72,11 @@ export const templates = new Hono<Env>()
           sort === "new"
             ? sql`created_at desc`
             : sort === "recommended"
-              ? // Edity's own templates lead, newest first; everyone else follows by how much they are used
-                sql`(source = 'edity') desc, case when source = 'edity' then extract(epoch from created_at) else uses end desc`
-              : sql`uses desc`
+              ? // Edity's own templates lead; within each group the ones with a preview video come first,
+                // then the most used, then the newest, so a template shown on real footage leads one
+                // that only has a cover
+                sql`(source = 'edity') desc, (coalesce(preview_video, '') <> '') desc, uses desc, created_at desc`
+              : sql`uses desc, (coalesce(preview_video, '') <> '') desc, created_at desc`
         }, id
         limit 500`;
       const view = await viewer(sql, uid);
