@@ -21,6 +21,7 @@ import type {
 import type { TemplateSpec, TemplateSlot, TemplateText } from "../shared/ai/template-spec";
 import { normalizeTemplateSpec, templateDuration } from "../shared/ai/template-spec";
 import { KOL_TEMPLATES } from "./templates-kol";
+import { CREATOR_TEMPLATES } from "./templates-creator";
 
 const day = 86_400_000;
 const T0 = Date.parse("2026-12-01T09:00:00+07:00");
@@ -81,6 +82,8 @@ function templates(): Template[] {
   return [
     // Edity's own product-line templates: real rows, so they start with no uses
     ...KOL_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0 })),
+    // and the creator formats (GRWM, reply to a comment, ...): a cover only until each is shown on real footage
+    ...CREATOR_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0, video: false })),
     tpl(
       "full",
       {

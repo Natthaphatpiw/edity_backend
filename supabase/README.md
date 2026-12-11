@@ -48,7 +48,7 @@ update users set plan = 'pro', plan_until = now() + interval '30 days' where ema
 # BLOB_PREFIX ต้องเป็นของสภาพแวดล้อมเดียวกับ DATABASE_URL: ถ้า .env ชี้ฐานข้อมูล production
 # แต่ BLOB_PREFIX เป็นของ dev ให้ระบุค่าของ production ตอนรัน (สคริปต์พิมพ์โฟลเดอร์และฐานข้อมูลให้ดูก่อนเขียน)
 BLOB_PREFIX=edity npm run db:sounds -- --files <โฟลเดอร์ที่มีไฟล์เสียง>
-# เพิ่มเทมเพลตของ Edity (src/db/templates-kol.ts) โดยไม่แตะข้อมูลตัวอย่างอื่น
+# เพิ่มเทมเพลตของ Edity (src/db/templates-kol.ts และ templates-creator.ts) โดยไม่แตะข้อมูลตัวอย่างอื่น
 npm run db:templates
 ```
 
