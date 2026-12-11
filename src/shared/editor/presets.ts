@@ -86,7 +86,7 @@ export const TEXT_PRESETS: Record<string, { label: string; role: "title" | "capt
     label: "เฮดไลน์ไลม์",
     role: "title",
     desc: "ป้ายเขียวมะนาว สดใส วัยรุ่น",
-    style: { ...BASE_TEXT, font: "kanit", size: 84, weight: 800, color: "#111111", strokeWidth: 0, background: "#c9f26b", backgroundPadding: 22, backgroundRadius: 26 },
+    style: { ...BASE_TEXT, font: "kanit", size: 84, weight: 800, color: "#111111", strokeWidth: 0, background: "#c9f26b", backgroundPadding: 22, backgroundRadius: 26, highlightColor: "#d6125a" },
   },
   "title-tiktok": {
     label: "TikTok คลาสสิก",

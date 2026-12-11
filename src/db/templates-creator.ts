@@ -8,8 +8,8 @@
  * "ชื่อร้าน"). Placeholder prices in one template add up to its own total.
  *
  * Cuts between slots use zoom, blur, flash or a dip to black, as in templates-kol.ts.
- * Covers live in the web app at /brand/tpl/<id>.jpg; there is no preview video until each one is
- * rendered on real footage, so the seed marks them `video: false`.
+ * Covers and preview videos live in the web app at /brand/tpl/<id>.jpg and .mp4, rendered from
+ * these specs on free Pexels footage (the web repo's docs/TEMPLATE_FOOTAGE.md lists every clip).
  */
 import type { KolTemplate } from "./templates-kol";
 import { fx, slot, tx } from "./templates-kol";
