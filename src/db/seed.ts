@@ -53,7 +53,7 @@ const EDITY: TemplateAuthor = { id: "usr_edity", name: "ทีม Edity", handle
 function tpl(
   id: string,
   spec: Omit<TemplateSpec, "stickers"> & { stickers?: TemplateSpec["stickers"] },
-  meta: { author?: TemplateAuthor; price?: number; uses: number; saves: number; source?: Template["source"]; days: number; video?: boolean },
+  meta: { author?: TemplateAuthor; price?: number; uses: number; saves: number; source?: Template["source"]; days: number },
 ): Template {
   const clean = normalizeTemplateSpec({ stickers: [], ...spec } as TemplateSpec);
   return {
@@ -67,7 +67,7 @@ function tpl(
     slotCount: clean.slots.length,
     spec: clean,
     cover: `/brand/tpl/${id}.jpg`,
-    previewVideo: meta.video === false ? undefined : `/brand/tpl/${id}.mp4`,
+    previewVideo: `/brand/tpl/${id}.mp4`,
     author: meta.author ?? EDITY,
     price: meta.price ?? 0,
     uses: meta.uses,
@@ -83,7 +83,7 @@ function templates(): Template[] {
     // Edity's own product-line templates: real rows, so they start with no uses
     ...KOL_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0 })),
     // and the creator formats (GRWM, reply to a comment, ...): a cover only until each is shown on real footage
-    ...CREATOR_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0, video: false })),
+    ...CREATOR_TEMPLATES.map(({ id, spec }) => tpl(id, spec, { uses: 0, saves: 0, days: 0 })),
     tpl(
       "full",
       {
