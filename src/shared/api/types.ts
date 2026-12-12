@@ -34,6 +34,8 @@ export interface User {
   plan: PlanId;
   /** when the paid period ends */
   planUntil?: string;
+  /** may open the admin console (/admin). Set by hand in the database (users.is_admin) */
+  isAdmin?: boolean;
 }
 
 /* ---------------- Creator Hub plans ---------------- */
@@ -735,4 +737,183 @@ export const SOUND_CATEGORIES: Record<SoundKind, Record<string, string>> = {
 export interface Paged<T> {
   items: T[];
   total: number;
+}
+
+/* ---------------- admin console (/admin, /v1/admin/*) ---------------- */
+
+/** what the web app counts about visits (POST /v1/events). No IP or personal data is stored */
+export type SiteEventKind = "view" | "editor_open" | "export" | "template_use";
+
+/** one day (Bangkok time), oldest first */
+export interface AdminDay {
+  day: string;
+  views: number;
+  visitors: number;
+  signups: number;
+  aiRuns: number;
+  exports: number;
+  /** real AI cost that day, USD (trial use included) */
+  costUsd: number;
+  /** part of costUsd from trial (free) accounts */
+  freeUsd: number;
+}
+
+export interface AdminKindCost {
+  kind: string;
+  calls: number;
+  costUsd: number;
+  /** credits taken from accounts that pay */
+  credits: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AdminModelCost {
+  model: string;
+  calls: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AdminUserCost {
+  id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+  costUsd: number;
+  calls: number;
+  runs: number;
+}
+
+/** GET /v1/admin/overview?days= */
+export interface AdminOverview {
+  days: number;
+  /** THB per USD used to show costs in baht (USD_THB on the backend) */
+  usdThb: number;
+  creditsPerUsd: number;
+  users: {
+    total: number;
+    verified: number;
+    newInRange: number;
+    active1d: number;
+    active7d: number;
+    active30d: number;
+    byStatus: Record<UserStatus, number>;
+    pro: number;
+    admins: number;
+  };
+  traffic: {
+    views: number;
+    visitors: number;
+    signedInVisitors: number;
+    editorOpens: number;
+    exports: number;
+    templateUses: number;
+    aiRuns: number;
+    aiCalls: number;
+    topPaths: { path: string; views: number; visitors: number }[];
+    /** false until the first page view is counted (the events table may not exist yet) */
+    tracking: boolean;
+  };
+  cost: {
+    totalUsd: number;
+    freeUsd: number;
+    /** credits taken from paying accounts in the range */
+    creditsCharged: number;
+    /** credits added (sign-up bonus, plans, grants) in the range */
+    creditsGranted: number;
+    byKind: AdminKindCost[];
+    byModel: AdminModelCost[];
+    topUsers: AdminUserCost[];
+  };
+  series: AdminDay[];
+  storage: {
+    dbBytes: number;
+    videoBytes: number;
+    videos: number;
+    eventRows: number;
+    ledgerRows: number;
+  };
+}
+
+/** GET /v1/admin/users */
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  status: UserStatus;
+  plan: PlanId;
+  planUntil?: string;
+  credits: number;
+  emailVerified: boolean;
+  isAdmin: boolean;
+  demo: boolean;
+  createdAt: string;
+  lastSeen?: string;
+  /** AI cost in the chosen range and all time, USD */
+  costUsd: number;
+  costAllUsd: number;
+  runs: number;
+}
+
+export interface AdminLedgerLine {
+  id: string;
+  at: string;
+  kind: string;
+  runId?: string;
+  /** exact credits worth (negative = used) */
+  amount: number;
+  /** whole credits moved */
+  charged: number;
+  balance: number;
+  free: boolean;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  note?: string;
+}
+
+/** GET /v1/admin/users/:id */
+export interface AdminUserDetail {
+  user: AdminUserRow;
+  creatorId?: string;
+  storage: { usedBytes: number; videos: number };
+  byKind: AdminKindCost[];
+  ledger: AdminLedgerLine[];
+  actions: AdminAction[];
+}
+
+export interface AdminAction {
+  id: string;
+  at: string;
+  admin: { id: string; name: string } | null;
+  target: { id: string; name: string; email: string } | null;
+  /** "credits" | "status" | "plan" */
+  action: string;
+  detail: Record<string, unknown>;
+}
+
+/** PATCH /v1/admin/users/:id */
+export interface AdminUserPatch {
+  status?: UserStatus;
+  /** "pro" with planDays (null = no end date), or "free" */
+  plan?: PlanId;
+  planDays?: number | null;
+}
+
+/** GET /v1/admin/settings: the pricing knobs as the server runs them (changed through env vars) */
+export interface AdminSettings {
+  creditsPerUsd: number;
+  signupBonus: number;
+  overdraft: number;
+  usdThb: number;
+  textPrices: { model: string; in: number; out: number; cached: number }[];
+  imagePrices: { model: string; usd: number }[];
+  /** which model each AI stage uses */
+  stages: { stage: string; model: string }[];
+  plans: PlanInfo[];
+  selfServePlans: boolean;
 }

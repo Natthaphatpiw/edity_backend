@@ -71,7 +71,7 @@ The request was that the deduction be designed for how it feels, not only for ma
 
 ## Account status
 
-`users.status`, edited by hand in Supabase:
+`users.status`, changed on the admin console (`/admin/users/<id>` in the web app) or by hand in Supabase:
 
 | Status | Meaning |
 | --- | --- |
@@ -90,7 +90,7 @@ select public.grant_credits('someone@example.com', 300, 'เติมเคร�
 select public.grant_credits('someone@example.com', -50, 'ปรับยอด');
 ```
 
-Use `grant_credits` instead of editing `users.credits` directly, so the history explains every change.
+Use the admin console or `grant_credits` instead of editing `users.credits` directly, so the history explains every change. The console also writes `admin_actions` (who changed what, and when).
 
 ## Watching the numbers
 
@@ -155,13 +155,29 @@ update users set plan = 'free', plan_until = null where email = 'someone@example
 | `GEMINI_MODEL_MATCH` | the clarify model | Model that ranks creators for an employer's brief |
 | `GEMINI_MODEL_PICTURES` | `gemini-3.5-flash-lite` | Model that reads the creator's own pictures |
 | `AI_REVIEW` | `always` | `auto` = the review call is made only when the web app's own checks find something in the plan (saves about 7 credits on a clean plan) |
+| `USD_THB` | 34 | Baht per USD, only for showing costs in baht on the admin console |
 | `AI_PRICES_JSON` | none | Override or add model prices, e.g. `{"gemini-4-neon":{"in":3,"out":15,"cached":0.15}}` (USD per 1M tokens) or `{"some-image-model":{"image":0.04}}` |
 
 A model missing from the price table is charged at the dearest text price, so a new model is never given away; add it to `PRICES` or `AI_PRICES_JSON` when a stage changes model.
+
+## Admin console
+
+`/admin` in the web app, backed by `/v1/admin/*` (see `docs/API.md`). Only accounts with `users.is_admin` can open it, and nothing in the app can set that flag:
+
+```sql
+update public.users set is_admin = true where email = lower('you@example.com');
+```
+
+- **Overview:** accounts, active accounts (signed in, used the AI or opened a page in the last 1, 7 and 30 days), page views and visitors, editor opens, exports, template uses, AI runs, real AI cost per day split into paying and trial accounts, the database size and the video library size.
+- **Costs:** by kind of call, by model and by account, with token counts. The numbers come from `credit_ledger.cost_usd`, which is the list price of the tokens each successful call reported. Failed calls are never written, so the total can sit a little under the providers' bills; check those from time to time. Shown in baht at `USD_THB` (default 34).
+- **Accounts:** search, then add or take back credits (a `grant` line with the note, which the user sees), change `status`, or give Pro for N days or with no end date. Pro given here still brings the monthly credits at the account's next visit.
+- **Change log:** every admin change, newest first.
+- **Prices and models:** the knobs the server is running with. Change them through env vars and redeploy.
+
+Visits are counted by the web app (`src/lib/site/track.ts`) into `site_events`: the page path without its query, a random id kept in the browser, and the account if signed in. No IP or user agent is stored, Do Not Track and Global Privacy Control are respected, bots and `/admin` pages are skipped, and rows older than 400 days are deleted when the overview is read.
 
 ## Not built yet
 
 - Buying credits (payment provider, top-up page, receipts). Until then: `grant_credits`.
 - Paying for a plan (the plan and its monthly credits exist; the charge does not).
 - Credits that expire, and referral bonuses.
-- An admin page. Status and grants are SQL for now.

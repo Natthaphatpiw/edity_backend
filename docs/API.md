@@ -160,6 +160,28 @@ side it started on.
 | --- | --- | --- |
 | GET | `/<pathname>` | Streams a file from a private Blob store; forwards `Range`. Covers (`${prefix}/templates/…`), library sounds (`${prefix}/sounds/…`), profile pictures (`${prefix}/images/…`) and library videos (`${prefix}/videos/…`) are public and cached. Other files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it. A path outside this API's own `BLOB_PREFIX` is a 404, except library sounds (`<any prefix>/sounds/music\|sfx/…`), so a local API reading another environment's rows can still play them |
 
+## Visits: `/v1/events`
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/` | `{ kind, path, visitor }`; `kind` is `view`, `editor_open`, `export` or `template_use`, `visitor` a random id the browser keeps (8 to 64 letters, digits, `_` or `-`). The query and hash are cut from `path`. A token, if sent, ties the event to the account. Always 204: bots, unknown kinds, more than 40 a minute per visitor and a missing `site_events` table are dropped quietly |
+
+## Admin: `/v1/admin` 🔒
+
+Every route needs an account with `users.is_admin` (403 otherwise). Days are Bangkok days; `days` is 1 to 365, default 30.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/overview?days=` | `AdminOverview`: users, traffic, AI cost (total, trial share, by kind, by model, top 10 accounts), one row per day, storage. Also deletes `site_events` older than 400 days |
+| GET | `/users?q=&status=&plan=&sort=&days=&limit=&offset=` | `{ items: AdminUserRow[], total }`. `q` matches name, email or id; `sort` is `recent`, `seen`, `cost`, `costAll` or `credits`. Sample (demo) accounts are left out |
+| GET | `/users/:id` | `AdminUserDetail`: the account, its cost by kind, its last 150 ledger lines and the admin changes made to it |
+| POST | `/users/:id/credits` | `{ amount, note? }`, a whole number, negative to take back, at most 1,000,000 either way. Writes a `grant` ledger line the user sees and an `admin_actions` row. Answers `{ user }` |
+| PATCH | `/users/:id` | `{ status?, plan?, planDays? }`. `plan: "pro"` with `planDays` (1 to 3650) or `null` for no end date; `plan: "free"` ends it. Each change is an `admin_actions` row. Answers `{ user }` |
+| GET | `/actions?limit=` | `{ items: AdminAction[] }`, newest first, up to 300 |
+| GET | `/settings` | `AdminSettings`: credits per USD, sign-up bonus, overdraft, `USD_THB`, the price tables, the model of each stage, the plans |
+
+`GET /v1/auth/me` adds `isAdmin: true` to the user for an admin.
+
 ## File uploads: `/v1/uploads`
 
 Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route and the Bearer token (if any) in `headers`. `clientPayload` says what the file is for:

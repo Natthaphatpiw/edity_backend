@@ -76,7 +76,9 @@ Like every AI route it needs a signed-in user with credits (see Accounts and cre
 - `allow()` runs before the work: `suspended` → 403, no credits → 402 `code: "credits"`. An edit that began with credits may run down to `-CREDITS_OVERDRAFT`, so the last credits never leave a half-made clip; the next edit needs a top-up.
 - `status = 'trial'` is never charged. The ledger still records what each call would have cost (`free = true`), so trial usage can be measured.
 - New accounts get `CREDITS_SIGNUP_BONUS` once, when the email is verified (`users.signup_bonus_at`).
-- `credit_ledger` is the audit trail: one row per charge or grant, with model, tokens and real USD cost. `select public.grant_credits('<email>', <n>, '<note>')` adds credits by hand until payments exist.
+- `credit_ledger` is the audit trail: one row per charge or grant, with model, tokens and real USD cost. Credits are added by hand on the admin console, or with `select public.grant_credits('<email>', <n>, '<note>')`, until payments exist.
+
+**Admin console** (`src/routes/admin.ts`, `src/lib/admin.ts`): `/v1/admin/*` needs `users.is_admin`, which only SQL can set. It reads users, `credit_ledger`, `auth_sessions.updated_at` (last seen), `creator_videos` and `site_events` (visits, posted by the web app to `POST /v1/events`), and writes credit, status and plan changes in one transaction each, with a row in `admin_actions`.
 
 `usage_counters` is still used, but only for send limits on sign-in emails (per address and per IP, kept by the web app).
 
@@ -89,7 +91,7 @@ Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The 
 - **Writes that read first** (order actions, proposals, saves, memory updates) run in one transaction and lock the row with `select … for update`, so two tabs cannot both apply a step.
 - **Row Level Security** is on for every table with no policies. Only the backend (the `postgres` role) can read or write. The Supabase anon key sees nothing.
 
-**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters; creator_memory, style_profiles; templates, saved_templates, template_purchases; sounds; creators, services, reviews; employers, saved_creators; creator_videos, planner_items; jobs, proposals, orders.
+**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters, site_events, admin_actions; creator_memory, style_profiles; templates, saved_templates, template_purchases; sounds; creators, services, reviews; employers, saved_creators; creator_videos, planner_items; jobs, proposals, orders.
 
 ## Files
 
@@ -142,7 +144,7 @@ The marketplace follows Fastwork's model, adapted for creator work:
 ## Before launch
 
 - [x] Real auth: Better Auth in the web app (email and password, email OTP, Google), sessions that expire, rate-limited sign-in.
-- [ ] Selling credits and the Pro plan: a payment provider, a top-up page and a subscription. Until then credits are granted by hand (`grant_credits`) and plans are switched by SQL.
+- [ ] Selling credits and the Pro plan: a payment provider, a top-up page and a subscription. Until then credits and plans are granted by hand on the admin console.
 - [ ] Terms of use and a privacy notice (the API now stores creators' and employers' contact details), and a way to ask for deletion.
 - [ ] Notifications (email, LINE) for offers, drafts, payments and due dates.
 - [ ] Proof that a creator owns the channels on the profile; follower counts are self-reported.
@@ -150,7 +152,8 @@ The marketplace follows Fastwork's model, adapted for creator work:
 - [x] Postgres (Supabase) and object storage (Vercel Blob) for covers and order files.
 - [x] Dated migrations in `supabase/migrations/` for databases that already exist; `schema.sql` creates a new one whole.
 - [ ] Payment provider (Omise or 2C2P, with PromptPay plus cards) and an escrow ledger. Payouts need KYC (Thai ID / bank book).
-- [ ] A dispute desk and admin tools.
+- [x] Admin console for accounts, credits and AI cost (`/admin` in the web app).
+- [ ] A dispute desk.
 - [ ] Move the order sweep to a scheduled job.
 - [x] Usage metering on the `/v1/ai/*` routes, charged as credits.
 - [ ] Moderation for published templates and job posts.
