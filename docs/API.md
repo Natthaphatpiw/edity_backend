@@ -172,13 +172,14 @@ Every route needs an account with `users.is_admin` (403 otherwise). Days are Ban
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/overview?days=` | `AdminOverview`: users, traffic, AI cost (total, trial share, by kind, by model, top 10 accounts), one row per day, storage. Also deletes `site_events` older than 400 days |
+| GET | `/overview?days=` | `AdminOverview`: users, traffic, AI cost (total, trial share, by kind, by model, by quality mode, the model that answered each stage, top 10 accounts), recorded income, one row per day, storage. Also deletes `site_events` older than 400 days |
+| GET | `/revenue?days=` | `AdminRevenue`: recorded payments (total, by pack, the last 50), AI cost, credits sold, given, used and still held, the real cost per finished clip in each mode next to the estimate, and `pricing`: the stage in use, its overrides, the three presets, the packs |
 | GET | `/users?q=&status=&plan=&sort=&days=&limit=&offset=` | `{ items: AdminUserRow[], total }`. `q` matches name, email or id; `sort` is `recent`, `seen`, `cost`, `costAll` or `credits`. Sample (demo) accounts are left out |
 | GET | `/users/:id` | `AdminUserDetail`: the account, its cost by kind, its last 150 ledger lines and the admin changes made to it |
-| POST | `/users/:id/credits` | `{ amount, note? }`, a whole number, negative to take back, at most 1,000,000 either way. Writes a `grant` ledger line the user sees and an `admin_actions` row. Answers `{ user }` |
-| PATCH | `/users/:id` | `{ status?, plan?, planDays? }`. `plan: "pro"` with `planDays` (1 to 3650) or `null` for no end date; `plan: "free"` ends it. Each change is an `admin_actions` row. Answers `{ user }` |
+| POST | `/users/:id/credits` | `{ amount, note?, pack?, paidThb? }`. `amount` is a whole number, negative to take back, at most 1,000,000 either way. `pack` is a pack id and `amount` must be its credits. `paidThb` is the money received, or given back as a negative number with a negative `amount`. Writes a `grant` ledger line the user sees and an `admin_actions` row. Answers `{ user }` |
+| PATCH | `/users/:id` | `{ status?, plan?, planDays?, paidThb? }`. `plan: "pro"` with `planDays` (1 to 3650, added after the end date of a Pro that is still running) or `null` for no end date; `plan: "free"` ends it. `paidThb` is the money received with `pro`, or given back (negative) with `free`. Each change is an `admin_actions` row. Answers `{ user }` |
 | GET | `/actions?limit=` | `{ items: AdminAction[] }`, newest first, up to 300 |
-| GET | `/settings` | `AdminSettings`: credits per USD, sign-up bonus, overdraft, `USD_THB`, the price tables, the model of each stage, the plans |
+| GET | `/settings` | `AdminSettings`: credits per USD, sign-up bonus, overdraft, `USD_THB`, the price tables, the model and fallbacks of each stage in both modes, when the review runs, the long-clip limit, the plans, and the same `pricing` as `/revenue` |
 
 `GET /v1/auth/me` adds `isAdmin: true` to the user for an admin.
 

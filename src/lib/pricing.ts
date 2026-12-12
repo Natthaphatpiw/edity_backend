@@ -20,7 +20,7 @@
  * AI_PRICES_JSON overrides or adds models: {"gemini-4-neon":{"in":3,"out":15,"cached":0.15}}.
  */
 import { DEFAULT_AI_TIER, type AITier } from "../shared/ai/contracts";
-import type { TierTypicalCredits } from "../shared/api/types";
+import type { CreditPack, PricingRates, TierTypicalCredits, TierTypicalUsd } from "../shared/api/types";
 
 export type TextPrice = { in: number; out: number; cached: number };
 
@@ -80,6 +80,18 @@ const STAGE_PRESETS: Record<PricingStage, { creditsPerUsd: number; balancedMult:
   3: { creditsPerUsd: 115, balancedMult: 1.0, proMult: 1.12, proDiscountPct: 15 },
 };
 
+/**
+ * The packs on offer. Nothing sells them yet: an admin adds one by hand and records the payment
+ * (POST /v1/admin/users/:id/credits). Price and credits stay the same in every stage; the stage
+ * changes what a credit buys.
+ */
+export const CREDIT_PACKS: CreditPack[] = [
+  { id: "try", name: "Try", priceThb: 99, credits: 100, bonus: 0 },
+  { id: "regular", name: "Regular", priceThb: 299, credits: 330, bonus: 30 },
+  { id: "creator", name: "Creator", priceThb: 499, credits: 600, bonus: 100 },
+  { id: "studio", name: "Studio", priceThb: 990, credits: 1300, bonus: 300 },
+];
+
 const rawStage = Math.round(num("PRICING_STAGE", 1, 1));
 export const PRICING_STAGE: PricingStage = rawStage === 2 ? 2 : rawStage >= 3 ? 3 : 1;
 const preset = STAGE_PRESETS[PRICING_STAGE];
@@ -112,6 +124,27 @@ export const SIGNUP_BONUS = Math.floor(num("CREDITS_SIGNUP_BONUS", 100));
 /** how far below 0 a run that started with credits may go before its next call is refused */
 export const OVERDRAFT = Math.floor(num("CREDITS_OVERDRAFT", 60));
 
+/** the stage presets, and which env vars replace a value of the active one (for the admin console) */
+export function pricingPresets(): { presets: (PricingRates & { stage: PricingStage })[]; overrides: string[] } {
+  const overrides = (
+    [
+      ["CREDITS_PER_USD", CREDITS_PER_USD, preset.creditsPerUsd],
+      ["AI_TIER_MULT_BALANCED", TIER_MULTIPLIERS.balanced, preset.balancedMult],
+      ["AI_TIER_MULT_PRO", TIER_MULTIPLIERS.pro, preset.proMult],
+      ["PRO_PLAN_DISCOUNT_PCT", PRO_PLAN_DISCOUNT_PCT, preset.proDiscountPct],
+    ] as const
+  )
+    .filter(([, now, base]) => now !== base)
+    .map(([name]) => name);
+  return {
+    presets: ([1, 2, 3] as const).map((stage) => {
+      const p = STAGE_PRESETS[stage];
+      return { stage, creditsPerUsd: p.creditsPerUsd, tierMultipliers: { balanced: p.balancedMult, pro: p.proMult }, proDiscountPct: p.proDiscountPct };
+    }),
+    overrides,
+  };
+}
+
 /** token counts of one model answer (Gemini Interactions or OpenAI Responses) */
 export type TokenUse = { model: string; input: number; cached: number; output: number };
 
@@ -142,7 +175,7 @@ export function creditsFor(usd: number, opts?: { tier?: AITier; proPlan?: boolea
  * - balanced: Hydrogen refine/analyze + Terra/Luna clarify + Neon High plan + auto Neon Med review (~30% trigger)
  * - pro:      Hydrogen refine + Neon Med analyze + Sol/Terra clarify + Neon High plan + always Neon Med review (40% cache)
  */
-const TYPICAL_USD: Record<AITier, { clip: number; clipWithReference: number; revise: number; template: number }> = {
+export const TYPICAL_USD: Record<AITier, TierTypicalUsd> = {
   balanced: { clip: 0.336, clipWithReference: 0.41, revise: 0.013, template: 0.081 },
   pro: { clip: 0.495, clipWithReference: 0.643, revise: 0.025, template: 0.09 },
 };

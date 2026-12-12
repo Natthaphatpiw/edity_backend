@@ -71,14 +71,14 @@ Like every AI route it needs a signed-in user with credits (see Accounts and cre
 
 **Credits** replace the old daily limits (`src/lib/credits.ts`, `src/lib/pricing.ts`, full reasoning in `docs/CREDITS.md`):
 
-- Every Gemini call reports its token counts. A `Meter` adds them up per request or queued job, prices them at the model's list price, and `charge()` converts USD to credits at `CREDITS_PER_USD` and takes whole credits from `users.credits`. Fractions wait in `users.credit_carry`, so small calls add up fairly instead of rounding up each time.
+- Every Gemini call reports its token counts. A `Meter` adds them up per request or queued job, prices them at the model's list price, and `charge()` converts USD to credits (`creditsFor` in `src/lib/pricing.ts`: the pricing stage, the quality mode and the Pro-plan discount) and takes whole credits from `users.credits`. Fractions wait in `users.credit_carry`, so small calls add up fairly instead of rounding up each time.
 - Charging happens after the work succeeded. A failed call, a cancelled job or a retry of a queue step costs nothing (`credit_ledger.ref` is unique per job).
 - `allow()` runs before the work: `suspended` → 403, no credits → 402 `code: "credits"`. An edit that began with credits may run down to `-CREDITS_OVERDRAFT`, so the last credits never leave a half-made clip; the next edit needs a top-up.
 - `status = 'trial'` is never charged. The ledger still records what each call would have cost (`free = true`), so trial usage can be measured.
 - New accounts get `CREDITS_SIGNUP_BONUS` once, when the email is verified (`users.signup_bonus_at`).
 - `credit_ledger` is the audit trail: one row per charge or grant, with model, tokens and real USD cost. Credits are added by hand on the admin console, or with `select public.grant_credits('<email>', <n>, '<note>')`, until payments exist.
 
-**Admin console** (`src/routes/admin.ts`, `src/lib/admin.ts`): `/v1/admin/*` needs `users.is_admin`, which only SQL can set. It reads users, `credit_ledger`, `auth_sessions.updated_at` (last seen), `creator_videos` and `site_events` (visits, posted by the web app to `POST /v1/events`), and writes credit, status and plan changes in one transaction each, with a row in `admin_actions`.
+**Admin console** (`src/routes/admin.ts`, `src/lib/admin.ts`): `/v1/admin/*` needs `users.is_admin`, which only SQL can set. It reads users, `credit_ledger`, `auth_sessions.updated_at` (last seen), `creator_videos` and `site_events` (visits, posted by the web app to `POST /v1/events`), and writes credit, status and plan changes in one transaction each, with a row in `admin_actions`. Money an admin receives is kept in that row (`detail.thb`) and is the only record of income; `src/lib/revenue.ts` sums it for `/v1/admin/revenue`.
 
 `usage_counters` is still used, but only for send limits on sign-in emails (per address and per IP, kept by the web app).
 

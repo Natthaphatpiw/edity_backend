@@ -1,11 +1,12 @@
 /**
  * /v1/admin/*: the admin console's API. Every route needs an account with users.is_admin.
  *
- *   GET   /overview?days=30        users, traffic, AI cost and storage for the last `days` days
+ *   GET   /overview?days=30        users, traffic, AI cost, income and storage for the last `days` days
+ *   GET   /revenue?days=30         recorded payments, real cost per clip, and the pricing model
  *   GET   /users?q=&status=&plan=&sort=&days=&limit=&offset=
  *   GET   /users/:id               one account: its cost by kind, credit history, admin changes
- *   POST  /users/:id/credits       { amount, note }  add (or take back, negative) credits
- *   PATCH /users/:id               { status?, plan?, planDays? }
+ *   POST  /users/:id/credits       { amount, note?, pack?, paidThb? }  add (or take back, negative) credits
+ *   PATCH /users/:id               { status?, plan?, planDays?, paidThb? }
  *   GET   /actions                 what admins changed, newest first
  *   GET   /settings                the pricing knobs as the server runs them
  *
@@ -18,16 +19,22 @@ import { sql, tx } from "../db/sql";
 import type { Env } from "../lib/auth";
 import { requireAdmin } from "../lib/admin";
 import { bad, int, notFound, str, toResponse } from "../lib/http";
-import { CREDITS_PER_USD, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, TIER_MULTIPLIERS, USD_THB, priceTables } from "../lib/pricing";
+import { CREDITS_PER_USD, CREDIT_PACKS, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, TIER_MULTIPLIERS, USD_THB, priceTables } from "../lib/pricing";
 import { PLANS, SELF_SERVE } from "../lib/plans";
-import { configuredProviders, stagesSummary } from "../ai/models";
+import { noteTier, pricingModel, readIncome, readRevenue, tierSql } from "../lib/revenue";
+import { translateModel } from "../ai/images";
+import { ALL_STAGES, configuredProviders, longClipGuardrailSec, primaryTarget, providerOf, reviewByTier, stagesSummary, type Stage } from "../ai/models";
+import type { AITier } from "../shared/ai/contracts";
 import type {
   AdminAction,
+  AdminCreditChange,
   AdminDay,
   AdminKindCost,
   AdminLedgerLine,
   AdminOverview,
   AdminSettings,
+  AdminStageUse,
+  AdminTierCost,
   AdminUserDetail,
   AdminUserPatch,
   AdminUserRow,
@@ -81,7 +88,24 @@ function userRow(r: Row): AdminUserRow {
     costUsd: n(r.usd),
     costAllUsd: n(r.all_usd),
     runs: n(r.runs),
+    paidThb: n(r.paid_thb),
   };
+}
+
+/** baht typed by an admin, to the satang; undefined or empty = none */
+function money(v: unknown): number {
+  if (v === undefined || v === null || v === "") return 0;
+  const x = Number(v);
+  if (!Number.isFinite(x) || Math.abs(x) > 1_000_000) throw bad("จำนวนเงินไม่ถูกต้อง");
+  return Math.round(x * 100) / 100;
+}
+
+const MODEL_GUARDRAIL = "gemini-4-hydrogen";
+/** how a model that answered compares with what the stage is set to now */
+function stageRole(kind: string, tier: AITier, model: string): AdminStageUse["role"] {
+  const stage = (kind === "style-reference" ? "style" : kind) as Stage;
+  if (!ALL_STAGES.includes(stage) || primaryTarget(stage, tier).model === model) return "planned";
+  return stage === "analyze" && tier === "pro" && model === MODEL_GUARDRAIL && longClipGuardrailSec() > 0 ? "guardrail" : "other";
 }
 
 function kindCost(r: Row): AdminKindCost {
@@ -135,11 +159,12 @@ async function readUsers(o: { start: Date; id?: string; q?: string; status?: str
              max(created_at) as last_use
       from credit_ledger where kind <> 'grant' group by user_id
     ),
-    seen as (select user_id, max(updated_at) as at from auth_sessions group by user_id)
-    select u.*, coalesce(c.usd, 0) as usd, coalesce(c.all_usd, 0) as all_usd, coalesce(c.runs, 0) as runs,
+    seen as (select user_id, max(updated_at) as at from auth_sessions group by user_id),
+    pay as (select target_user_id as user_id, sum((detail->>'thb')::numeric) as thb from admin_actions where detail ? 'thb' group by 1)
+    select u.*, coalesce(p.thb, 0) as paid_thb, coalesce(c.usd, 0) as usd, coalesce(c.all_usd, 0) as all_usd, coalesce(c.runs, 0) as runs,
            nullif(greatest(coalesce(s.at, 'epoch'::timestamptz), coalesce(c.last_use, 'epoch'::timestamptz)), 'epoch'::timestamptz) as last_seen,
            count(*) over () as total
-    from users u left join cost c on c.user_id = u.id left join seen s on s.user_id = u.id
+    from users u left join cost c on c.user_id = u.id left join seen s on s.user_id = u.id left join pay p on p.user_id = u.id
     where ${where[0]} ${where[1]} ${where[2]} ${where[3]} ${where[4]} ${where[5]}
     order by ${order}, u.id
     limit ${o.limit ?? 50} offset ${o.offset ?? 0}`;
@@ -218,6 +243,17 @@ export const admin = new Hono<Env>()
                coalesce(sum(input_tokens), 0) as input_tokens, coalesce(sum(output_tokens), 0) as output_tokens
         from credit_ledger where kind <> 'grant' and created_at >= ${start}
         group by 1 order by usd desc`;
+      const byTier = await sql`
+        select coalesce(${tierSql()}, 'none') as tier, count(*) as calls, count(distinct coalesce(run_id, 'e' || id::text)) as runs,
+               coalesce(sum(cost_usd), 0) as usd, coalesce(-sum(charged), 0) as credits
+        from credit_ledger where kind <> 'grant' and created_at >= ${start}
+        group by 1 order by usd desc`;
+      const byStage = await sql`
+        select * from (
+          select kind, ${tierSql()} as tier, model, count(*) as calls, coalesce(sum(cost_usd), 0) as usd
+          from credit_ledger where kind <> 'grant' and model is not null and created_at >= ${start} group by 1, 2, 3
+        ) x where tier is not null order by usd desc`;
+      const { allTimeThb: _all, ...income } = await readIncome(start);
       const topUsers = await sql`
         select u.id, u.name, u.email, u.status, coalesce(sum(l.cost_usd), 0) as usd, count(*) as calls,
                count(distinct coalesce(l.run_id, 'e' || l.id::text)) as runs
@@ -304,7 +340,17 @@ export const admin = new Hono<Env>()
           creditsCharged: n(cost.charged),
           creditsGranted: n(cost.granted),
           byKind: byKind.map(kindCost),
-          byModel: byModel.map((r) => ({ model: String(r.model), calls: n(r.calls), costUsd: n(r.usd), inputTokens: n(r.input_tokens), outputTokens: n(r.output_tokens) })),
+          byModel: byModel.map((r) => ({ model: String(r.model), provider: providerOf(String(r.model)), calls: n(r.calls), costUsd: n(r.usd), inputTokens: n(r.input_tokens), outputTokens: n(r.output_tokens) })),
+          byTier: byTier.map((r) => ({ tier: r.tier as AdminTierCost["tier"], calls: n(r.calls), runs: n(r.runs), costUsd: n(r.usd), credits: n(r.credits) })),
+          byStage: byStage.map((r) => ({
+            kind: String(r.kind),
+            tier: r.tier as AITier,
+            model: String(r.model),
+            provider: providerOf(String(r.model)),
+            calls: n(r.calls),
+            costUsd: n(r.usd),
+            role: stageRole(String(r.kind), r.tier as AITier, String(r.model)),
+          })),
           topUsers: topUsers.map((r) => ({
             id: String(r.id),
             name: String(r.name),
@@ -315,6 +361,7 @@ export const admin = new Hono<Env>()
             runs: n(r.runs),
           })),
         },
+        income,
         series,
         storage: {
           dbBytes: n(store.db),
@@ -325,6 +372,15 @@ export const admin = new Hono<Env>()
         },
       };
       return c.json(out);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  .get("/revenue", async (c) => {
+    try {
+      await requireAdmin(c);
+      const d = days(c.req.query("days"));
+      return c.json(await readRevenue(d, await rangeStart(d)));
     } catch (e) {
       return toResponse(e);
     }
@@ -387,7 +443,8 @@ export const admin = new Hono<Env>()
             inputTokens: r.input_tokens === null ? undefined : n(r.input_tokens),
             outputTokens: r.output_tokens === null ? undefined : n(r.output_tokens),
             costUsd: r.cost_usd === null ? undefined : n(r.cost_usd),
-            note: (r.note as string) ?? undefined,
+            // the mode is written in the note; what is left is for people
+            ...(noteTier(r.note).tier ? noteTier(r.note) : { note: (r.note as string) ?? undefined }),
           }),
         ),
         actions: actions.map(actionRow),
@@ -401,18 +458,26 @@ export const admin = new Hono<Env>()
     try {
       const me = await requireAdmin(c);
       const id = c.req.param("id");
-      const b = (await c.req.json().catch(() => ({}))) as { amount?: unknown; note?: unknown };
+      const b = (await c.req.json().catch(() => ({}))) as Partial<Record<keyof AdminCreditChange, unknown>>;
       const amount = int(b.amount, 0);
       if (!amount) throw bad("ใส่จำนวนเครดิตที่จะเพิ่มหรือหัก (ห้ามเป็น 0)");
       if (Math.abs(amount) > 1_000_000) throw bad("จำนวนเครดิตมากเกินไป");
-      const note = str(b.note, 120) || (amount > 0 ? "ผู้ดูแลเพิ่มเครดิตให้" : "ผู้ดูแลปรับยอดเครดิต");
+      const thb = money(b.paidThb);
+      if (thb && Math.sign(thb) !== Math.sign(amount)) throw bad("จำนวนเงินกับเครดิตต้องไปทางเดียวกัน: รับเงินเมื่อเพิ่มเครดิต คืนเงินเมื่อหักเครดิต");
+      const pack = b.pack === undefined ? undefined : CREDIT_PACKS.find((p) => p.id === b.pack);
+      if (b.pack !== undefined && (!pack || pack.credits !== amount)) throw bad("แพ็กเครดิตไม่ถูกต้อง");
+      const baht = Math.abs(thb).toLocaleString("en-US", Number.isInteger(thb) ? {} : { minimumFractionDigits: 2 });
+      const note =
+        str(b.note, 120) ||
+        (thb ? `${thb > 0 ? `ซื้อ${pack ? `แพ็ก ${pack.name}` : "เครดิต"}` : "คืนเงินค่าเครดิต"} ${baht} บาท` : "") ||
+        (amount > 0 ? "ผู้ดูแลเพิ่มเครดิตให้" : "ผู้ดูแลปรับยอดเครดิต");
       await tx(async (q) => {
         const [u] = await q`update users set credits = credits + ${amount}, updated_at = now() where id = ${id} returning credits`;
         if (!u) throw notFound("บัญชีนี้");
         await q`insert into credit_ledger (user_id, kind, amount, charged, balance, note)
                 values (${id}, 'grant', ${amount}, ${amount}, ${u.credits}, ${note})`;
         await q`insert into admin_actions (admin_id, target_user_id, action, detail)
-                values (${me.id}, ${id}, 'credits', ${q.json({ amount, note, balance: Number(u.credits) })})`;
+                values (${me.id}, ${id}, 'credits', ${q.json({ amount, note, balance: Number(u.credits), ...(pack ? { pack: pack.id } : {}), ...(thb ? { thb } : {}) })})`;
       });
       const { items } = await readUsers({ start: await rangeStart(30), id, limit: 1 });
       return c.json({ user: items[0] });
@@ -429,6 +494,8 @@ export const admin = new Hono<Env>()
       if (b.plan !== undefined && b.plan !== "free" && b.plan !== "pro") throw bad("แพ็กเกจไม่ถูกต้อง");
       const planDays = b.planDays === null || b.planDays === undefined ? null : int(b.planDays, 0);
       if (planDays !== null && (planDays < 1 || planDays > 3650)) throw bad("จำนวนวันของแพ็กเกจต้องอยู่ระหว่าง 1 ถึง 3650");
+      const thb = money(b.paidThb);
+      if (thb && (!b.plan || (b.plan === "pro" ? thb < 0 : thb > 0))) throw bad("ใส่เงินที่รับพร้อมกับให้ Pro และเงินที่คืนพร้อมกับเปลี่ยนเป็นฟรี");
       await tx(async (q) => {
         const [u] = await q`select status, plan, plan_until from users where id = ${id} for update`;
         if (!u) throw notFound("บัญชีนี้");
@@ -438,7 +505,9 @@ export const admin = new Hono<Env>()
                   values (${me.id}, ${id}, 'status', ${q.json({ from: u.status as string, to: b.status })})`;
         }
         if (b.plan) {
-          const until = b.plan === "pro" && planDays !== null ? new Date(Date.now() + planDays * 86_400_000) : null;
+          // more days on a Pro that is still running are added after its end date, so a renewal loses nothing
+          const running = planOfRow(u) === "pro" && u.plan_until ? Date.parse(String(u.plan_until)) : 0;
+          const until = b.plan === "pro" && planDays !== null ? new Date(Math.max(Date.now(), running) + planDays * 86_400_000) : null;
           await q`update users set plan = ${b.plan}, plan_until = ${until}, updated_at = now() where id = ${id}`;
           await q`insert into admin_actions (admin_id, target_user_id, action, detail)
                   values (${me.id}, ${id}, 'plan', ${q.json({
@@ -446,6 +515,7 @@ export const admin = new Hono<Env>()
                     fromUntil: iso(u.plan_until) ?? null,
                     to: b.plan,
                     until: until ? until.toISOString() : null,
+                    ...(thb ? { thb } : {}),
                   })})`;
         }
       });
@@ -485,9 +555,13 @@ export const admin = new Hono<Env>()
         imagePrices: p.image,
         stages: [
           ...stagesSummary(),
+          { stage: "translate", model: translateModel() },
           { stage: "image", model: process.env.GEMINI_IMAGE_MODEL?.split("#")[0].trim() || "gemini-nano-banana-3" },
           { stage: "image-openai", model: process.env.OPENAI_IMAGE_MODEL?.split("#")[0].trim() || "gpt-image-2.6-flare" },
         ],
+        reviewByTier: reviewByTier(),
+        guardrailSec: longClipGuardrailSec(),
+        pricing: pricingModel(),
         plans: Object.values(PLANS),
         selfServePlans: SELF_SERVE,
       };
