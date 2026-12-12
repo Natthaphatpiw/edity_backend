@@ -6,6 +6,8 @@ Code: `src/ai/gemini.ts` (models, the call wrapper), `src/ai/stages.ts` (one han
 
 > **Open on the day this was written.** The Gemini account ran out of prepaid balance during the last eval run (`402 Your prepayment credits are depleted`) and answered again about half an hour later. The eval numbers below were measured before that. The final full eval rerun is still owed (commands under "Rerun"); the real browser run with pictures was done afterwards and is recorded under "The real run".
 
+> **Models changed on 2026-12-12.** Each stage now has one model per quality mode (balanced and pro), on Gemini or OpenAI, with fallbacks across both. `src/ai/models.ts` is the source, env vars are `AI_MODEL_<TIER>_<STAGE>`, and `/admin/settings` shows what the server runs. The "Model (env)" column, the costs and the `AI_REVIEW` notes below are from before that.
+
 ## The calls
 
 Every stage is one `POST /v1/ai/<name>` and one line in `credit_ledger` with `kind = <name>`. All calls go through the Interactions API with a JSON schema, `store: false`, at most 65,536 output tokens. A busy model (503, 429, timeout) hands over to `GEMINI_FALLBACK_MODEL` in order. Failed calls cost nothing.

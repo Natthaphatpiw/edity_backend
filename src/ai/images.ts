@@ -374,6 +374,14 @@ type TranslateUsage =
   | { provider: "openai"; model: string; usage: unknown };
 type OnUse = (u: TranslateUsage) => void;
 
+/** the model that turns a Thai picture query into English, as configured now (for the admin console) */
+export function translateModel(): string {
+  const override = process.env.AI_MODEL_TRANSLATE?.split("#")[0].trim();
+  const forOpenAI = !override || /^openai:|^(gpt-|o1|o3|o4)/i.test(override);
+  if (openaiKey() && forOpenAI) return override ? override.replace(/^openai:/i, "").split(":")[0] : "gpt-6-luna";
+  return process.env.GEMINI_MODEL_TRANSLATE?.split("#")[0].trim() || (override && !forOpenAI ? override.replace(/^gemini:/i, "").split(":")[0] : "") || STAGES.pictures.model;
+}
+
 async function englishQuery(q: string, onUse?: OnUse): Promise<string> {
   if (!/[\u0E00-\u0E7F]/.test(q)) return q;
   // Prefer ultra-cheap OpenAI gpt-6-luna ($0.10/$0.50 per 1M) when OPENAI_API_KEY is available

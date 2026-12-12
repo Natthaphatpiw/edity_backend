@@ -785,12 +785,47 @@ export interface AdminKindCost {
   outputTokens: number;
 }
 
+export type AiProvider = "gemini" | "openai";
+
 export interface AdminModelCost {
   model: string;
+  provider: AiProvider;
   calls: number;
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+}
+
+/** AI use per quality mode; "none" = work without a mode (pictures, matching, and calls from before the modes existed) */
+export interface AdminTierCost {
+  tier: "pro" | "balanced" | "none";
+  calls: number;
+  runs: number;
+  costUsd: number;
+  /** whole credits taken */
+  credits: number;
+}
+
+/** which model really answered a stage in one mode */
+export interface AdminStageUse {
+  kind: string;
+  tier: "pro" | "balanced";
+  model: string;
+  provider: AiProvider;
+  calls: number;
+  costUsd: number;
+  /** planned: the model set for it now · guardrail: the cheaper reader for long clips · other: a fallback, or the setting changed since */
+  role: "planned" | "guardrail" | "other";
+}
+
+/** money an admin recorded with a credit or plan change, baht (refunds are negative) */
+export interface AdminIncome {
+  totalThb: number;
+  packThb: number;
+  planThb: number;
+  /** recorded payments, refunds not counted */
+  sales: number;
+  payers: number;
 }
 
 export interface AdminUserCost {
@@ -842,8 +877,11 @@ export interface AdminOverview {
     creditsGranted: number;
     byKind: AdminKindCost[];
     byModel: AdminModelCost[];
+    byTier: AdminTierCost[];
+    byStage: AdminStageUse[];
     topUsers: AdminUserCost[];
   };
+  income: AdminIncome;
   series: AdminDay[];
   storage: {
     dbBytes: number;
@@ -873,6 +911,8 @@ export interface AdminUserRow {
   costUsd: number;
   costAllUsd: number;
   runs: number;
+  /** all the money recorded for this account, baht */
+  paidThb: number;
 }
 
 export interface AdminLedgerLine {
@@ -891,6 +931,10 @@ export interface AdminLedgerLine {
   outputTokens?: number;
   costUsd?: number;
   note?: string;
+  /** the quality mode of the call */
+  tier?: "pro" | "balanced";
+  /** Pro-plan discount the call got, percent */
+  discountPct?: number;
 }
 
 /** GET /v1/admin/users/:id */
@@ -919,6 +963,109 @@ export interface AdminUserPatch {
   /** "pro" with planDays (null = no end date), or "free" */
   plan?: PlanId;
   planDays?: number | null;
+  /** money received for the plan, baht (kept in the admin log, counted as income) */
+  paidThb?: number;
+}
+
+/** POST /v1/admin/users/:id/credits */
+export interface AdminCreditChange {
+  /** whole credits; negative takes them back */
+  amount: number;
+  note?: string;
+  /** a pack that was sold: `amount` must be its credits */
+  pack?: string;
+  /** money received, baht; with a negative amount, money given back (send it negative) */
+  paidThb?: number;
+}
+
+/** a credit pack: sold by hand until there is a payment provider */
+export interface CreditPack {
+  id: string;
+  name: string;
+  priceThb: number;
+  /** all the credits the buyer gets, bonus included */
+  credits: number;
+  bonus: number;
+}
+
+export interface PricingRates {
+  creditsPerUsd: number;
+  tierMultipliers: { balanced: number; pro: number };
+  /** Pro-plan discount on Pro-mode work, percent */
+  proDiscountPct: number;
+}
+
+/** what one clip is expected to cost us, USD (src/lib/pricing.ts) */
+export interface TierTypicalUsd {
+  clip: number;
+  clipWithReference: number;
+  revise: number;
+  template: number;
+}
+
+/** the revenue model as the server runs it */
+export interface AdminPricing extends PricingRates {
+  stage: 1 | 2 | 3;
+  /** env vars that replace a value of the stage's preset */
+  overrides: string[];
+  presets: (PricingRates & { stage: 1 | 2 | 3 })[];
+  packs: CreditPack[];
+  proPlan: PlanInfo;
+  typicalUsd: Record<"balanced" | "pro", TierTypicalUsd>;
+  signupBonus: number;
+  overdraft: number;
+  usdThb: number;
+}
+
+/** one recorded payment or refund */
+export interface AdminSale {
+  id: string;
+  at: string;
+  kind: "credits" | "plan";
+  pack?: string;
+  credits?: number;
+  thb: number;
+  target: { id: string; name: string; email: string } | null;
+  admin: string | null;
+}
+
+/** what finished clips really cost in one mode, next to the estimate the prices are built on */
+export interface AdminClipCost {
+  clips: number;
+  avgUsd: number;
+  /** credits taken per clip; trial accounts pay none and are left out */
+  avgCredits: number;
+  /** clips whose plan got a second look from the model */
+  reviewed: number;
+  /** clips cut from a reference clip */
+  withReference: number;
+  /** the same mix of clips at the estimate, USD per clip */
+  expectedUsd: number;
+}
+
+/** GET /v1/admin/revenue?days= */
+export interface AdminRevenue {
+  days: number;
+  income: AdminIncome & { allTimeThb: number };
+  byPack: { id: string; sales: number; thb: number; credits: number }[];
+  sales: AdminSale[];
+  /** AI cost in the range, USD (trial accounts included in totalUsd) */
+  cost: { totalUsd: number; freeUsd: number };
+  credits: {
+    charged: number;
+    /** credits the Pro-plan discount saved its members */
+    discounted: number;
+    /** credits sold, refunds taken off */
+    sold: number;
+    bonus: number;
+    plan: number;
+    /** added by an admin without a payment, minus what was taken back */
+    gifted: number;
+    /** credits accounts still hold now (accounts that pay with credits) */
+    outstanding: number;
+  };
+  clips: Record<"balanced" | "pro", AdminClipCost>;
+  pricing: AdminPricing;
 }
 
 /** GET /v1/admin/settings: the pricing knobs as the server runs them (changed through env vars) */
@@ -933,8 +1080,13 @@ export interface AdminSettings {
   usdThb: number;
   textPrices: { model: string; in: number; out: number; cached: number }[];
   imagePrices: { model: string; usd: number }[];
-  /** which model each AI stage uses (default pro tier, plus per-tier breakdown) */
-  stages: { stage: string; model: string; balanced?: string; pro?: string }[];
+  /** which model each AI stage uses (default pro tier, plus per-tier breakdown) and what takes over when it fails */
+  stages: { stage: string; model: string; balanced?: string; pro?: string; fallback?: { balanced: string[]; pro: string[] } }[];
+  /** when the second look at a plan runs */
+  reviewByTier?: Record<"balanced" | "pro", "auto" | "always">;
+  /** Pro-mode clips longer than this many seconds are read by the cheaper model; 0 = off */
+  guardrailSec?: number;
+  pricing?: AdminPricing;
   plans: PlanInfo[];
   selfServePlans: boolean;
 }

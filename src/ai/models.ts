@@ -63,7 +63,6 @@ export function parseTarget(spec: string, fallbackThinking: Thinking): ModelTarg
   let model: string;
   let thinking: Thinking = fallbackThinking;
   const isThinking = (v: string): v is Thinking => v === "low" || v === "medium" || v === "high" || v === "xhigh";
-  const inferProvider = (m: string): Provider => (/^(gpt-|o1|o3|o4|chatgpt-)/i.test(m) ? "openai" : "gemini");
 
   if (parts[0] === "gemini" || parts[0] === "openai") {
     provider = parts[0];
@@ -71,12 +70,15 @@ export function parseTarget(spec: string, fallbackThinking: Thinking): ModelTarg
     if (parts[2] && isThinking(parts[2])) thinking = parts[2];
   } else {
     model = parts[0] ?? "";
-    provider = inferProvider(model);
+    provider = providerOf(model);
     if (parts[1] && isThinking(parts[1])) thinking = parts[1];
   }
   if (!model) return null;
   return { provider, model, thinking };
 }
+
+/** who runs a model, from its name (the ledger keeps only the name) */
+export const providerOf = (model: string): Provider => (/^(gpt-|o1|o3|o4|chatgpt-)/i.test(model) ? "openai" : "gemini");
 
 const t = (provider: Provider, model: string, thinking: Thinking): ModelTarget => ({ provider, model, thinking });
 
@@ -248,14 +250,21 @@ export const targetLabel = (x: ModelTarget) => `${x.provider === "openai" ? "ope
 export function stagesSummary() {
   const avail = configuredProviders();
   return ALL_STAGES.map((stage) => {
-    const balanced = resolveStageChain(stage, "balanced", { providers: avail })[0] ?? primaryTarget(stage, "balanced");
-    const pro = resolveStageChain(stage, "pro", { providers: avail })[0] ?? primaryTarget(stage, "pro");
+    const chain = (tier: AITier) => {
+      const [first = primaryTarget(stage, tier), ...rest] = resolveStageChain(stage, tier, { providers: avail });
+      return { first, rest: rest.map(targetLabel) };
+    };
+    const b = chain("balanced");
+    const p = chain("pro");
+    const balanced = b.first;
+    const pro = p.first;
     const def = DEFAULT_AI_TIER === "balanced" ? balanced : pro;
     return {
       stage,
       model: def.model,
       balanced: targetLabel(balanced),
       pro: targetLabel(pro),
+      fallback: { balanced: b.rest, pro: p.rest },
     };
   });
 }
