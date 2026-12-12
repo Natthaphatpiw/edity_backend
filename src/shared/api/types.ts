@@ -71,6 +71,14 @@ export interface PlanState {
 }
 
 /* ---------------- credits ---------------- */
+/** typical credit counts for one quality tier */
+export interface TierTypicalCredits {
+  clip: number;
+  clipWithReference: number;
+  revise: number;
+  template: number;
+}
+
 /** GET /v1/credits */
 export interface CreditSummary {
   credits: number;
@@ -78,7 +86,16 @@ export interface CreditSummary {
   /** trial accounts use the AI without credits */
   free: boolean;
   /** what typical work costs, in credits (measured averages, for "about N credits" hints) */
-  typical: { clip: number; clipWithReference: number; revise: number; image: number; template: number };
+  typical: {
+    clip: number;
+    clipWithReference: number;
+    revise: number;
+    image: number;
+    template: number;
+    tiers?: Record<"balanced" | "pro", TierTypicalCredits>;
+  };
+  /** percentage discount active Pro Plan members get on Pro-mode AI runs (0–50) */
+  proDiscountPct?: number;
   /** set when the request named a run: whole credits that run has used so far */
   runSpent?: number;
 }
@@ -907,13 +924,17 @@ export interface AdminUserPatch {
 /** GET /v1/admin/settings: the pricing knobs as the server runs them (changed through env vars) */
 export interface AdminSettings {
   creditsPerUsd: number;
+  pricingStage?: 1 | 2 | 3;
+  tierMultipliers?: { balanced: number; pro: number };
+  proDiscountPct?: number;
+  providers?: { gemini: boolean; openai: boolean };
   signupBonus: number;
   overdraft: number;
   usdThb: number;
   textPrices: { model: string; in: number; out: number; cached: number }[];
   imagePrices: { model: string; usd: number }[];
-  /** which model each AI stage uses */
-  stages: { stage: string; model: string }[];
+  /** which model each AI stage uses (default pro tier, plus per-tier breakdown) */
+  stages: { stage: string; model: string; balanced?: string; pro?: string }[];
   plans: PlanInfo[];
   selfServePlans: boolean;
 }

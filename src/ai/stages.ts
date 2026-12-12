@@ -9,6 +9,7 @@
  */
 import type { Interactions } from "@google/genai";
 import { AIError, type JsonCall } from "./gemini";
+import { normalizeTier } from "./models";
 import {
   ANALYZE_SYSTEM,
   ASSESS_SYSTEM,
@@ -296,9 +297,10 @@ type Handler = (body: Body, deps: StageDeps) => Promise<unknown>;
 const stages = {
   /** LLM1 — prompt → CreativeBrief */
   refine: async (b, { run, personal }) => {
-    const body = b as { prompt: string; context: unknown; styleReference?: unknown };
+    const body = b as { prompt: string; context: unknown; styleReference?: unknown; tier?: unknown };
     const { data, model } = await run<CreativeBrief>({
       stage: "refine",
+      tier: normalizeTier(body.tier),
       system: REFINE_SYSTEM,
       input: refineInput(body.prompt, body.context, await personal(body)),
       schema: BRIEF_SCHEMA,
@@ -318,9 +320,12 @@ const stages = {
       silences: { start: number; end: number }[];
       brief: unknown;
       fps?: number;
+      tier?: unknown;
     };
     const { data, model } = await run<ChunkAnalysis>({
       stage: "analyze",
+      tier: normalizeTier(b.tier),
+      durationSec: Number.isFinite(b.duration) ? b.duration : undefined,
       system: ANALYZE_SYSTEM,
       // v1 Interactions: a multi-part prompt is ONE user_input step
       input: [{ type: "user_input", content: [videoPart(b.file, b), { type: "text", text: analyzeInput(b) }] }],
@@ -341,9 +346,11 @@ const stages = {
       imageProvider?: string;
       userPictures?: unknown[];
       userOverlays?: unknown[];
+      tier?: unknown;
     };
+    const tier = normalizeTier(body.tier);
     const ctx = await personal(body);
-    const assessed = await run<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
+    const assessed = await run<PlannerAssessment>({ stage: "assess", tier, system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
     // brief mode: always ask about illustrations (a reference clip answers this itself)
     const extra = body.askIllustrations && !body.styleReference ? illustrationQuestions(body.prompt, !!body.aiImages, body.imageProvider ?? "gemini") : [];
     const hasMedia = (Array.isArray(body.userPictures) && body.userPictures.length > 0) || (Array.isArray(body.userOverlays) && body.userOverlays.length > 0);
@@ -357,6 +364,7 @@ const stages = {
     }
     const designed = await run<ClarifyPayload>({
       stage: "clarify",
+      tier,
       system: CLARIFY_SYSTEM,
       input: clarifyInput({
         prompt: body.prompt,
@@ -395,8 +403,9 @@ const stages = {
       videoSummary?: string;
       userPictures?: unknown[];
       userOverlays?: unknown[];
+      tier?: unknown;
     };
-    const { data, model } = await run<UserPreferences>({ stage: "synthesize", system: SYNTHESIZE_SYSTEM, input: synthesizeInput(body), schema: SYNTHESIZE_SCHEMA });
+    const { data, model } = await run<UserPreferences>({ stage: "synthesize", tier: normalizeTier(body.tier), system: SYNTHESIZE_SYSTEM, input: synthesizeInput(body), schema: SYNTHESIZE_SCHEMA });
     return { preferences: data, model };
   },
 
@@ -412,8 +421,9 @@ const stages = {
       imageOptions?: { aiImages?: boolean };
       userPictures?: unknown[];
       userOverlays?: unknown[];
+      tier?: unknown;
     };
-    const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
+    const { data, model } = await run<EditScript>({ stage: "plan", tier: normalizeTier(body.tier), system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
 
@@ -429,20 +439,23 @@ const stages = {
       imageOptions?: { aiImages?: boolean };
       userPictures?: unknown[];
       userOverlays?: unknown[];
+      tier?: unknown;
     };
-    const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
+    const { data, model } = await run<EditScript>({ stage: "review", tier: normalizeTier(body.tier), system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
 
   /** chat follow-up: targeted patch or replan (+1 repair round when the patch doesn't match the reply) */
   revise: async (b, { run, canRepair }) => {
-    const body = b as { request: string; timeline: unknown; brief?: unknown };
-    const first = await run<ReviseResult>({ stage: "revise", system: REVISE_SYSTEM, input: reviseInput(body), schema: REVISE_SCHEMA });
+    const body = b as { request: string; timeline: unknown; brief?: unknown; tier?: unknown };
+    const tier = normalizeTier(body.tier);
+    const first = await run<ReviseResult>({ stage: "revise", tier, system: REVISE_SYSTEM, input: reviseInput(body), schema: REVISE_SCHEMA });
     const problems = patchProblems(body.request, first.data);
     if (!problems.length || !canRepair()) return { result: first.data, model: first.model };
     try {
       const fixed = await run<ReviseResult>({
         stage: "revise",
+        tier,
         system: REVISE_SYSTEM,
         input: `${reviseInput(body)}
 
@@ -465,7 +478,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
 
   /** reads the creator's own edited clip and returns its StyleDNA */
   "style-reference": async (body, { run }) => {
-    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; note?: string };
+    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; note?: string; tier?: unknown };
     if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปตัวอย่าง", 400);
     // long references: look at the first 3 minutes only (style is consistent; cost stays bounded)
     const end = b.duration > 180 ? 180 : undefined;
@@ -473,6 +486,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
     const fps = b.duration <= 75 ? 4 : b.duration <= 120 ? 3 : 1.5;
     const { data, model } = await run<StyleDNA>({
       stage: "style",
+      tier: normalizeTier(b.tier),
       system: STYLE_REF_SYSTEM,
       input: [
         {
@@ -513,12 +527,13 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
    * works small. The answer is kept on the asset by the browser, so it is paid for once.
    */
   pictures: async (body, { run }) => {
-    const b = body as { pictures?: PictureIn[]; about?: string };
+    const b = body as { pictures?: PictureIn[]; about?: string; tier?: unknown };
     const list = (b.pictures ?? []).filter((p) => p && typeof p.id === "string" && typeof p.data === "string" && p.data.length > 0 && PICTURE_MIME.test(p.mimeType)).slice(0, MAX_USER_PICTURES);
     if (!list.length) throw new AIError("ไม่พบรูปที่อ่านได้ รองรับ JPG, PNG และ WebP", 400);
     if (list.reduce((n, p) => n + p.data.length, 0) > MAX_PICTURE_CHARS) throw new AIError("รูปใหญ่เกินไป ลองลดขนาดรูปแล้วส่งใหม่", 413);
     const { data, model } = await run<{ pictures?: PictureRead[] }>({
       stage: "pictures",
+      tier: normalizeTier(b.tier),
       system: PICTURES_SYSTEM,
       input: [
         {
@@ -563,12 +578,13 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
    * and returns what it shows, its best visual span, and how/when it could be placed.
    */
   overlays: async (body, { run }) => {
-    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; width?: number; height?: number; about?: string };
+    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; width?: number; height?: number; about?: string; tier?: unknown };
     if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปฟุตเทจรอง", 400);
     const dur = Math.max(0.5, Number.isFinite(b.duration) ? b.duration : 10);
     const end = dur > 60 ? 60 : undefined;
     const { data, model } = await run<Partial<Omit<OverlayClipInfo, "orientation">>>({
       stage: "overlays",
+      tier: normalizeTier(b.tier),
       system: OVERLAY_ANALYZE_SYSTEM,
       input: [
         {
@@ -603,9 +619,9 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
 
   /** prompt → template skeleton (no footage needed) */
   template: async (body, { run }) => {
-    const b = body as { prompt: string; aspectRatio?: string; seconds?: number; base?: TemplateSpec };
+    const b = body as { prompt: string; aspectRatio?: string; seconds?: number; base?: TemplateSpec; tier?: unknown };
     if (!b.prompt?.trim()) throw new AIError("พิมพ์ไอเดียเทมเพลตก่อน", 400);
-    const { data, model } = await run<TemplateSpec>({ stage: "template", system: TEMPLATE_SYSTEM, input: templateInput(b), schema: TEMPLATE_SPEC_SCHEMA });
+    const { data, model } = await run<TemplateSpec>({ stage: "template", tier: normalizeTier(b.tier), system: TEMPLATE_SYSTEM, input: templateInput(b), schema: TEMPLATE_SPEC_SCHEMA });
     return { spec: normalizeTemplateSpec(data), model };
   },
 } satisfies Record<string, Handler>;

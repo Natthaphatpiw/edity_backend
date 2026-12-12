@@ -14,9 +14,10 @@
  */
 import type { Context } from "hono";
 import { sql, tx } from "../db/sql";
+import type { AITier } from "../shared/ai/contracts";
 import type { CreditEntry, CreditSummary, User } from "../shared/api/types";
 import { HttpError } from "./http";
-import { OVERDRAFT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
+import { OVERDRAFT, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
 
 /** the edit this call belongs to (one id per run in the web app), from the X-Edity-Run header */
 export function runOf(c: Context): string | undefined {
@@ -25,6 +26,12 @@ export function runOf(c: Context): string | undefined {
 }
 
 type RawUsage = { total_input_tokens?: number; total_cached_tokens?: number; total_output_tokens?: number; total_thought_tokens?: number; total_tool_use_tokens?: number };
+type OpenAIUsage = {
+  input_tokens?: number;
+  input_tokens_details?: { cached_tokens?: number };
+  output_tokens?: number;
+  output_tokens_details?: { reasoning_tokens?: number };
+};
 
 /** what one request used: model answers (tokens) and flat-priced items (pictures) */
 export class Meter {
@@ -44,6 +51,23 @@ export class Meter {
       // thinking bills as output
       output: n(u.total_output_tokens) + n(u.total_thought_tokens),
     });
+  }
+  /** an OpenAI Responses API answer; `output_tokens` already includes reasoning tokens */
+  addOpenAI(model: string, usage: unknown) {
+    const u = (usage ?? {}) as OpenAIUsage;
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+    const input = n(u.input_tokens);
+    this.uses.push({
+      model,
+      input,
+      cached: Math.min(n(u.input_tokens_details?.cached_tokens), input),
+      output: n(u.output_tokens),
+    });
+  }
+  /** dispatches Gemini Interactions or OpenAI Responses usage into the same meter */
+  addProvider(provider: "gemini" | "openai", model: string, usage: unknown) {
+    if (provider === "openai") this.addOpenAI(model, usage);
+    else this.add(model, usage);
   }
   /** a generateContent answer; `usage` is its `usageMetadata` */
   addContent(model: string, usage: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; cachedContentTokenCount?: number } | undefined) {
@@ -99,19 +123,22 @@ export async function allow(user: User, runId?: string): Promise<void> {
  * already done, so a bookkeeping error is logged instead of failing the creator's request.
  * `ref` makes it safe to call twice for the same piece of work (a retried queue step).
  */
-export async function charge(userId: string, o: { kind: string; meter: Meter; runId?: string | null; ref?: string }): Promise<void> {
+export async function charge(userId: string, o: { kind: string; meter: Meter; runId?: string | null; ref?: string; tier?: AITier }): Promise<void> {
   const usd = o.meter.usd;
   if (!(usd > 0)) return;
-  const amount = Math.round(creditsFor(usd) * 10_000) / 10_000;
   try {
     await tx(async (q) => {
       if (o.ref) {
         const [dup] = await q`select 1 from credit_ledger where ref = ${o.ref}`;
         if (dup) return;
       }
-      const [u] = await q`select status, credits, credit_carry from users where id = ${userId} for update`;
+      const [u] = await q`select status, credits, credit_carry, plan, plan_until from users where id = ${userId} for update`;
       if (!u) return;
       const free = u.status === "trial";
+      const proPlan = u.plan === "pro" && (!u.plan_until || Date.parse(String(u.plan_until)) > Date.now());
+      const amount = Math.round(creditsFor(usd, { tier: o.tier, proPlan }) * 10_000) / 10_000;
+      const discountApplied = o.tier === "pro" && proPlan && PRO_PLAN_DISCOUNT_PCT > 0;
+      const note = o.tier ? (discountApplied ? `tier:pro (-${PRO_PLAN_DISCOUNT_PCT}% Pro)` : `tier:${o.tier}`) : null;
       let credits = Number(u.credits);
       let charged = 0;
       if (!free) {
@@ -121,9 +148,9 @@ export async function charge(userId: string, o: { kind: string; meter: Meter; ru
         await q`update users set credits = ${credits}, credit_carry = ${Math.max(0, total - charged)} where id = ${userId}`;
       }
       await q`
-        insert into credit_ledger (user_id, kind, run_id, ref, amount, charged, balance, free, model, input_tokens, output_tokens, cost_usd)
+        insert into credit_ledger (user_id, kind, run_id, ref, amount, charged, balance, free, model, input_tokens, output_tokens, cost_usd, note)
         values (${userId}, ${o.kind}, ${o.runId ?? null}, ${o.ref ?? null}, ${-amount}, ${-charged}, ${credits}, ${free},
-                ${o.meter.model ?? null}, ${o.meter.input}, ${o.meter.output}, ${usd})`;
+                ${o.meter.model ?? null}, ${o.meter.input}, ${o.meter.output}, ${usd}, ${note})`;
     });
   } catch (e) {
     console.error(`[credits] could not charge ${userId} for ${o.kind} ($${usd.toFixed(4)}):`, e instanceof Error ? e.message : e);
@@ -146,12 +173,14 @@ export async function grantSignupBonus(userId: string): Promise<boolean> {
 }
 
 export async function summary(user: User, runId?: string): Promise<CreditSummary> {
-  const [u] = await sql`select credits, status from users where id = ${user.id}`;
+  const [u] = await sql`select credits, status, plan, plan_until from users where id = ${user.id}`;
+  const proPlan = u ? u.plan === "pro" && (!u.plan_until || Date.parse(String(u.plan_until)) > Date.now()) : user.plan === "pro";
   const out: CreditSummary = {
     credits: Number(u?.credits ?? user.credits),
     status: (u?.status ?? user.status) as User["status"],
     free: (u?.status ?? user.status) === "trial",
-    typical: typicalCredits(),
+    typical: typicalCredits({ proPlan }),
+    proDiscountPct: PRO_PLAN_DISCOUNT_PCT,
   };
   if (runId) {
     const [r] = await sql`select coalesce(sum(-charged), 0) as spent, coalesce(sum(-amount), 0) as worth from credit_ledger where user_id = ${user.id} and run_id = ${runId} and kind <> 'grant'`;

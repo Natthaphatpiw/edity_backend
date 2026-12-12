@@ -15,16 +15,17 @@
  */
 import { Hono, type Context } from "hono";
 import { AIError, STAGES, gemini, plainRefusal, runJson } from "../ai/gemini";
+import { configuredProviders, normalizeTier, reviewByTier } from "../ai/models";
 import { requireUser, type Env } from "../lib/auth";
 import { HttpError, notFound, toResponse } from "../lib/http";
 import { Meter, allow, charge, runOf } from "../lib/credits";
-import { SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
+import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
-import { MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
+import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
 
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
@@ -33,19 +34,20 @@ const direct = (name: StageName) => async (c: Context<Env>) => {
     const runId = runOf(c);
     await allow(user, runId);
     const body = (await c.req.json()) as Record<string, unknown>;
+    const tier = normalizeTier(body.tier);
     const t0 = Date.now();
     const meter = new Meter();
     const result = await runStage(name, body, {
       run: async (call) => {
         const r = await runJson(call);
-        meter.add(r.model, r.usage);
+        meter.addProvider(r.provider, r.model, r.usage);
         return r as never;
       },
       personal: (b) => personalFor(user.id, b),
       // one repair round for revise, if the first answer came back quickly enough
       canRepair: () => Date.now() - t0 <= 45_000,
     });
-    await charge(user.id, { kind: name, meter, runId });
+    await charge(user.id, { kind: name, meter, runId, tier });
     return c.json(result as object);
   } catch (e) {
     return toResponse(e);
@@ -68,30 +70,36 @@ const signedIn = async (c: Context<Env>, next: () => Promise<void>) => {
 
 const routes = new Hono<Env>()
   .use("*", signedIn)
-  .get("/status", (c) =>
-    c.json({
-      configured: !!process.env.GEMINI_API_KEY,
+  .get("/status", (c) => {
+    const providers = configuredProviders();
+    const reviewPolicies = reviewByTier();
+    return c.json({
+      configured: providers.gemini,
+      providers,
+      defaultTier: DEFAULT_AI_TIER,
       models: Object.fromEntries(Object.entries(STAGES).map(([k, v]) => [k, v.model])),
       // true: send stages to POST /jobs. Inputs over queueMaxBytes still go direct.
       queue: queueReady(),
       queueMaxBytes: queueMaxBytes(),
       // what the image tool can do here: free search always, AI pictures per provider key
       images: providersReady(),
-      // "auto": the browser calls the review stage only when its own checks of the draft find
-      // something (src/lib/ai/plan-check.ts in the web app); "always": every plan is reviewed
-      review: process.env.AI_REVIEW?.split("#")[0].trim() === "auto" ? "auto" : "always",
+      // Backward-compatible flat review policy (reflects default tier) + per-tier policy
+      review: reviewPolicies[DEFAULT_AI_TIER],
+      reviewByTier: reviewPolicies,
       // for "about N credits" hints and the sign-up offer (no account needed to read them)
       // typical.pictures / typical.overlays: what user pictures / secondary video clips add (credits = base + each × count)
       credits: {
         signupBonus: SIGNUP_BONUS,
+        pricingStage: PRICING_STAGE,
+        proDiscountPct: PRO_PLAN_DISCOUNT_PCT,
         typical: {
           ...typicalCredits(),
           pictures: picturesTypical(MAX_USER_PICTURES),
           overlays: overlaysTypical(MAX_USER_OVERLAYS),
         },
       },
-    }),
-  )
+    });
+  })
 
   /**
    * The image tool: one picture for one plan op.
@@ -117,7 +125,11 @@ const routes = new Hono<Env>()
       if (b.mode !== "search") throw new AIError("mode ต้องเป็น search หรือ generate", 400);
       // free-library pictures stay usable at 0 credits: the only cost is a few tokens to turn
       // a Thai query into English, booked like any other use (a small fraction of a credit)
-      const image = await searchImage({ query: b.query ?? "", look, onUse: (model, usage) => meter.addContent(model, usage) });
+      const image = await searchImage({
+        query: b.query ?? "",
+        look,
+        onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+      });
       await charge(user.id, { kind: "search", meter, runId });
       return c.json({ image });
     } catch (e) {

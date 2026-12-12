@@ -1,23 +1,15 @@
 /**
  * AI jobs on Upstash Workflow (QStash).
  *
- * Without the queue, every AI stage is one request that waits on Gemini for up to a few
+ * Without the queue, every AI stage is one request that waits on Gemini/OpenAI for up to a few
  * minutes while the browser holds the connection open. With QStash configured:
  * - POST /v1/ai/jobs saves the job and hands it to QStash, then answers at once with its id
- * - QStash calls POST /v1/workflows/ai step by step. Every Gemini request is a `context.call`:
- *   QStash itself waits for Gemini and calls back with the answer, so no function runs (or is
- *   billed) while Gemini thinks, and no request runs into Vercel's time limit
- * - flow control caps how many Gemini calls run at once; the rest wait in QStash
+ * - QStash calls POST /v1/workflows/ai step by step. Every Gemini or OpenAI request is a `context.call`:
+ *   QStash itself waits for the provider and calls back with the answer, so no function runs (or is
+ *   billed) while the model thinks, and no request runs into Vercel's time limit
+ * - Separate flowControl keys (`edity-gemini` and `edity-openai`) multiply concurrency across BOTH vendors!
  * - the browser polls GET /v1/ai/jobs/:id
  * Without the QStash env vars (or with AI_QUEUE=off) the browser calls the stages directly.
- *
- * Workflow code runs again from the top on every step, so everything outside `context.run` /
- * `context.call` must make the same decisions each time (no clocks, random values or reads).
- *
- * Retries: QStash retries a delivery that fails. That helps only when a step failed (database
- * down, QStash unreachable), so step calls go through `step()`, which marks those failures.
- * An error from the stage code itself would fail the same way on every replay; it ends the job
- * at once instead of after QStash's retries.
  */
 import { randomBytes } from "node:crypto";
 import { Client, type WorkflowContext } from "@upstash/workflow";
@@ -25,7 +17,10 @@ import { serve } from "@upstash/workflow/hono";
 import { sql } from "../db/sql";
 import { ENV } from "../env";
 import { HttpError } from "../lib/http";
-import { AIError, interactionParams, modelChain, outputText, parseJson, type JsonCall } from "./gemini";
+import { DEFAULT_AI_TIER } from "../shared/ai/contracts";
+import { ACCOUNT_REFUSED, AIError, interactionParams, outputText, parseJson, type JsonCall } from "./gemini";
+import { normalizeTier, resolveStageChain, type ModelTarget } from "./models";
+import { OPENAI_RESPONSES_URL, openaiErrorMessage, openaiKey, openaiOutputText, openaiRequestParams, stripNulls, type OpenAIResponseBody } from "./openai";
 import { handoffStagedClip } from "./files";
 import { StepFailure, isStageName, isWorkflowSignal, personalFor, runStage, type StageDeps, type StageName } from "./stages";
 import { Meter, charge } from "../lib/credits";
@@ -48,16 +43,16 @@ const intEnv = (v: string | undefined, fallback: number) => {
  * input, and the Free plan caps a message at 1 MB (Pay as you go: 10 MB).
  */
 export const queueMaxBytes = () => intEnv(process.env.AI_QUEUE_MAX_BYTES, 600_000);
-/** how many Gemini calls may run at once across all jobs; the rest wait in QStash */
+/** how many calls per provider may run at once across all jobs; the rest wait in QStash */
 const parallelism = () => intEnv(process.env.AI_QUEUE_PARALLELISM, 8);
 
 /** set when the ai_jobs table is missing (schema.sql not run again yet): run directly until restart */
 let noJobsTable = false;
 
-/** the queue runs only with a database, a Gemini key and QStash (signing keys included, or the local dev server) */
+/** the queue runs only with a database, at least one AI key and QStash (signing keys included, or the local dev server) */
 export function queueReady(): boolean {
   if (noJobsTable || /^(0|off|false|no)$/i.test((process.env.AI_QUEUE ?? "").trim())) return false;
-  if (!ENV.databaseUrl || !process.env.GEMINI_API_KEY) return false;
+  if (!ENV.databaseUrl || (!process.env.GEMINI_API_KEY?.trim() && !process.env.OPENAI_API_KEY?.trim())) return false;
   if (flag(process.env.QSTASH_DEV)) return true;
   return !!(process.env.QSTASH_TOKEN && process.env.QSTASH_CURRENT_SIGNING_KEY && process.env.QSTASH_NEXT_SIGNING_KEY);
 }
@@ -125,8 +120,8 @@ export async function enqueue(kind: JobKind, body: Record<string, unknown>, user
       // deliveries to our endpoint that fail (500, timeout) are retried; then failureFunction runs
       retries: 3,
       label: kind,
-      // prompts can carry the creator's memory: keep them out of the Upstash console
-      redact: { body: true, header: ["x-goog-api-key"] },
+      // prompts can carry the creator's memory; headers carry provider API keys: redact both in Upstash console
+      redact: { body: true, header: ["x-goog-api-key", "authorization"] },
     });
   } catch (e) {
     console.error("[queue] trigger failed:", e instanceof Error ? e.message : e);
@@ -136,7 +131,7 @@ export async function enqueue(kind: JobKind, body: Record<string, unknown>, user
   return jobId;
 }
 
-/** stops a job the browser no longer waits for (so it stops spending Gemini tokens) */
+/** stops a job the browser no longer waits for (so it stops spending AI tokens) */
 export async function cancelJob(id: string) {
   await finish(id, { error: "ยกเลิกแล้ว", status: 499 });
   await qstash()
@@ -157,7 +152,7 @@ async function step<T>(p: Promise<T>): Promise<T> {
   }
 }
 
-/* ---------------------------------------------------------------- Gemini through context.call */
+/* ---------------------------------------------------------------- Gemini & OpenAI through context.call */
 
 type RawStep = { type?: string; content?: { type?: string; text?: string }[] };
 type RawInteraction = { status?: string; continuation_token?: string; steps?: RawStep[]; error?: { message?: string }; usage?: unknown };
@@ -173,10 +168,10 @@ const errorText = (body: unknown) => {
 };
 
 /**
- * One Interactions request made by QStash. Follows `requires_continuation` the way the SDK
+ * One Gemini Interactions request made by QStash. Follows `requires_continuation` the way the SDK
  * does: same request plus the token, later hops' steps appended without their user_input.
  */
-async function interact(context: WorkflowContext<JobPayload>, name: string, params: object, key: string): Promise<Attempt> {
+async function interactGemini(context: WorkflowContext<JobPayload>, name: string, params: object, key: string): Promise<Attempt> {
   const steps: RawStep[] = [];
   let token: string | undefined;
   for (let hop = 0; hop < 4; hop++) {
@@ -201,63 +196,122 @@ async function interact(context: WorkflowContext<JobPayload>, name: string, para
       continue;
     }
     if (it.status !== "completed") return { ok: false, status: 502, message: `จบด้วยสถานะ ${it.status ?? "ไม่ทราบ"}` };
-    // the last hop's usage: a continuation reports the interaction's running totals
     return { ok: true, text: outputText({ steps }), usage: it.usage };
   }
   return { ok: false, status: 502, message: "คำตอบยาวเกินกำหนด" };
 }
 
+/** One OpenAI Responses API request made by QStash (separate `edity-openai` flowControl key) */
+async function interactOpenAI(
+  context: WorkflowContext<JobPayload>,
+  name: string,
+  call: { stage: string; system: string; input: string; schema: object },
+  target: ModelTarget,
+  key: string,
+): Promise<Attempt> {
+  const send = async (stepName: string, omitReasoning: boolean) =>
+    step(context.call<OpenAIResponseBody | string>(stepName, {
+      url: OPENAI_RESPONSES_URL,
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(openaiRequestParams(call, target.model, target.thinking, { omitReasoning })),
+      timeout: "10m",
+      flowControl: { key: "edity-openai", parallelism: parallelism() },
+    }));
+  let res = await send(name, false);
+  if (res.status === 400 && /reasoning|effort|unsupported_parameter/i.test(openaiErrorMessage(res.body))) {
+    res = await send(`${name}-nor`, true);
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return { ok: false, status: res.status, message: openaiErrorMessage(res.body) };
+  }
+  const body = (res.body && typeof res.body === "object" ? res.body : {}) as OpenAIResponseBody;
+  if (body.status && body.status !== "completed") {
+    return { ok: false, status: 502, message: `จบด้วยสถานะ ${body.status}` };
+  }
+  const { text, refusal } = openaiOutputText(body);
+  if (refusal || !text.trim()) return { ok: false, status: 502, message: refusal || "OpenAI ไม่ส่งผลลัพธ์ JSON" };
+  return { ok: true, text, usage: body.usage };
+}
+
 const busy = (a: { status: number; message: string }) =>
-  a.status === 429 || a.status === 503 || a.status === 408 || a.status === 504 || /high demand|overloaded|RESOURCE_EXHAUSTED|UNAVAILABLE/i.test(a.message);
+  a.status === 429 || a.status === 503 || a.status === 408 || a.status === 504 || /high demand|overloaded|RESOURCE_EXHAUSTED|UNAVAILABLE|rate_limit/i.test(a.message);
+
+const accountRefused = (a: { status: number; message: string }) =>
+  a.status === 401 || a.status === 402 || a.status === 403 || /prepayment|billing|insufficient_quota|invalid_api_key|API_KEY_INVALID|PERMISSION_DENIED/i.test(a.message);
 
 /**
- * `runJson` for workflows. Same fallbacks: a busy model hands over to the next one, a failure
- * with tools retries without them, a bad answer is asked again. Waiting is free here, so when
- * every model is busy it pauses (a QStash sleep, no function running) and tries the chain again.
+ * Dual-provider `runJson` for Upstash Workflows.
+ * Walks `resolveStageChain` across Google Gemini and OpenAI with deterministic step names so
+ * QStash replays match identically.
  */
-function geminiRunner(context: WorkflowContext<JobPayload>, meter: Meter): StageDeps["run"] {
+function aiRunner(context: WorkflowContext<JobPayload>, meter: Meter): StageDeps["run"] {
   let n = 0;
   return async <T>(call: JsonCall) => {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
+    const multimodal = typeof call.input !== "string";
+    const chain = resolveStageChain(call.stage, call.tier ?? DEFAULT_AI_TIER, { durationSec: call.durationSec, multimodal });
+    if (!chain.length) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
     const id = `${call.stage}-${++n}`;
-    const chain = modelChain(call.stage);
     let last: { status: number; message: string } = { status: 503, message: "" };
+    let allRefused = true;
+    let sawFailure = false;
+
     for (let round = 0; round < 3; round++) {
       if (round > 0) {
         if (!busy(last)) break;
         await step(context.sleep(`${id}-pause${round}`, round === 1 ? 20 : 60));
       }
-      for (const model of chain) {
-        let tools = call.tools;
+      for (const target of chain) {
+        let tools = target.provider === "gemini" ? call.tools : undefined;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const a = await interact(context, `${id}-r${round}-${model}-${attempt}`, interactionParams(call, model, tools), key);
+          const stepName = `${id}-r${round}-${target.provider}-${target.model}-${attempt}`;
+          let a: Attempt;
+          if (target.provider === "openai") {
+            const key = openaiKey();
+            if (!key || typeof call.input !== "string") break;
+            a = await interactOpenAI(context, stepName, { stage: call.stage, system: call.system, input: call.input, schema: call.schema }, target, key);
+          } else {
+            const key = process.env.GEMINI_API_KEY?.trim();
+            if (!key) break;
+            a = await interactGemini(context, stepName, interactionParams(call, target.model, tools, target.thinking), key);
+          }
+
           if (a.ok) {
             try {
-              const data = parseJson<T>(a.text);
+              const raw = parseJson<T>(a.text);
+              const data = target.provider === "openai" ? stripNulls(raw) : raw;
               // every replay of the workflow walks the same steps, so by the last one the meter
               // holds each answer exactly once
-              meter.add(model, a.usage);
-              return { data, model };
+              meter.addProvider(target.provider, target.model, a.usage);
+              return { data, model: target.model };
             } catch {
-              last = { status: 502, message: `Gemini (${call.stage}) ตอบ JSON ไม่ถูกต้อง` };
+              sawFailure = true;
+              allRefused = false;
+              last = { status: 502, message: `${target.provider} (${call.stage}) ตอบ JSON ไม่ถูกต้อง` };
               continue;
             }
           }
           last = a;
-          if (busy(a)) break; // next model
-          if (tools?.length && a.status === 400) {
+          sawFailure = true;
+          if (accountRefused(a)) {
+            console.error(`[queue:${call.stage}] ${target.provider}/${target.model} refused account (HTTP ${a.status}) → next target`);
+            break;
+          }
+          allRefused = false;
+          if (busy(a)) break; // next target in cross-vendor chain
+          if (target.provider === "gemini" && tools?.length && a.status === 400) {
             tools = undefined;
             continue;
           }
-          if (a.status >= 500) continue; // transient or an unfinished answer: same model again
-          // the request itself is wrong (bad key, bad input): another model won't help
-          throw new AIError(`Gemini (${call.stage}) ไม่รับคำขอนี้ (HTTP ${a.status}) ${a.message}`.trim(), a.status === 403 ? 503 : 502);
+          if (a.status >= 500) continue; // transient or unfinished: retry same target
+          // 400 on one target (e.g. strict schema mismatch on OpenAI): let the next provider cover it
+          break;
         }
       }
     }
-    if (busy(last)) throw new AIError("ตอนนี้ Gemini มีคนใช้หนาแน่นชั่วคราว ลองใหม่อีกครั้งในอีกสักครู่นะครับ", 503);
-    throw new AIError(last.message || `Gemini (${call.stage}) ไม่ตอบ`, 502);
+    if (sawFailure && allRefused) throw new AIError(ACCOUNT_REFUSED, 503);
+    if (busy(last)) throw new AIError("ตอนนี้ระบบ AI มีคนใช้หนาแน่นชั่วคราว ลองใหม่อีกครั้งในอีกสักครู่นะครับ", 503);
+    throw new AIError(last.message || `AI (${call.stage}) ไม่ตอบ`, 502);
   };
 }
 
@@ -274,7 +328,7 @@ export const workflow = serve<JobPayload>(
     let personalCalls = 0;
     const meter = new Meter();
     const deps: StageDeps = {
-      run: geminiRunner(context, meter),
+      run: aiRunner(context, meter),
       personal: (body) => step(context.run(`personal-${++personalCalls}`, () => personalFor(p.userId, body))),
       canRepair: () => true,
     };
@@ -282,10 +336,6 @@ export const workflow = serve<JobPayload>(
     let result: unknown;
     try {
       if (p.kind === "upload") {
-        // streams the staged clip into Gemini (this part does run in the function: it moves bytes).
-        // A step must not throw its outcome: the step would stay unrecorded and the next replay
-        // would meet a different step. So the outcome comes back as a value; other errors still
-        // throw and QStash retries the step.
         type Handoff = { file: { name: string; uri: string; mimeType: string; state: string } } | { error: string; status: number };
         const out = await step(context.run("handoff", async (): Promise<Handoff> => {
           try {
@@ -318,7 +368,10 @@ export const workflow = serve<JobPayload>(
     await context.run("done", async () => {
       // a cancelled job (the browser gave up) is not charged; `ref` keeps a retried step from charging twice
       const won = await finish(p.jobId, { result });
-      if (won && p.userId && p.kind !== "upload") await charge(p.userId, { kind: p.kind, meter, runId: p.runId, ref: `job:${p.jobId}` });
+      if (won && p.userId && p.kind !== "upload") {
+        const tier = normalizeTier(p.body?.tier);
+        await charge(p.userId, { kind: p.kind, meter, runId: p.runId, ref: `job:${p.jobId}`, tier });
+      }
     });
   },
   {

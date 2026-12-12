@@ -18,9 +18,9 @@ import { sql, tx } from "../db/sql";
 import type { Env } from "../lib/auth";
 import { requireAdmin } from "../lib/admin";
 import { bad, int, notFound, str, toResponse } from "../lib/http";
-import { CREDITS_PER_USD, OVERDRAFT, SIGNUP_BONUS, USD_THB, priceTables } from "../lib/pricing";
+import { CREDITS_PER_USD, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, TIER_MULTIPLIERS, USD_THB, priceTables } from "../lib/pricing";
 import { PLANS, SELF_SERVE } from "../lib/plans";
-import { STAGES } from "../ai/gemini";
+import { configuredProviders, stagesSummary } from "../ai/models";
 import type {
   AdminAction,
   AdminDay,
@@ -474,13 +474,17 @@ export const admin = new Hono<Env>()
       const p = priceTables();
       const out: AdminSettings = {
         creditsPerUsd: CREDITS_PER_USD,
+        pricingStage: PRICING_STAGE,
+        tierMultipliers: TIER_MULTIPLIERS,
+        proDiscountPct: PRO_PLAN_DISCOUNT_PCT,
+        providers: configuredProviders(),
         signupBonus: SIGNUP_BONUS,
         overdraft: OVERDRAFT,
         usdThb: USD_THB,
         textPrices: p.text,
         imagePrices: p.image,
         stages: [
-          ...Object.entries(STAGES).map(([stage, s]) => ({ stage, model: String(s.model) })),
+          ...stagesSummary(),
           { stage: "image", model: process.env.GEMINI_IMAGE_MODEL?.split("#")[0].trim() || "gemini-nano-banana-3" },
           { stage: "image-openai", model: process.env.OPENAI_IMAGE_MODEL?.split("#")[0].trim() || "gpt-image-2.6-flare" },
         ],

@@ -14,7 +14,8 @@ import { ai } from "./routes/ai";
 import { QUEUE_PATH, queueReady, workflow } from "./ai/queue";
 import { auth } from "./routes/auth";
 import { credits } from "./routes/credits";
-import { CREDITS_PER_USD, OVERDRAFT, SIGNUP_BONUS } from "./lib/pricing";
+import { CREDITS_PER_USD, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS } from "./lib/pricing";
+import { configuredProviders } from "./ai/models";
 import { market } from "./routes/market";
 import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
@@ -70,7 +71,8 @@ export const app = new Hono<Env>()
         queue: queueReady(),
         // real sign-in and credits need their tables (false = run supabase/schema.sql)
         auth: db ? await tablesReady() : false,
-        credits: { perUsd: CREDITS_PER_USD, signupBonus: SIGNUP_BONUS, overdraft: OVERDRAFT },
+        providers: configuredProviders(),
+        credits: { stage: PRICING_STAGE, perUsd: CREDITS_PER_USD, proDiscountPct: PRO_PLAN_DISCOUNT_PCT, signupBonus: SIGNUP_BONUS, overdraft: OVERDRAFT },
         service: "edity-backend",
         version: "0.6.0",
       },

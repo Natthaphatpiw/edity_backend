@@ -10,6 +10,10 @@
  * timeRef says otherwise. The deterministic compiler maps them onto the timeline.
  */
 
+export const AI_TIERS = ["pro", "balanced"] as const;
+export type AITier = (typeof AI_TIERS)[number];
+export const DEFAULT_AI_TIER: AITier = "pro";
+
 export const STYLE_PRESETS = {
   "kol-review": "ป้ายยา/รีวิวหลายตัวสไตล์ KOL — หัวข้อเลข+ชื่อรุ่น, คำเน้นเด้งทีละตัว/เอียงมุม, ซับสั้นจังหวะเร็ว, ป้ายโน้ต/แซว, เสียงพูดชัดนำเพลง",
   "beauty-glam": "ป้ายยาบิวตี้/น้ำหอมหรู — ชื่อแบรนด์ฟอนต์มีหัว tracking-in คู่คำเน้นเด้งทีละตัวสลับตำแหน่ง, ป้ายโน้ตกลิ่น, ซูมโชว์ขวด, เสียงพูดคมชัด",

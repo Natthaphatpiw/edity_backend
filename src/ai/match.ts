@@ -27,7 +27,8 @@ import {
   type MatchResult,
   type User,
 } from "../shared/api/types";
-import { gemini, runJson } from "./gemini";
+import { configuredProviders } from "./models";
+import { runJson } from "./gemini";
 
 const TOP = 5;
 const SHORTLIST = 24;
@@ -220,7 +221,8 @@ export async function matchCreators(req: MatchRequest, user: User, runId?: strin
     ...(fallback ? { fallback } : {}),
   });
   if (!ranked.length) return rules();
-  if (!gemini()) return rules("unavailable");
+  const avail = configuredProviders();
+  if (!avail.gemini && !avail.openai) return rules("unavailable");
   try {
     await allow(user, runId);
   } catch (e) {
@@ -249,7 +251,7 @@ export async function matchCreators(req: MatchRequest, user: User, runId?: strin
       input: `บรีฟและรายชื่อครีเอเตอร์ (JSON):\n${JSON.stringify(ask)}`,
       schema: SCHEMA,
     });
-    meter.add(r.model, r.usage);
+    meter.addProvider(r.provider, r.model, r.usage);
     await charge(user.id, { kind: "match", meter, runId });
     const seen = new Set<string>();
     const picked: Scored[] = [];

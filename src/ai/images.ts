@@ -11,6 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { AIError, STAGES } from "./gemini";
+import { openaiKey, openaiTranslateQuery } from "./openai";
 import { IMAGE_LOOKS, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
 import type { ImageCredit } from "../shared/editor/types";
 
@@ -368,13 +369,32 @@ async function wikimedia(query: string, look: ImageLook): Promise<ImageResult | 
 
 /** the free libraries are searched in English: a Thai query ("ราสป์เบอร์รีสด") becomes "fresh raspberry" */
 type ContentUsage = { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
-type OnUse = (model: string, usage: ContentUsage | undefined) => void;
+type TranslateUsage =
+  | { provider: "gemini"; model: string; usage: ContentUsage | undefined }
+  | { provider: "openai"; model: string; usage: unknown };
+type OnUse = (u: TranslateUsage) => void;
 
 async function englishQuery(q: string, onUse?: OnUse): Promise<string> {
-  const key = process.env.GEMINI_API_KEY;
-  if (!/[\u0E00-\u0E7F]/.test(q) || !key) return q;
+  if (!/[\u0E00-\u0E7F]/.test(q)) return q;
+  // Prefer ultra-cheap OpenAI gpt-6-luna ($0.10/$0.50 per 1M) when OPENAI_API_KEY is available
+  const override = process.env.AI_MODEL_TRANSLATE?.split("#")[0].trim();
+  const tryOpenAI = openaiKey() && (!override || /^openai:|^(gpt-|o1|o3|o4)/i.test(override));
+  if (tryOpenAI) {
+    const model = override ? override.replace(/^openai:/i, "").split(":")[0] : "gpt-6-luna";
+    const oa = await openaiTranslateQuery(q, model);
+    if (oa) {
+      onUse?.({ provider: "openai", model: oa.model, usage: oa.usage });
+      return oa.query;
+    }
+  }
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) return q;
+  const model =
+    process.env.GEMINI_MODEL_TRANSLATE?.split("#")[0].trim() ||
+    (override && !/^openai:|^(gpt-|o1|o3|o4)/i.test(override) ? override.replace(/^gemini:/i, "").split(":")[0] : "") ||
+    STAGES.pictures.model;
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${STAGES.refine.model}:generateContent`, {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
@@ -393,7 +413,7 @@ async function englishQuery(q: string, onUse?: OnUse): Promise<string> {
       signal: AbortSignal.timeout(12_000),
     });
     const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; usageMetadata?: ContentUsage };
-    if (r.ok) onUse?.(STAGES.refine.model, j.usageMetadata);
+    if (r.ok) onUse?.({ provider: "gemini", model, usage: j.usageMetadata });
     const text = j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
     const out = text.replace(/["'`.\n]/g, " ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60);
     return /^[a-z0-9 -]{2,}$/.test(out) ? out : q;
