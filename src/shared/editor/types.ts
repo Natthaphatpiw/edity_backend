@@ -35,6 +35,8 @@ export interface MediaAsset {
   credit?: ImageCredit;
   /** a picture the user gave Edity to place: what was read from it (kept, so planning again reads nothing again) */
   picture?: import("../ai/contracts").PictureInfo;
+  /** a secondary overlay video clip the user gave Edity to place: what was read from it */
+  overlay?: import("../ai/contracts").OverlayClipInfo;
 }
 
 export interface ImageCredit {
@@ -154,23 +156,32 @@ export type AnimationType =
   | "fade"
   | "pop"
   | "letter-pop"
+  | "word-pop"
+  | "wave"
+  | "elastic"
+  | "stamp"
+  | "scale-bounce"
   | "tracking-in"
+  | "rise-blur"
+  | "blur-in"
+  | "typewriter"
   | "slide-up"
   | "slide-down"
   | "slide-left"
   | "slide-right"
   | "zoom-in"
   | "zoom-out"
-  | "typewriter"
   | "bounce"
   | "wipe"
-  | "word-pop"
+  | "split-in"
+  | "flip-in"
   | "swing"
   | "drop"
-  | "blur-in";
+  | "glitch-in"
+  | "shake-in";
 
 /** a small movement that keeps going while the clip is on screen, so overlays never sit dead still */
-export type LoopMotionType = "none" | "float" | "sway" | "pulse" | "wiggle" | "spin";
+export type LoopMotionType = "none" | "float" | "sway" | "pulse" | "heartbeat" | "wiggle" | "jitter" | "spin";
 
 export interface LoopMotion {
   type: LoopMotionType;
@@ -180,8 +191,8 @@ export interface LoopMotion {
   speed: number;
 }
 
-/** how a picture overlay is framed */
-export type ImageFrame = "none" | "outline" | "shadow" | "torn" | "circle" | "polaroid";
+/** how a picture or overlay video is framed */
+export type ImageFrame = "none" | "rounded" | "outline" | "shadow" | "torn" | "circle" | "polaroid";
 
 export interface ClipAnimation {
   type: AnimationType;
@@ -291,6 +302,8 @@ export interface VideoClip extends ClipBase, MediaClipFields {
   crop?: CropRect;
   /** default "normal" */
   blend?: BlendMode;
+  /** optional card/border frame when placed on an overlay track (e.g. PiP) */
+  frame?: ImageFrame;
   motion?: LoopMotion;
   chroma?: ChromaKey;
   mask?: ClipMask;

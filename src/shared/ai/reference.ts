@@ -131,8 +131,8 @@ export const STYLE_DNA_SCHEMA = obj({
       content: str("ข้อความที่เห็น (ตามจริง) หรือสิ่งที่อยู่ในภาพ เช่น 'ขวดน้ำหอมไดคัท' 'ผลราสป์เบอร์รี'"),
       role: en([...TEXT_ROLES, "illustration"], "headline=หัวเรื่อง, keyword=คำเน้นเด้ง, product-header=ชื่อสินค้า/ลำดับ, caption=ซับ, badge=ป้ายโน้ต, price=ราคา, cta=ชวนกด, illustration=ภาพประกอบ"),
       position: en(PLACES),
-      entrance: en(ANIMS, "ขึ้นจอยังไง ดูหลายเฟรมติดกัน: typewriter=ขึ้นทีละตัว, letter-pop=เด้งทีละตัว, word-pop=เด้งทีละคำ, tracking-in=ช่องไฟบีบเข้า, pop=เด้งทั้งก้อน, swing=แกว่งเข้า, drop=ตกลงมา, blur-in=ชัดขึ้นจากเบลอ, wipe=ปาด, slide-*=สไลด์, none=โผล่เฉย ๆ"),
-      idle: en(LOOP_MOTIONS, "ระหว่างอยู่บนจอขยับไหม: none=นิ่งสนิท, float=ลอยขึ้นลง, sway=โยก, pulse=ตุ้บ ๆ, wiggle=ดุ๊กดิ๊ก, spin=หมุน"),
+      entrance: en(ANIMS, "ขึ้นจอยังไง ดูหลายเฟรมติดกัน: typewriter=ขึ้นทีละตัว, letter-pop=เด้งทีละตัว, word-pop=เด้งทีละคำ, wave=คลื่นทีละตัว, pop/elastic/scale-bounce=เด้งทั้งก้อน, stamp=ปั๊มกระแทก, tracking-in=ช่องไฟบีบเข้า, rise-blur/blur-in=ลอยชัดจากเบลอ, swing=แกว่งเข้า, drop=ตกลงมา, split-in/wipe=เปิดม่าน/ปาด, flip-in=พลิกขึ้น, glitch-in/shake-in=กลิตช์/สั่น, slide-*=สไลด์, none=โผล่เฉย ๆ"),
+      idle: en(LOOP_MOTIONS, "ระหว่างอยู่บนจอขยับไหม: none=นิ่งสนิท, float=ลอยขึ้นลง, sway=โยก, pulse=ตุ้บ ๆ, heartbeat=เต้นเป็นจังหวะ, wiggle=ดุ๊กดิ๊ก, jitter=สั่นมือวาด, spin=หมุน"),
       rotation: num("องศาเอียง (- ซ้าย, + ขวา, 0 = ตรง)"),
       curved: bool("ตัวหนังสือโค้งเป็นวงไหม"),
       underline: bool("มีเส้นใต้ไหม"),
@@ -237,6 +237,12 @@ export function styleToPreferences(dna: StyleDNA, note?: string): UserPreference
   const textSfxSync: UserPreferences["textSfxSync"] = pct <= 0 ? "none" : pct <= 25 ? "key-headers" : pct <= 60 ? "important-texts" : "almost-all-texts";
   const pacingStyle: UserPreferences["pacingStyle"] =
     dna.pacing.cutStyle === "jump-tight" ? (dna.pacing.avgShotSeconds < 1.6 ? "ultra-fast" : "tight-kol") : "natural";
+  const pacingTightnessPct =
+    dna.pacing.cutStyle === "natural" ? (dna.pacing.keepsPauses ? 15 : 30) : dna.pacing.avgShotSeconds < 1.6 ? 80 : 55;
+  const livelyAnims = new Set(["letter-pop", "word-pop", "wave", "elastic", "scale-bounce", "stamp", "bounce", "swing", "drop", "glitch-in", "shake-in"]);
+  const hasLively = livelyAnims.has(dna.text.animationIn) || (dna.textRoles ?? []).some((r) => livelyAnims.has(r.animationIn));
+  const textEnergy: UserPreferences["textEnergy"] =
+    !hasLively && dna.audio.sfxIntensityPct <= 35 ? "minimal-clean" : hasLively && dna.audio.sfxIntensityPct >= 55 ? "lively-kinetic" : "balanced-kol";
   const directives = [
     `เลียนแบบสไตล์คลิปตัวอย่างของผู้ใช้: ${dna.summary}`,
     `ฟอนต์ ${dna.text.font} สีหลัก ${dna.text.primaryColor} สีเน้น ${dna.text.highlightColor} ขอบ ${dna.text.strokeColor}${dna.text.backgroundBox ? " มีกล่องพื้นหลัง" : ""} แอนิเมชันเข้า ${dna.text.animationIn}`,
@@ -253,10 +259,12 @@ export function styleToPreferences(dna: StyleDNA, note?: string): UserPreference
     summaryForUser: dna.summary,
     summaryForPlanner: directives.join(" | "),
     captionMode: dna.captions.mode,
+    textEnergy,
     sfxIntensityPct: pct,
     sfxStyle,
     textSfxSync,
     musicMode: dna.audio.musicMode,
+    pacingTightnessPct,
     pacingStyle,
     keepFunnyMoments: dna.pacing.keepsPauses,
     directives,

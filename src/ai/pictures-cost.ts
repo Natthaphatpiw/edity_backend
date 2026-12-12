@@ -39,3 +39,28 @@ export function picturesTypical(max: number) {
   const each = max > 1 ? (most - one) / (max - 1) : 0;
   return { base: r2(one - each), each: r2(each), max };
 }
+
+/**
+ * Secondary overlay video clips (B-roll / PiP): watched once at 1 fps low res (≈ 600 tokens/s,
+ * typical 15s clip ≈ 9,000 in + 220 out on STAGES.overlays) plus clarify/plan/review placement tokens.
+ */
+const OVERLAY_READ = { eachIn: 9500, eachOut: 240 };
+const OVERLAY_PLACE = { fixedIn: 950, eachIn: 240, eachOut: 110 };
+
+export function overlaysCostUsd(count: number): number {
+  const n = Math.max(0, Math.floor(count));
+  if (!n) return 0;
+  const read = textCostUsd({ model: STAGES.overlays.model, input: OVERLAY_READ.eachIn * n, cached: 0, output: OVERLAY_READ.eachOut * n });
+  const place = [STAGES.assess.model, STAGES.plan.model, STAGES.review.model].reduce(
+    (s, model) => s + textCostUsd({ model, input: OVERLAY_PLACE.fixedIn + OVERLAY_PLACE.eachIn * n, cached: 0, output: OVERLAY_PLACE.eachOut * n }),
+    0,
+  );
+  return read + place;
+}
+
+export function overlaysTypical(max: number) {
+  const one = creditsFor(overlaysCostUsd(1));
+  const most = creditsFor(overlaysCostUsd(max));
+  const each = max > 1 ? (most - one) / (max - 1) : 0;
+  return { base: r2(one - each), each: r2(each), max };
+}

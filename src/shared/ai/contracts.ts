@@ -72,6 +72,8 @@ export interface ExistingTextRegion {
 
 export interface ChunkAnalysis {
   summary: string;
+  /** true when the raw footage already has background music playing under the speech */
+  hasExistingMusic?: boolean;
   transcript: TimedText[];
   products: ChunkProduct[];
   existingText: ExistingTextRegion[];
@@ -101,7 +103,7 @@ export interface AssetUnderstanding extends ChunkAnalysis {
 
 export type VideoUnderstanding = AssetUnderstanding[];
 
-export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect" | "image";
+export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect" | "image" | "overlay";
 
 /* ---------------- illustrations: the image tool ---------------- */
 export type ImageProvider = "gemini" | "openai";
@@ -115,8 +117,8 @@ export const IMAGE_LOOKS = {
   "flat-icon": "ไอคอนแบนเรียบง่าย",
 } as const;
 export type ImageLook = keyof typeof IMAGE_LOOKS;
-export const IMAGE_FRAMES = ["none", "outline", "shadow", "torn", "circle", "polaroid"] as const;
-export const LOOP_MOTIONS = ["none", "float", "sway", "pulse", "wiggle", "spin"] as const;
+export const IMAGE_FRAMES = ["none", "rounded", "outline", "shadow", "torn", "circle", "polaroid"] as const;
+export const LOOP_MOTIONS = ["none", "float", "sway", "pulse", "heartbeat", "wiggle", "jitter", "spin"] as const;
 export const IMAGE_SUBJECTS = ["product", "ingredient", "object", "food", "place", "person", "icon", "scene"] as const;
 
 /** what the user chose about illustrations (questions step) or what the reference clip shows */
@@ -202,6 +204,42 @@ export interface UserPicture extends PictureInfo {
   height: number;
 }
 
+/* ---------------- the user's own secondary overlay videos (B-roll / PiP) ---------------- */
+export const MAX_USER_OVERLAYS = 4;
+/**
+ * How a secondary video clip is placed with the main footage:
+ *   pip     = layered in-frame (picture-in-picture card with rounded frame, speaker stays visible)
+ *   cutaway = full-screen B-roll clip on the overlay track while the main speaker's voice keeps playing
+ *   split   = upper half frame showing the overlay clip, speaker stays visible in the lower half
+ */
+export const OVERLAY_LAYOUTS = ["pip", "cutaway", "split"] as const;
+export type OverlayLayout = (typeof OVERLAY_LAYOUTS)[number];
+
+/** what Edity read from one secondary overlay video clip (kept on the asset across re-plans) */
+export interface OverlayClipInfo {
+  /** one line a creator can read: what this clip shows (< 60 chars, no emoji) */
+  description: string;
+  /** concrete action/scenes visible in the clip (1-2 sentences) */
+  shows: string;
+  /** best highlight start inside the overlay clip (seconds) */
+  bestStart: number;
+  /** best highlight end inside the overlay clip (seconds) */
+  bestEnd: number;
+  orientation: "portrait" | "landscape" | "square";
+  suggestedPlacement: OverlayLayout;
+  /** short Thai cue of when it could fit */
+  suggestedMoment: string;
+}
+
+/** one secondary video clip as the planner & clarify stages see it */
+export interface UserOverlay extends OverlayClipInfo {
+  id: string;
+  name: string;
+  duration: number;
+  width: number;
+  height: number;
+}
+
 export interface PlanOp {
   tool: OpTool;
   why: string;
@@ -254,6 +292,17 @@ export interface PlanOp {
   pictureId?: string;
   /** how it sits in the frame (PICTURE_LAYOUTS) */
   layout?: string;
+  // ---- secondary overlay video clip (B-roll / PiP) ----
+  /** id from userOverlays: place that video clip on an overlay track */
+  overlayId?: string;
+  /** pip = in-frame layer, cutaway = full-screen B-roll over speaker voice, split = upper split screen */
+  overlayMode?: OverlayLayout;
+  /** source in-point inside the overlay video clip (seconds) */
+  clipFrom?: number;
+  /** source out-point inside the overlay video clip (seconds) */
+  clipTo?: number;
+  /** mute the overlay clip audio so the main speaker's voice stays clear (default true) */
+  muteOverlay?: boolean;
 }
 
 export interface PlanSegment {
@@ -276,6 +325,8 @@ export interface EditScript {
   review?: { issues: string[]; fixes: string[]; warnings: string[] };
   /** the user's pictures the plan leaves out, each with a reason the creator will read */
   skippedPictures?: { pictureId: string; reason: string }[];
+  /** secondary overlay video clips the plan leaves out, each with a reason */
+  skippedOverlays?: { overlayId: string; reason: string }[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -327,6 +378,7 @@ export const BRIEF_SCHEMA = obj({
 
 export const CHUNK_SCHEMA = obj({
   summary: str(),
+  hasExistingMusic: bool("true ถ้าคลิปต้นฉบับมีเสียงเพลงคลอ/BGM เล่นอยู่แล้วใต้เสียงพูด"),
   transcript: arr(timed, "ทุกประโยคที่พูด แบ่งเป็นท่อนสั้นธรรมชาติ 1–2.8 วิตามจังหวะหายใจ เวลาเป็นวินาทีของไฟล์ต้นฉบับ"),
   products: arr(
     obj({
@@ -367,11 +419,15 @@ export const CHUNK_SCHEMA = obj({
   claims: arr(obj({ start: num(), end: num(), text: str(), risk: en(["low", "medium", "high"]), note: str() })),
 });
 
-/** `pictures`: the op may also place one of the user's own pictures (only offered to the model when there are some) */
-const opSchema = (pictures: boolean) =>
+/** `pictures` / `overlays`: offer own-picture / secondary-video fields only when the user attached them */
+const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
   obj(
   {
-    tool: en(["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image"]),
+    tool: en(
+      opts.overlays
+        ? ["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image", "overlay"]
+        : ["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image"],
+    ),
     why: str("เหตุผลสั้น ๆ ภาษาไทย"),
     timeRef: en(["source", "timeline", "end"], "source = วินาทีในไฟล์ต้นฉบับ (ต้องใส่ assetId), timeline = วินาทีของคลิปที่ตัดเสร็จ, end = นับถอยหลังจากท้ายคลิป"),
     assetId: str(),
@@ -401,26 +457,35 @@ const opSchema = (pictures: boolean) =>
     emoji: str(),
     effect: str(),
     intensity: num(),
-    motion: en(LOOP_MOTIONS, "text/sticker/image: การขยับต่อเนื่องระหว่างอยู่บนจอ none=นิ่ง float=ลอยขึ้นลง sway=โยก pulse=ตุ้บ ๆ wiggle=ดุ๊กดิ๊ก spin=หมุนช้า"),
+    motion: en(LOOP_MOTIONS, "text/sticker/image: การขยับต่อเนื่องระหว่างอยู่บนจอ none=นิ่ง float=ลอยขึ้นลง sway=โยก pulse=ตุ้บ ๆ heartbeat=เต้นเป็นจังหวะ wiggle=ดุ๊กดิ๊ก jitter=สั่นมือวาด spin=หมุนช้า"),
     underline: bool("text: ขีดเส้นใต้บรรทัดสุดท้าย"),
     arc: num("text: โค้งข้อความบรรทัดเดียวเป็นองศา +โค้งขึ้น -โค้งลง (0 = ตรง, ใช้ 25-70)"),
-    imageQuery: str("image: คำค้นภาษาอังกฤษ 1-3 คำ สิ่งเดียว สำหรับหาภาพที่ใช้ซ้ำได้ฟรี เช่น 'raspberry fruit', 'pink peppercorn'"),
-    imagePrompt: str("image: คำบรรยายภาพเป็นภาษาอังกฤษสำหรับให้ AI วาด (ใช้เมื่ออนุญาตให้ AI สร้างภาพ) บอกวัตถุ มุม แสง ไม่มีตัวหนังสือในภาพ"),
+    imageQuery: str("image: คำค้นภาษาอังกฤษ 1-3 คำ สิ่งเดียว สำหรับหาภาพที่ใช้ซ้ำได้ฟรี เช่น 'raspberry fruit', 'man white linen shirt'"),
+    imagePrompt: str("image: คำบรรยายภาพเป็นภาษาอังกฤษสำหรับให้ AI วาด (ใช้เมื่ออนุญาตให้ AI สร้างภาพ) บอกวัตถุ/คน มุม แสง ไม่มีตัวหนังสือในภาพ"),
     imageSubject: en(IMAGE_SUBJECTS, "image: สิ่งที่อยู่ในภาพ"),
     imageLook: en(Object.keys(IMAGE_LOOKS), "image: แนวภาพ"),
-    frame: en(IMAGE_FRAMES, "image: กรอบ outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
-    ...(pictures
+    frame: en(IMAGE_FRAMES, "image/overlay: กรอบ rounded=มุมโค้งมน(PiP) outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
+    ...(opts.pictures
       ? {
           pictureId: str("image: id ของรูปที่ผู้ใช้อัปโหลด (จาก userPictures เท่านั้น) ใส่แล้วไม่ต้องมี imageQuery/imagePrompt"),
           layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: full=ขึ้นเต็มจอชั่วครู่ pip=กรอบภาพซ้อน ~40% ของความกว้าง side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
         }
       : {}),
+    ...(opts.overlays
+      ? {
+          overlayId: str("overlay: id ของคลิปฟุตเทจรอง (จาก userOverlays เท่านั้น)"),
+          overlayMode: en(OVERLAY_LAYOUTS, "overlay: pip=แปะซ้อนในเฟรมเดียวกันคนละเลเยอร์ cutaway=สลับเต็มจอแยกเฟรม(เสียงคนพูดหลักเดินต่อ) split=แบ่งครึ่งจอบน-ล่าง"),
+          clipFrom: num("overlay: วินาทีเริ่มในคลิปฟุตเทจรอง (ค่าเริ่มต้นใช้ bestStart)"),
+          clipTo: num("overlay: วินาทีจบในคลิปฟุตเทจรอง (ค่าเริ่มต้นใช้ bestEnd)"),
+          muteOverlay: bool("overlay: true เพื่อปิดเสียงคลิปรองให้เสียงคนพูดหลักชัดเจน (ค่าเริ่มต้น true)"),
+        }
+      : {}),
   },
   ["tool", "why", "timeRef", "assetId", "start", "end"],
 );
-export const OP_SCHEMA = opSchema(false);
+export const OP_SCHEMA = opSchema({ pictures: false, overlays: false });
 
-const editScriptSchema = (pictures: boolean) =>
+export const editScriptSchemaFor = (opts: { pictures: boolean; overlays: boolean }) =>
   obj(
   {
     version: num(),
@@ -439,9 +504,9 @@ const editScriptSchema = (pictures: boolean) =>
       }),
       "ลำดับช่วงที่เก็บไว้บนแทร็กหลัก (ช่วงที่ไม่อยู่ในนี้ = ถูกตัดออก)",
     ),
-    ops: arr(pictures ? opSchema(true) : OP_SCHEMA),
+    ops: arr(opSchema(opts)),
     review: obj({ issues: arr(str()), fixes: arr(str()), warnings: arr(str()) }),
-    ...(pictures
+    ...(opts.pictures
       ? {
           skippedPictures: arr(
             obj({ pictureId: str("id จาก userPictures"), reason: str("เหตุผลสั้น ๆ ภาษาไทยให้เจ้าของรูปอ่าน ห้ามอีโมจิ") }),
@@ -449,12 +514,30 @@ const editScriptSchema = (pictures: boolean) =>
           ),
         }
       : {}),
+    ...(opts.overlays
+      ? {
+          skippedOverlays: arr(
+            obj({ overlayId: str("id จาก userOverlays"), reason: str("เหตุผลสั้น ๆ ภาษาไทยให้เจ้าของคลิปอ่าน ห้ามอีโมจิ") }),
+            "คลิปฟุตเทจรองที่ตัดสินใจไม่ใส่ (ปกติว่าง: ต้องใช้ทุกคลิปตามที่ผู้ใช้เลือก)",
+          ),
+        }
+      : {}),
   },
   ["version", "summary", "aspectRatio", "filterPreset", "sourceVolume", "segments", "ops"],
 );
-export const EDIT_SCRIPT_SCHEMA = editScriptSchema(false);
+export const EDIT_SCRIPT_SCHEMA = editScriptSchemaFor({ pictures: false, overlays: false });
 /** the same script, for an edit that comes with the user's own pictures */
-export const EDIT_SCRIPT_SCHEMA_PICTURES = editScriptSchema(true);
+export const EDIT_SCRIPT_SCHEMA_PICTURES = editScriptSchemaFor({ pictures: true, overlays: false });
+
+/** POST /v1/ai/overlays: analysis of one secondary overlay video clip */
+export const OVERLAY_SCHEMA = obj({
+  description: str("บอกว่าคลิปเสริมนี้คือคลิปอะไร 1 บรรทัด ภาษาไทยธรรมดา ไม่เกิน 60 ตัวอักษร ห้ามอีโมจิ เช่น 'คลิปอาบน้ำฟองสบู่' 'คลิปเทน้ำชาร้อนลงแก้ว'"),
+  shows: str("สิ่งที่เห็นจริง ๆ ในคลิป (การกระทำ วัตถุ คน บรรยากาศ) 1-2 ประโยค ห้ามเดาสิ่งที่ไม่เห็น"),
+  bestStart: num("วินาทีเริ่มต้นของช่วงภาพที่สวยและชัดเจนที่สุดในคลิปเสริมนี้"),
+  bestEnd: num("วินาทีจบของช่วงภาพที่สวยที่สุด (ยาวประมาณ 2-6 วินาที)"),
+  suggestedPlacement: en(OVERLAY_LAYOUTS, "pip=เหมาะแปะเป็นฟุตเทตรองในเฟรมเดียวกัน cutaway=เหมาะสลับเต็มจอแยกเฟรม split=เหมาะแบ่งครึ่งจอบน-ล่าง"),
+  suggestedMoment: str("แนะนำสั้น ๆ ว่าน่าจะวางตอนคลิปหลักพูดถึงเรื่องอะไร ภาษาไทยธรรมดา ห้ามอีโมจิ"),
+});
 
 /** POST /v1/ai/pictures: one entry per picture, in the order they were sent */
 export const PICTURES_SCHEMA = obj({
@@ -556,10 +639,14 @@ export interface UserPreferences {
   summaryForUser: string;
   summaryForPlanner: string;
   captionMode: "selective-focus" | "full-punchy" | "full-clean" | "none";
+  /** text animation energy: minimal-clean (usecase4), balanced-kol, or lively-kinetic (usecase1-3) */
+  textEnergy?: "minimal-clean" | "balanced-kol" | "lively-kinetic";
   sfxIntensityPct: number;
   sfxStyle: "none" | "subtle-smooth" | "balanced-kol" | "fun-energetic" | "extreme-viral";
   textSfxSync: "none" | "key-headers" | "important-texts" | "almost-all-texts";
   musicMode: "none" | "subtle-bed" | "upbeat";
+  /** 0 = ปล่อยไหลธรรมชาติไม่ตัดเงียบ, 25 = ตัดเฉพาะเดดแอร์ยาว, 55 = กระชับกำลังดี, 85-100 = กระชับไวมาก (ห้ามตัดกลางประโยค) */
+  pacingTightnessPct?: number;
   pacingStyle: "natural" | "tight-kol" | "ultra-fast";
   keepFunnyMoments: boolean;
   directives: string[];
@@ -640,8 +727,9 @@ export const CLARIFY_SCHEMA = obj({
 
 export const SYNTHESIZE_SCHEMA = obj({
   summaryForUser: str("สรุปคำตอบที่ผู้ใช้เลือก 1-2 ประโยคภาษาไทยที่เป็นธรรมชาติและสุภาพ (ห้ามใส่อีโมจิ)"),
-  summaryForPlanner: str("คำสั่งตัดต่อฉบับเข้มข้นสำหรับ LLM2 ที่รวมทุกคำตอบและค่าเปอร์เซ็นต์ของผู้ใช้เป็นข้อปฏิบัติชัดเจน"),
+  summaryForPlanner: str("คำสั่งตัดต่อฉบับเข้มข้นสำหรับ LLM2 ที่รวมทุกคำตอบ ค่าเปอร์เซ็นต์ และคำตอบที่ผู้ใช้พิมพ์เองทั้งหมดเป็นข้อปฏิบัติชัดเจน"),
   captionMode: en(["selective-focus", "full-punchy", "full-clean", "none"]),
+  textEnergy: en(["minimal-clean", "balanced-kol", "lively-kinetic"], "ระดับลูกเล่น/แอนิเมชันข้อความ: minimal-clean=เรียบหรูคลีน, balanced-kol=กำลังดีมีจังหวะ, lively-kinetic=เด้งสนุกมีลูกเล่นจัดเต็ม"),
   sfxIntensityPct: num("ตัวเลข 0 ถึง 100 ตรงตามที่ผู้ใช้เลือกจาก slider หรือตัวเลือก"),
   sfxStyle: en(["none", "subtle-smooth", "balanced-kol", "fun-energetic", "extreme-viral"]),
   textSfxSync: en(
@@ -649,9 +737,10 @@ export const SYNTHESIZE_SCHEMA = obj({
     "ระดับการซิงค์เสียงเอฟเฟกต์ตอนข้อความสำคัญขึ้นจอ: none (0%), key-headers (10-25%), important-texts (30-65%), almost-all-texts (70-100%)",
   ),
   musicMode: en(["none", "subtle-bed", "upbeat"]),
+  pacingTightnessPct: num("ความกระชับการตัดช่วงเงียบ 0 ถึง 100 (0=ปล่อยไหลไม่ตัดเงียบ, 25=ตัดเฉพาะเดดแอร์ยาว >1.2 วิ, 55=กระชับกำลังดี, 85-100=กระชับไวสไตล์ TikTok แต่ไม่ตัดกลางประโยค)"),
   pacingStyle: en(["natural", "tight-kol", "ultra-fast"]),
   keepFunnyMoments: bool(),
-  directives: arr(str("ข้อกำหนดเฉพาะที่ LLM2 และ LLM3 ต้องทำตาม 100% ห้ามฝ่าฝืน")),
+  directives: arr(str("ข้อกำหนดเฉพาะที่ LLM2 และ LLM3 ต้องทำตาม 100% ห้ามฝ่าฝืน (รวมทุกคำตอบที่ผู้ใช้พิมพ์เองและตำแหน่ง/รูปแบบรูปและคลิปรอง)")),
   illustrations: ILLUSTRATION_SCHEMA,
 });
 
@@ -659,7 +748,7 @@ export const SYNTHESIZE_SCHEMA = obj({
 /* Revise: fast, targeted edits on the current timeline (chat follow-ups) */
 /* ------------------------------------------------------------------ */
 
-export type ReviseTargetRole = "caption" | "title" | "cta" | "price" | "label" | "all-text" | "sfx" | "music" | "sticker" | "effect" | "video";
+export type ReviseTargetRole = "caption" | "title" | "cta" | "price" | "label" | "all-text" | "sfx" | "music" | "sticker" | "effect" | "video" | "overlay";
 
 /** fields an update/global patch may change — the model must list the ones it changes in `fields` */
 export const PATCH_FIELDS = [
@@ -741,7 +830,7 @@ export const REVISE_SCHEMA = obj(
           op: en(["update", "delete", "add", "cut", "global"]),
           why: str(),
           clipIds: arr(str(), "update/delete: id ของคลิปจากไทม์ไลน์"),
-          targetRole: en(["caption", "title", "cta", "price", "label", "all-text", "sfx", "music", "sticker", "effect", "video"], "update/delete: ทุกชิ้นประเภทนี้"),
+          targetRole: en(["caption", "title", "cta", "price", "label", "all-text", "sfx", "music", "sticker", "effect", "video", "overlay"], "update/delete: ทุกชิ้นประเภทนี้"),
           set: arr(
             obj({
               field: en(PATCH_FIELDS),

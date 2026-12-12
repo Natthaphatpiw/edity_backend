@@ -13,6 +13,7 @@ import {
   ANALYZE_SYSTEM,
   ASSESS_SYSTEM,
   CLARIFY_SYSTEM,
+  OVERLAY_ANALYZE_SYSTEM,
   PICTURES_SYSTEM,
   PLAN_SYSTEM,
   REFINE_SYSTEM,
@@ -24,6 +25,7 @@ import {
   analyzeInput,
   assessInput,
   clarifyInput,
+  overlayAnalyzeInput,
   pictureLabel,
   picturesInput,
   planInput,
@@ -41,31 +43,34 @@ import {
   BRIEF_SCHEMA,
   CHUNK_SCHEMA,
   CLARIFY_SCHEMA,
-  EDIT_SCRIPT_SCHEMA,
-  EDIT_SCRIPT_SCHEMA_PICTURES,
+  LIBRARY_LOOKS,
+  LOOK_NAMES,
   MAX_USER_PICTURES,
+  OVERLAY_LAYOUTS,
+  OVERLAY_SCHEMA,
   PICTURES_SCHEMA,
   PICTURE_KINDS,
   REVISE_SCHEMA,
   SYNTHESIZE_SCHEMA,
+  editScriptSchemaFor,
+  lookSample,
   type ChunkAnalysis,
   type ClarifyAnswers,
+  type ClarifyOption,
   type ClarifyPayload,
   type ClarifyQuestion,
   type ClarifySliderConfig,
   type CreativeBrief,
   type EditScript,
+  type ImageLook,
+  type ImageSource,
+  type OverlayClipInfo,
+  type OverlayLayout,
   type PictureInfo,
   type PictureKind,
   type PlannerAssessment,
   type ReviseResult,
   type UserPreferences,
-  LIBRARY_LOOKS,
-  LOOK_NAMES,
-  lookSample,
-  type ClarifyOption,
-  type ImageLook,
-  type ImageSource,
 } from "../shared/ai/contracts";
 import { providersReady } from "./images";
 import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
@@ -230,8 +235,41 @@ function illustrationQuestions(prompt: string, aiImages: boolean, provider: stri
   return out;
 }
 
-/** the script schema offers `pictureId` / `layout` / `skippedPictures` only when the user gave pictures */
-const scriptSchema = (body: { userPictures?: unknown[] }) => (Array.isArray(body.userPictures) && body.userPictures.length ? EDIT_SCRIPT_SCHEMA_PICTURES : EDIT_SCRIPT_SCHEMA);
+/** Guaranteed pacing tightness slider (0-100%) when LLM clarify didn't include one in brief mode. */
+function defaultPacingQuestion(understanding: unknown): ClarifyQuestion {
+  const hasMusic = Array.isArray(understanding) && understanding.some((u) => !!(u as { hasExistingMusic?: boolean })?.hasExistingMusic);
+  const def = hasMusic ? 25 : 50;
+  return {
+    id: "q_pacing",
+    topic: "pacing",
+    question: "อยากให้ตัดช่วงเงียบกระชับแค่ไหน",
+    hint: hasMusic
+      ? "คลิปนี้มีเพลงคลออยู่แล้ว แนะนำตัดเบา ๆ หรือปล่อยไหลเพื่อให้เสียงเล่าเรื่องและเพลงต่อเนื่อง"
+      : "เลื่อนปรับได้ตั้งแต่ปล่อยไหลธรรมชาติไม่ตัดเงียบ ไปจนถึงกระชับไวสไตล์ TikTok",
+    inputType: "slider",
+    slider: {
+      min: 0,
+      max: 100,
+      step: 5,
+      defaultValue: def,
+      unit: "%",
+      zones: [
+        { min: 0, max: 10, label: "ปล่อยไหลธรรมชาติ", desc: "ไม่ตัดช่วงเงียบกลางคลิป เก็บจังหวะเล่าเรื่องและอารมณ์เต็มร้อย", recommended: false },
+        { min: 15, max: 35, label: "ตัดเฉพาะเดดแอร์ยาว", desc: "ตัดเฉพาะช่วงเงียบยาวเกิน 1.2 วิ หรือเทคพูดผิด คงความนุ่มนวล", recommended: hasMusic },
+        { min: 40, max: 65, label: "กระชับกำลังดี", desc: "ตัดช่วงเงียบและคำเติม เอ่อ อ่า โดยคงทุกประโยคสำคัญครบถ้วน", recommended: !hasMusic },
+        { min: 70, max: 85, label: "กระชับไวสไตล์ TikTok", desc: "ตัดช่วงเงียบชิด เดินเรื่องเร็วแต่ไม่ตัดกลางประโยค", recommended: false },
+        { min: 90, max: 100, label: "เร็วสุดโต่ง", desc: "ตัดชิดที่สุดและเร่งจังหวะเบา ๆ สายป้ายยาไวรัลเร็วมาก", recommended: false },
+      ],
+    },
+  };
+}
+
+/** the script schema offers picture / overlay fields only when the user attached them */
+const scriptSchema = (body: { userPictures?: unknown[]; userOverlays?: unknown[] }) =>
+  editScriptSchemaFor({
+    pictures: Array.isArray(body.userPictures) && body.userPictures.length > 0,
+    overlays: Array.isArray(body.userOverlays) && body.userOverlays.length > 0,
+  });
 
 /** one picture as the browser sends it: already scaled down, base64 without the data: prefix */
 type PictureIn = { id: string; name?: string; width?: number; height?: number; data: string; mimeType: string };
@@ -293,28 +331,52 @@ const stages = {
 
   /** LLM2 assess + LLM_tool question designer */
   clarify: async (b, { run, personal }) => {
-    const body = b as { prompt: string; brief: unknown; understanding: unknown; styleReference?: unknown; askIllustrations?: boolean; aiImages?: boolean; imageProvider?: string };
+    const body = b as {
+      prompt: string;
+      brief: unknown;
+      understanding: unknown;
+      styleReference?: unknown;
+      askIllustrations?: boolean;
+      aiImages?: boolean;
+      imageProvider?: string;
+      userPictures?: unknown[];
+      userOverlays?: unknown[];
+    };
     const ctx = await personal(body);
     const assessed = await run<PlannerAssessment>({ stage: "assess", system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
     // brief mode: always ask about illustrations (a reference clip answers this itself)
     const extra = body.askIllustrations && !body.styleReference ? illustrationQuestions(body.prompt, !!body.aiImages, body.imageProvider ?? "gemini") : [];
+    const hasMedia = (Array.isArray(body.userPictures) && body.userPictures.length > 0) || (Array.isArray(body.userOverlays) && body.userOverlays.length > 0);
     if (!assessed.data.needs?.length) {
+      const qs = !body.styleReference && extra.length ? [defaultPacingQuestion(body.understanding), ...extra] : extra;
       return {
         assessment: assessed.data,
-        clarify: { intro: extra.length ? "ขอถามเรื่องภาพประกอบอีกนิดก่อนตัด" : "", questions: extra },
+        clarify: { intro: qs.length ? "ปรับแต่งเพิ่มเติมอีกนิดก่อนเริ่มตัดได้เลย" : "", questions: qs },
         models: { assess: assessed.model },
       };
     }
     const designed = await run<ClarifyPayload>({
       stage: "clarify",
       system: CLARIFY_SYSTEM,
-      input: clarifyInput({ prompt: body.prompt, assessment: assessed.data, brief: body.brief, ...ctx }),
+      input: clarifyInput({
+        prompt: body.prompt,
+        assessment: assessed.data,
+        brief: body.brief,
+        userPictures: body.userPictures,
+        userOverlays: body.userOverlays,
+        ...ctx,
+      }),
       schema: CLARIFY_SCHEMA,
     });
-    const questions = (designed.data.questions ?? [])
+    const maxDesigned = hasMedia ? 6 : extra.length ? 4 : 5;
+    let questions = (designed.data.questions ?? [])
       .map(normalizeQuestion)
       .filter((q): q is ClarifyQuestion => !!q && q.topic !== "illustrations")
-      .slice(0, extra.length ? 3 : 5);
+      .slice(0, maxDesigned);
+    // Always guarantee a pacing tightness slider in brief mode so users can choose natural flow vs tight cuts
+    if (!body.styleReference && !questions.some((q) => q.topic === "pacing" || q.id === "q_pacing")) {
+      questions = [defaultPacingQuestion(body.understanding), ...questions];
+    }
     return {
       assessment: assessed.data,
       clarify: { intro: designed.data.intro, questions: [...questions, ...extra] },
@@ -324,21 +386,50 @@ const stages = {
 
   /** LLM_tool #2 — answers → UserPreferences */
   synthesize: async (b, { run }) => {
-    const body = b as { prompt: string; clarify: unknown; answers: ClarifyAnswers; extraNote?: string; videoSummary?: string };
+    const body = b as {
+      prompt: string;
+      clarify: unknown;
+      answers: ClarifyAnswers;
+      customAnswers?: Record<string, string>;
+      extraNote?: string;
+      videoSummary?: string;
+      userPictures?: unknown[];
+      userOverlays?: unknown[];
+    };
     const { data, model } = await run<UserPreferences>({ stage: "synthesize", system: SYNTHESIZE_SYSTEM, input: synthesizeInput(body), schema: SYNTHESIZE_SCHEMA });
     return { preferences: data, model };
   },
 
   /** LLM2 — EditScript draft */
   plan: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; project: unknown; preferences?: unknown; request?: string; styleReference?: unknown; imageOptions?: { aiImages?: boolean }; userPictures?: unknown[] };
+    const body = b as {
+      brief: unknown;
+      understanding: unknown;
+      project: unknown;
+      preferences?: unknown;
+      request?: string;
+      styleReference?: unknown;
+      imageOptions?: { aiImages?: boolean };
+      userPictures?: unknown[];
+      userOverlays?: unknown[];
+    };
     const { data, model } = await run<EditScript>({ stage: "plan", system: PLAN_SYSTEM, input: planInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
 
   /** LLM3 — QA'd EditScript */
   review: async (b, { run, personal }) => {
-    const body = b as { brief: unknown; understanding: unknown; script: unknown; preferences?: unknown; errors?: string[]; styleReference?: unknown; imageOptions?: { aiImages?: boolean }; userPictures?: unknown[] };
+    const body = b as {
+      brief: unknown;
+      understanding: unknown;
+      script: unknown;
+      preferences?: unknown;
+      errors?: string[];
+      styleReference?: unknown;
+      imageOptions?: { aiImages?: boolean };
+      userPictures?: unknown[];
+      userOverlays?: unknown[];
+    };
     const { data, model } = await run<EditScript>({ stage: "review", system: REVIEW_SYSTEM, input: reviewInput({ ...body, ...(await personal(body)) }), schema: scriptSchema(body) });
     return { script: data, model };
   },
@@ -465,6 +556,49 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
       return { id: p.id, read: !!r, ...info };
     });
     return { pictures, model };
+  },
+
+  /**
+   * Watches one secondary overlay video clip (B-roll / PiP, capped at first 60s at 1 fps low res)
+   * and returns what it shows, its best visual span, and how/when it could be placed.
+   */
+  overlays: async (body, { run }) => {
+    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; width?: number; height?: number; about?: string };
+    if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปฟุตเทจรอง", 400);
+    const dur = Math.max(0.5, Number.isFinite(b.duration) ? b.duration : 10);
+    const end = dur > 60 ? 60 : undefined;
+    const { data, model } = await run<Partial<Omit<OverlayClipInfo, "orientation">>>({
+      stage: "overlays",
+      system: OVERLAY_ANALYZE_SYSTEM,
+      input: [
+        {
+          type: "user_input",
+          content: [
+            videoPart(b.file, { start: end ? 0 : undefined, end, fps: 1, resolution: "low" }),
+            { type: "text", text: overlayAnalyzeInput({ name: b.name || "clip", duration: dur, width: b.width, height: b.height, about: b.about }) },
+          ],
+        },
+      ],
+      schema: OVERLAY_SCHEMA,
+    });
+    const w = b.width && b.width > 0 ? b.width : 1,
+      h = b.height && b.height > 0 ? b.height : 1;
+    const bestStart = typeof data.bestStart === "number" && Number.isFinite(data.bestStart) ? Math.max(0, Math.min(dur - 0.5, data.bestStart)) : 0;
+    const rawEnd = typeof data.bestEnd === "number" && Number.isFinite(data.bestEnd) ? data.bestEnd : bestStart + 4;
+    const bestEnd = Math.max(bestStart + 0.5, Math.min(dur, rawEnd));
+    const suggestedPlacement: OverlayLayout = (OVERLAY_LAYOUTS as readonly string[]).includes(data.suggestedPlacement ?? "")
+      ? (data.suggestedPlacement as OverlayLayout)
+      : "pip";
+    const overlay: OverlayClipInfo = {
+      description: oneLine(data.description, 60) || oneLine(b.name, 60) || "คลิปเสริม",
+      shows: oneLine(data.shows, 300),
+      bestStart: Math.round(bestStart * 10) / 10,
+      bestEnd: Math.round(bestEnd * 10) / 10,
+      orientation: w / h > 1.15 ? "landscape" : h / w > 1.15 ? "portrait" : "square",
+      suggestedPlacement,
+      suggestedMoment: oneLine(data.suggestedMoment, 120),
+    };
+    return { overlay, model };
   },
 
   /** prompt → template skeleton (no footage needed) */

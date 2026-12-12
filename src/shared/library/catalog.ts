@@ -48,21 +48,30 @@ export const SFX_LIBRARY: LibraryItem[] = SFX_CATALOG_JSON.map((m) => ({
   meta: m,
 }));
 
-/** Backward-compatible aliases so legacy plans or saved local projects resolve cleanly to real Pixabay SFX. */
+/** Backward-compatible & hallucination-safe aliases so SFX ops always resolve to real Pixabay audio. */
 const SFX_ALIASES: Record<string, string> = {
   pop: "pop-clean",
+  "pop-bubble": "pop-cute-2",
   bubble: "pop-cute-2",
   ding: "ding-crisp",
   sparkle: "tiktok-sparkle-chime",
+  chime: "tiktok-sparkle-chime",
   boom: "tiktok-boom-bling",
+  "tiktok-boom-sparkle": "tiktok-boom-bling",
   click: "click-ui",
   cash: "bell-clear",
+  "cash-register": "bell-clear",
   shutter: "camera-flash",
   whoosh: "whoosh-snap",
+  swoosh: "swoosh-smooth",
   "swoosh-up": "swoosh-smooth",
   riser: "zoom-whoosh",
   buzz: "shock-sting",
   scratch: "glitch-digital",
+  "vinyl-scratch": "glitch-digital",
+  "boing-funny": "point-bloop",
+  "comic-bonk": "punch-hit",
+  "bruh-fail": "bass-drop",
   tung: "punch-hit",
   heartbeat: "bass-drop",
 };

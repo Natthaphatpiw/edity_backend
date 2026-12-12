@@ -23,8 +23,8 @@ import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/fil
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage } from "../ai/images";
-import { picturesTypical } from "../ai/pictures-cost";
-import { MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
+import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
+import { MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
 
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
@@ -81,8 +81,15 @@ const routes = new Hono<Env>()
       // something (src/lib/ai/plan-check.ts in the web app); "always": every plan is reviewed
       review: process.env.AI_REVIEW?.split("#")[0].trim() === "auto" ? "auto" : "always",
       // for "about N credits" hints and the sign-up offer (no account needed to read them)
-      // typical.pictures: what the user's own pictures add to an edit (credits = base + each × pictures)
-      credits: { signupBonus: SIGNUP_BONUS, typical: { ...typicalCredits(), pictures: picturesTypical(MAX_USER_PICTURES) } },
+      // typical.pictures / typical.overlays: what user pictures / secondary video clips add (credits = base + each × count)
+      credits: {
+        signupBonus: SIGNUP_BONUS,
+        typical: {
+          ...typicalCredits(),
+          pictures: picturesTypical(MAX_USER_PICTURES),
+          overlays: overlaysTypical(MAX_USER_OVERLAYS),
+        },
+      },
     }),
   )
 

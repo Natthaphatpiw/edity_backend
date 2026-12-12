@@ -407,12 +407,18 @@ export async function searchImage(o: { query: string; look: ImageLook; onUse?: O
   const query = asked ? await englishQuery(asked, o.onUse) : "";
   if (!query) throw new AIError("บอกก่อนว่าจะหาภาพอะไร", 400);
   const look: ImageLook = o.look in IMAGE_LOOKS ? o.look : "realistic";
-  // long queries ("black leather luxury box") often match nothing: retry with shorter phrases
+  // Descriptive multi-word queries (e.g. "man white linen shirt") can miss strict matches: try progressive simplifications
   const words = tokens(query);
-  const tries = [query, words.slice(0, 2).join(" "), words.slice(-2).join(" "), words[words.length - 1]].filter(
-    (q, i, a) => q && a.indexOf(q) === i,
-  );
-  for (const q of tries.slice(0, 3)) {
+  const tries = [
+    query,
+    words.slice(0, 3).join(" "),
+    words.length >= 2 ? `${words[0]} ${words[words.length - 1]}` : "",
+    words.slice(0, 2).join(" "),
+    words.slice(-2).join(" "),
+    words[words.length - 1],
+    words[0],
+  ].filter((q, i, a) => q && a.indexOf(q) === i);
+  for (const q of tries.slice(0, 5)) {
     const found = await searchOnce(q, look);
     if (found) return { ...found, credit: { ...found.credit, query: asked, look } };
   }
@@ -422,11 +428,12 @@ export async function searchImage(o: { query: string; look: ImageLook; onUse?: O
 async function searchOnce(query: string, look: ImageLook): Promise<ImageResult | null> {
   const hits = await openverseHits(query, look).catch(() => []);
   // every word matched on Openverse → take it; otherwise Wikimedia's title search is usually closer
-  const full = hits.filter((h) => h.score >= 0.95);
+  const full = hits.filter((h) => h.score >= 0.9);
   return (
     (full.length ? await openverseTake(query, full) : null) ??
     (await wikimedia(query, look).catch(() => null)) ??
-    // last resort, but never "Strawberry Moon" for a strawberry: no picture beats a wrong one
-    (await openverseTake(query, hits.filter((h) => h.score >= 0.5 && h.about)))
+    // prefer results whose title/tags are clearly about the subject, then clean partial matches (never diagrams/maps)
+    (await openverseTake(query, hits.filter((h) => h.score >= 0.45 && h.about))) ??
+    (await openverseTake(query, hits.filter((h) => h.score >= 0.4 && !ODD.test(h.hit.title ?? ""))))
   );
 }

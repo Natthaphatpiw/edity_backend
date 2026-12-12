@@ -35,6 +35,8 @@ export const STAGES = {
   // model reads them as well as the analyze model does at a sixth of the price (docs/AI.md), so it is
   // the default here even when GEMINI_MODEL names a larger one.
   pictures: { model: process.env.GEMINI_MODEL_PICTURES?.split("#")[0].trim() || "gemini-3.5-flash-lite", thinking: "low" as Thinking, budgetMs: 90_000 },
+  // the user's own secondary overlay videos (B-roll / PiP) → what each clip shows + best span
+  overlays: { model: process.env.GEMINI_MODEL_OVERLAYS?.split("#")[0].trim() || "gemini-3.5-flash-lite", thinking: "low" as Thinking, budgetMs: 120_000 },
   // employer's brief → the creators that fit it (reads profiles, no footage)
   match: { model: envModel("GEMINI_MODEL_MATCH", "GEMINI_MODEL_CLARIFY", "GEMINI_MODEL"), thinking: "low" as Thinking, budgetMs: 50_000 },
 };

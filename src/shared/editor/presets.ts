@@ -139,7 +139,7 @@ export const TEXT_PRESETS: Record<string, { label: string; role: "title" | "capt
   "badge-note": {
     label: "ป้ายโน้ต / แท็กเอียง",
     role: "label",
-    desc: "ป้ายแคปซูลเล็ก ใช้ขึ้นโน้ตกลิ่น ('🌹 กุหลาบ · 🍓 ราสป์เบอร์รี') หรือแท็กแซว ('แบบโนสปอน', 'พูดผิดๆ 🙏🏻')",
+    desc: "ป้ายแคปซูลเล็ก ใช้ขึ้นโน้ตกลิ่น ('กุหลาบ · ราสป์เบอร์รี') หรือแท็กแซว ('แบบโนสปอน!!', 'พูดผิดๆ >,<')",
     style: { ...BASE_TEXT, font: "prompt", size: 42, weight: 600, color: "#ffffff", strokeWidth: 0, background: "rgba(20,20,24,0.72)", backgroundPadding: 14, backgroundRadius: 24, shadow: true },
   },
   "price-tag": {
@@ -168,22 +168,40 @@ export const ANIMATION_LABELS: Record<string, string> = {
   none: "ไม่มี",
   fade: "เฟด",
   pop: "ป๊อป",
+  elastic: "ยืดหยุ่นเด้ง",
+  "scale-bounce": "ขยายเด้งใหญ่",
+  bounce: "เด้งสปริง",
+  stamp: "ปั๊มกระแทก",
   "letter-pop": "เด้งทีละตัว",
+  "word-pop": "เด้งทีละคำ",
+  wave: "คลื่นทีละตัว",
+  typewriter: "พิมพ์ทีละตัว",
   "tracking-in": "บีบช่องไฟหรู",
+  "rise-blur": "ลอยชัดขึ้น",
+  "blur-in": "ชัดขึ้นจากเบลอ",
   "slide-up": "สไลด์ขึ้น",
   "slide-down": "สไลด์ลง",
   "slide-left": "สไลด์ซ้าย",
   "slide-right": "สไลด์ขวา",
   "zoom-in": "ซูมเข้า",
   "zoom-out": "ซูมออก",
-  typewriter: "พิมพ์ทีละตัว",
-  bounce: "เด้ง",
-  wipe: "ปาด",
-  "word-pop": "เด้งทีละคำ",
+  wipe: "ปาดเข้า",
+  "split-in": "แยกกลางเข้า",
+  "flip-in": "พลิกขึ้น",
   swing: "แกว่งเข้า",
   drop: "ตกลงมา",
-  "blur-in": "ชัดขึ้นจากเบลอ",
+  "glitch-in": "กลิตช์เข้า",
+  "shake-in": "สั่นกระตุกเข้า",
 };
+
+/** Grouped animation categories for the Editor Inspector UI */
+export const ANIMATION_GROUPS: { id: string; label: string; items: string[] }[] = [
+  { id: "basic", label: "เรียบง่าย", items: ["none", "fade", "rise-blur", "blur-in", "tracking-in"] },
+  { id: "kinetic", label: "ทีละตัว / ทีละคำ", items: ["letter-pop", "word-pop", "wave", "typewriter"] },
+  { id: "bouncy", label: "เด้งสนุก / ป้ายยา", items: ["pop", "elastic", "scale-bounce", "bounce", "swing", "drop"] },
+  { id: "slide", label: "สไลด์ / เปิดม่าน", items: ["slide-up", "slide-down", "slide-left", "slide-right", "wipe", "split-in", "flip-in"] },
+  { id: "impact", label: "แรง / กระแทก", items: ["stamp", "zoom-in", "zoom-out", "glitch-in", "shake-in"] },
+];
 
 /** movement that keeps going while a text / sticker / picture is on screen */
 export const MOTION_LABELS: Record<string, string> = {
@@ -191,7 +209,9 @@ export const MOTION_LABELS: Record<string, string> = {
   float: "ลอยขึ้นลง",
   sway: "โยกซ้ายขวา",
   pulse: "ตุ้บ ๆ",
+  heartbeat: "เต้นเป็นจังหวะ",
   wiggle: "ดุ๊กดิ๊ก",
+  jitter: "สั่นมือวาด",
   spin: "หมุนช้า ๆ",
 };
 
@@ -201,12 +221,15 @@ export const MOTION_DEFAULTS: Record<string, { amount: number; speed: number }> 
   float: { amount: 0.35, speed: 0.55 },
   sway: { amount: 0.35, speed: 0.6 },
   pulse: { amount: 0.3, speed: 1.1 },
+  heartbeat: { amount: 0.35, speed: 1.0 },
   wiggle: { amount: 0.4, speed: 2.2 },
+  jitter: { amount: 0.35, speed: 6.0 },
   spin: { amount: 0.3, speed: 0.12 },
 };
 
 export const FRAME_LABELS: Record<string, string> = {
   none: "ไม่มีกรอบ",
+  rounded: "มุมโค้งมน (PiP)",
   outline: "ขอบขาวไดคัท",
   shadow: "เงานุ่ม",
   torn: "กระดาษฉีก",
