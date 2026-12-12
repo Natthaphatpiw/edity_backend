@@ -15,6 +15,7 @@ import { byKey, CREATORS, save, USERS } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
 import { createCreatorFor } from "../lib/creators";
 import { grantSignupBonus } from "../lib/credits";
+import { isAdmin } from "../lib/admin";
 import { str, toResponse } from "../lib/http";
 import { grantPlanCredits, withPlan } from "../lib/plans";
 import type { CreatorProfile, Role, User } from "../shared/api/types";
@@ -40,6 +41,8 @@ export const auth = new Hono<Env>()
         });
       }
       const user = withPlan(await byKey(sql, USERS, me.id))!;
+      // only an admin is told so (the web app shows the admin console link)
+      if (await isAdmin(user.id)) user.isAdmin = true;
       const creator = await byKey(sql, CREATORS, user.creatorId);
       return c.json({ user, creator, ...(bonus ? { welcomeCredits: user.credits } : {}) });
     } catch (e) {

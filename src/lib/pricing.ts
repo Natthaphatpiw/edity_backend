@@ -52,6 +52,17 @@ const num = (name: string, fallback: number, min = 0) => {
   return process.env[name] !== undefined && process.env[name] !== "" && Number.isFinite(n) && n >= min ? n : fallback;
 };
 
+/** the price tables as the server runs them (built-in prices plus AI_PRICES_JSON), for the admin console */
+export function priceTables() {
+  return {
+    text: Object.entries(PRICES).map(([model, p]) => ({ model, ...p })),
+    image: Object.entries(IMAGE_PRICES).map(([model, usd]) => ({ model, usd })),
+  };
+}
+
+/** baht per US dollar, only for showing costs in baht in the admin console (USD_THB, default 34) */
+export const USD_THB = num("USD_THB", 34, 0.0001);
+
 /** credits taken per USD of real cost */
 export const CREDITS_PER_USD = num("CREDITS_PER_USD", 85, 0.0001);
 /** credits a new account gets once its email is verified */

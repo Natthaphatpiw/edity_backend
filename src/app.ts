@@ -23,6 +23,8 @@ import { files } from "./routes/files";
 import { hub } from "./routes/hub";
 import { employer } from "./routes/employer";
 import { uploads } from "./routes/uploads";
+import { events } from "./routes/events";
+import { admin } from "./routes/admin";
 
 /** whether the sign-in and credit tables exist (GET /health) */
 const tablesReady = () =>
@@ -97,6 +99,8 @@ export const app = new Hono<Env>()
   .route("/v1/employer", employer)
   .route("/v1/uploads", uploads)
   .route("/v1/files", files)
+  .route("/v1/events", events)
+  .route("/v1/admin", admin)
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))
   .onError((e, c) => {
     console.error("[api] unhandled", e);
