@@ -400,6 +400,8 @@ export interface Project {
   assets: MediaAsset[];
   /** named points on the ruler (optional: older saved projects have none) */
   markers?: Marker[];
+  /** the template this project was started from: an export of it counts for the template's maker */
+  templateId?: string;
 }
 
 export const ASPECT_SIZES: Record<AspectRatio, { w: number; h: number; label: string }> = {

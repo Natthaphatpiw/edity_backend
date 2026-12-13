@@ -6,18 +6,29 @@
  * the conversion both ways (timestamps → ISO strings, NULL → missing, JSON columns wrapped).
  */
 import type {
+  Campaign,
+  CampaignMember,
   CreatorProfile,
   CreatorVideo,
+  DealInvite,
   EmployerProfile,
   JobPost,
+  MediaInquiry,
   Order,
+  PaymentKind,
+  PaymentStatus,
+  Payout,
   PlannerItem,
   Proposal,
   Review,
+  ReviewComment,
+  ReviewLink,
   Service,
   Sound,
+  StylePack,
   StyleProfile,
   Template,
+  UgcPackOrder,
   User,
 } from "../shared/api/types";
 import { sql, type Q } from "./sql";
@@ -51,6 +62,7 @@ export const USERS = table<User>("users", [
   // as stored; lib/plans.ts turns a plan past its end date into "free"
   ["plan", "plan", "text"],
   ["planUntil", "plan_until", "ts"],
+  ["referralCode", "referral_code", "text"],
 ]);
 
 export type StyleRow = StyleProfile & { userId: string };
@@ -61,6 +73,7 @@ export const STYLES = table<StyleRow>("style_profiles", [
   ["sourceName", "source_name", "text"],
   ["dna", "dna", "json"],
   ["isDefault", "is_default", "bool"],
+  ["packId", "pack_id", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 
@@ -103,10 +116,13 @@ export const TEMPLATES = table<Template>("templates", [
   ["saves", "saves", "int"],
   ["source", "source", "text"],
   ["status", "status", "text"],
+  ["proUses", "pro_uses", "int"],
+  ["creditPrice", "credit_price", "int"],
   ["createdAt", "created_at", "ts"],
 ]);
 
-export const CREATORS = table<CreatorProfile>("creators", [
+export type CreatorRow = CreatorProfile & { boostUntil?: string };
+export const CREATORS = table<CreatorRow>("creators", [
   ["id", "id", "text"],
   ["userId", "user_id", "text"],
   ["handle", "handle", "text"],
@@ -134,6 +150,8 @@ export const CREATORS = table<CreatorProfile>("creators", [
   ["rateFrom", "rate_from", "int"],
   ["availability", "availability", "text"],
   ["audience", "audience", "json"],
+  ["mediaKit", "media_kit", "json"],
+  ["boostUntil", "boost_until", "ts"],
 ]);
 // creators.contact (LINE, phone, email) is private and has no place in CreatorProfile:
 // routes/hub.ts reads and writes it by name
@@ -188,6 +206,15 @@ export const JOBS = table<JobPost>("jobs", [
   ["creatorsWanted", "creators_wanted", "int"],
   ["usageRights", "usage_rights", "text"],
   ["sendsProduct", "sends_product", "bool"],
+  ["goal", "goal", "text"],
+  ["smartBrief", "smart_brief", "json"],
+  ["evergreen", "evergreen", "bool"],
+  ["threeHooks", "three_hooks", "bool"],
+  ["sparkAdsDays", "spark_ads_days", "int"],
+  ["editableHandoff", "editable_handoff", "bool"],
+  ["agreementText", "agreement_text", "text"],
+  ["featuredUntil", "featured_until", "ts"],
+  ["campaignId", "campaign_id", "text"],
 ]);
 
 export const PROPOSALS = table<Proposal>("proposals", [
@@ -226,6 +253,24 @@ export const ORDERS = table<Order>("orders", [
   ["messages", "messages", "json"],
   ["review", "review", "json"],
   ["contactUnlocked", "contact_unlocked", "bool"],
+  ["isByoc", "is_byoc", "bool"],
+  ["editableHandoff", "editable_handoff", "bool"],
+  ["editableProject", "editable_project", "json"],
+  ["sparkAdsDays", "spark_ads_days", "int"],
+  ["sparkCode", "spark_code", "text"],
+  ["reviewToken", "review_token", "text"],
+  ["trackingNo", "tracking_no", "text"],
+  ["carrier", "carrier", "text"],
+  ["productReceivedAt", "product_received_at", "ts"],
+  ["sendsProduct", "sends_product", "bool"],
+  ["dueAt", "due_at", "ts"],
+  ["termsText", "terms_text", "text"],
+  ["buyerAgreedAt", "buyer_agreed_at", "ts"],
+  ["creatorAgreedAt", "creator_agreed_at", "ts"],
+  ["paymentId", "payment_id", "text"],
+  ["needsPost", "needs_post", "bool"],
+  ["taxInvoiceNo", "tax_invoice_no", "text"],
+  ["campaignId", "campaign_id", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 
@@ -241,6 +286,10 @@ export const VIDEOS = table<VideoRow>("creator_videos", [
   ["width", "width", "int"],
   ["height", "height", "int"],
   ["source", "source", "text"],
+  ["projectJson", "project_json", "json"],
+  ["aspectRatio", "aspect_ratio", "text"],
+  ["parentVideoId", "parent_video_id", "text"],
+  ["variantLabel", "variant_label", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 
@@ -263,6 +312,18 @@ export const PLANNER = table<PlannerRow>("planner_items", [
   ["draftUrl", "draft_url", "text"],
   ["postUrl", "post_url", "text"],
   ["views", "views", "int"],
+  ["crmStage", "crm_stage", "text"],
+  ["scriptData", "script_data", "json"],
+  ["gmv", "gmv", "int"],
+  ["whtPct", "wht_pct", "int"],
+  ["taxDocUrl", "tax_doc_url", "text"],
+  ["taxYear", "tax_year", "int"],
+  ["invoiceNo", "invoice_no", "text"],
+  ["postedAt", "posted_at", "ts"],
+  ["paidAt", "paid_at", "ts"],
+  ["clientContact", "client_contact", "text"],
+  ["clientTaxId", "client_tax_id", "text"],
+  ["clientAddress", "client_address", "text"],
   ["createdAt", "created_at", "ts"],
   ["updatedAt", "updated_at", "ts"],
 ]);
@@ -284,6 +345,215 @@ export const EMPLOYERS = table<EmployerRow>("employers", [
   ["contactName", "contact_name", "text"],
   ["contactLine", "contact_line", "text"],
   ["contactPhone", "contact_phone", "text"],
+  ["plan", "plan", "text"],
+  ["planUntil", "plan_until", "ts"],
+  ["taxId", "tax_id", "text"],
+  ["taxAddress", "tax_address", "text"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+/** what is stored; routes/review.ts decides who sees which part */
+export type ReviewLinkRow = Omit<ReviewLink, "watermarked" | "hideBranding" | "commentCount" | "openCount"> & { ownerId: string; videoUrl: string; previewUrl?: string; passwordHash?: string; openCount: number };
+export const REVIEW_LINKS = table<ReviewLinkRow>("review_links", [
+  ["id", "id", "text"],
+  ["token", "token", "text"],
+  ["ownerId", "owner_id", "text"],
+  ["videoId", "video_id", "text"],
+  ["videoUrl", "video_url", "text"],
+  ["previewUrl", "preview_url", "text"],
+  ["title", "title", "text"],
+  ["accessMode", "access_mode", "text"],
+  ["passwordHash", "password_hash", "text"],
+  ["allowedEmails", "allowed_emails", "json"],
+  ["expiresAt", "expires_at", "ts"],
+  ["orderId", "order_id", "text"],
+  ["round", "round", "int"],
+  ["approvedAt", "approved_at", "ts"],
+  ["approvedBy", "approved_by", "text"],
+  ["changesRequestedAt", "changes_requested_at", "ts"],
+  ["released", "allow_download", "bool"],
+  ["openCount", "open_count", "int"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export const REVIEW_COMMENTS = table<ReviewComment>("review_comments", [
+  ["id", "id", "text"],
+  ["reviewId", "review_id", "text"],
+  ["timeSec", "time_sec", "num"],
+  ["authorName", "author_name", "text"],
+  ["authorEmail", "author_email", "text"],
+  ["authorRole", "author_role", "text"],
+  ["tag", "tag", "text"],
+  ["text", "text", "text"],
+  ["round", "round", "int"],
+  ["resolved", "resolved", "bool"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export const MEDIA_INQUIRIES = table<MediaInquiry>("media_inquiries", [
+  ["id", "id", "text"],
+  ["creatorId", "creator_id", "text"],
+  ["brandName", "brand_name", "text"],
+  ["contact", "contact", "text"],
+  ["budget", "budget", "int"],
+  ["message", "message", "text"],
+  ["status", "status", "text"],
+  ["plannerItemId", "planner_item_id", "text"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export const CAMPAIGNS = table<Campaign>("campaigns", [
+  ["id", "id", "text"],
+  ["employerUserId", "employer_user_id", "text"],
+  ["title", "title", "text"],
+  ["goal", "goal", "text"],
+  ["productName", "product_name", "text"],
+  ["category", "category", "text"],
+  ["platforms", "platforms", "json"],
+  ["brief", "brief", "json"],
+  ["budgetPerCreator", "budget_per_creator", "int"],
+  ["creatorsWanted", "creators_wanted", "int"],
+  ["evergreen", "evergreen", "bool"],
+  ["threeHooks", "three_hooks", "bool"],
+  ["sparkAdsDays", "spark_ads_days", "int"],
+  ["editableHandoff", "editable_handoff", "bool"],
+  ["sendsProduct", "sends_product", "bool"],
+  ["agreementText", "agreement_text", "text"],
+  ["brandName", "brand_name", "text"],
+  ["days", "days", "int"],
+  ["jobId", "job_id", "text"],
+  ["packOrderId", "pack_order_id", "text"],
+  ["status", "status", "text"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export const CAMPAIGN_MEMBERS = table<CampaignMember>("campaign_members", [
+  ["id", "id", "text"],
+  ["campaignId", "campaign_id", "text"],
+  ["creatorId", "creator_id", "text"],
+  ["status", "status", "text"],
+  ["price", "price", "int"],
+  ["message", "message", "text"],
+  ["orderId", "order_id", "text"],
+  ["note", "note", "text"],
+  ["createdAt", "created_at", "ts"],
+  ["updatedAt", "updated_at", "ts"],
+]);
+
+export type DealInviteRow = Omit<DealInvite, "creator"> & { creatorId: string };
+export const DEAL_INVITES = table<DealInviteRow>("deal_invites", [
+  ["id", "id", "text"],
+  ["token", "token", "text"],
+  ["creatorId", "creator_id", "text"],
+  ["title", "title", "text"],
+  ["clientName", "client_name", "text"],
+  ["price", "price", "int"],
+  ["days", "days", "int"],
+  ["revisions", "revisions", "int"],
+  ["deliverables", "deliverables", "json"],
+  ["note", "note", "text"],
+  ["sparkAdsDays", "spark_ads_days", "int"],
+  ["editableHandoff", "editable_handoff", "bool"],
+  ["sendsProduct", "sends_product", "bool"],
+  ["termsText", "terms_text", "text"],
+  ["status", "status", "text"],
+  ["orderId", "order_id", "text"],
+  ["expiresAt", "expires_at", "ts"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export type PayoutRow = Payout & { userId?: string };
+export const PAYOUTS = table<PayoutRow>("payouts", [
+  ["id", "id", "text"],
+  ["userId", "user_id", "text"],
+  ["source", "source", "text"],
+  ["ref", "ref", "text"],
+  ["label", "label", "text"],
+  ["grossThb", "gross_thb", "int"],
+  ["feeThb", "fee_thb", "int"],
+  ["netThb", "net_thb", "int"],
+  ["whtThb", "wht_thb", "int"],
+  ["status", "status", "text"],
+  ["transferRef", "transfer_ref", "text"],
+  ["createdAt", "created_at", "ts"],
+  ["paidAt", "paid_at", "ts"],
+]);
+
+/** payment_orders as stored; lib/payments.ts turns it into what the buyer or an admin sees */
+export interface PaymentRow {
+  id: string;
+  userId?: string;
+  kind: PaymentKind;
+  itemId: string;
+  label: string;
+  amountThb: number;
+  creditsGrant: number;
+  status: PaymentStatus;
+  provider: "promptpay_slip" | "manual" | "simulated";
+  qrPayload: string;
+  slipRef?: string;
+  slipUrl?: string;
+  slipAt?: string;
+  note: string;
+  /** orders this payment is for */
+  refs: string[];
+  refundThb: number;
+  refundedThb: number;
+  createdAt: string;
+  expiresAt?: string;
+  paidAt?: string;
+}
+export const PAYMENTS = table<PaymentRow>("payment_orders", [
+  ["id", "id", "text"],
+  ["userId", "user_id", "text"],
+  ["kind", "kind", "text"],
+  ["itemId", "item_id", "text"],
+  ["label", "label", "text"],
+  ["amountThb", "amount_thb", "int"],
+  ["creditsGrant", "credits_grant", "int"],
+  ["status", "status", "text"],
+  ["provider", "provider", "text"],
+  ["qrPayload", "qr_payload", "text"],
+  ["slipRef", "slip_ref", "text"],
+  ["slipUrl", "slip_url", "text"],
+  ["slipAt", "slip_at", "ts"],
+  ["note", "note", "text"],
+  ["refs", "refs", "json"],
+  ["refundThb", "refund_thb", "int"],
+  ["refundedThb", "refunded_thb", "int"],
+  ["createdAt", "created_at", "ts"],
+  ["expiresAt", "expires_at", "ts"],
+  ["paidAt", "paid_at", "ts"],
+]);
+
+export type PackRow = UgcPackOrder & { paymentId?: string };
+export const UGC_PACK_ORDERS = table<PackRow>("ugc_pack_orders", [
+  ["id", "id", "text"],
+  ["employerUserId", "employer_user_id", "text"],
+  ["packId", "pack_id", "text"],
+  ["clipsTotal", "clips_total", "int"],
+  ["clipsUsed", "clips_used", "int"],
+  ["priceThb", "price_thb", "int"],
+  ["status", "status", "text"],
+  ["campaignId", "campaign_id", "text"],
+  ["paymentId", "payment_order_id", "text"],
+  ["createdAt", "created_at", "ts"],
+]);
+
+export const STYLE_PACKS = table<StylePack>("style_packs", [
+  ["id", "id", "text"],
+  ["authorId", "author_id", "text"],
+  ["authorName", "author_name", "text"],
+  ["authorHandle", "author_handle", "text"],
+  ["title", "title", "text"],
+  ["description", "description", "text"],
+  ["category", "category", "text"],
+  ["price", "price", "int"],
+  ["dna", "dna", "json"],
+  ["sampleBefore", "sample_before", "text"],
+  ["sampleAfter", "sample_after", "text"],
+  ["sales", "sales", "int"],
+  ["status", "status", "text"],
   ["createdAt", "created_at", "ts"],
 ]);
 
@@ -336,13 +606,18 @@ export async function byKey<T>(q: Q, t: Table<T>, key: string | undefined | null
   return rows[0] ? fromRow(t, rows[0]) : undefined;
 }
 
+/**
+ * Adds `obj` as a new row. Fields it does not have are left out, so the column's own default
+ * applies: an explicit NULL would break every `not null default …` column. Returns the row as it
+ * was stored, defaults included: change and save() that one, not `obj`.
+ */
 export async function insert<T>(q: Q, t: Table<T>, obj: T): Promise<T> {
-  const row = toRow(t, obj);
-  await q`insert into ${q(t.name)} ${q(row)}`;
-  return obj;
+  const row = Object.fromEntries(Object.entries(toRow(t, obj)).filter(([, v]) => v !== null));
+  const [stored] = await q`insert into ${q(t.name)} ${q(row)} returning *`;
+  return fromRow(t, stored);
 }
 
-/** writes every column of `obj` back to its row */
+/** writes every column of `obj` back to its row; `obj` must have been read from it (missing = NULL) */
 export async function save<T>(q: Q, t: Table<T>, obj: T): Promise<T> {
   const row = toRow(t, obj);
   const key = row[t.key];

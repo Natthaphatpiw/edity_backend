@@ -9,6 +9,7 @@
  *   PATCH /users/:id               { status?, plan?, planDays?, paidThb? }
  *   GET   /actions                 what admins changed, newest first
  *   GET   /settings                the pricing knobs as the server runs them
+ *   /money/*                       slips, payouts, refunds, disputes, royalties (routes/admin-money.ts)
  *
  * Days are Bangkok days. Cost is the real list price of the AI calls written to credit_ledger
  * (trial accounts included, failed calls not: a failed call is never written). Every change an

@@ -1,10 +1,13 @@
 /**
  * The revenue model for the admin console: the pricing knobs as the server runs them, the money
- * admins recorded, and what finished clips really cost next to the estimate the prices rest on.
+ * that came in, and what finished clips really cost next to the estimate the prices rest on.
  *
- * There is no payment provider yet. A payment is a number an admin types when adding credits or
- * giving Pro; it is kept in admin_actions.detail.thb (baht, negative = given back) and that is
- * the only record of income. Days are Bangkok days, like the rest of the console.
+ * Income comes from three places that never overlap:
+ * - payment_orders: credits, plans and promoted posts paid in the app (less what was given back)
+ * - payouts: Edity's part of finished marketplace work and style packs
+ * - admin_actions.detail.thb: money an admin typed in when adding credits or giving Pro by hand
+ * Money held for work that is not finished is not income; it is shown as `heldThb`.
+ * Days are Bangkok days, like the rest of the console.
  */
 import { sql } from "../db/sql";
 import type { AITier } from "../shared/ai/contracts";
@@ -46,17 +49,43 @@ export function pricingModel(): AdminPricing {
 /** admin_actions rows that carry money */
 const paid = () => sql`action in ('credits', 'plan') and detail ? 'thb' and (detail->>'thb')::numeric <> 0`;
 
+/** one line per sale: when, what, how much (baht), for whom */
+const sales = () => sql`(
+  select id::text as id, created_at as at, action as kind, case when action = 'plan' then 'pro-plan' else coalesce(detail->>'pack', 'custom') end as item,
+         (detail->>'thb')::numeric as thb, case when action = 'credits' then (detail->>'amount')::numeric end as credits, target_user_id as user_id, admin_id
+  from admin_actions where ${paid()}
+  union all
+  select id, paid_at, case when kind = 'credits' then 'credits' when kind in ('pro_plan', 'employer_pro', 'agency_plan') then 'plan' else 'market' end,
+         case when kind = 'credits' then item_id when kind = 'pro_plan' then 'pro-plan' else kind end,
+         amount_thb - refund_thb, nullif(credits_grant, 0), user_id, reviewed_by
+  from payment_orders
+  where status = 'paid' and provider <> 'simulated' and amount_thb > refund_thb
+    and kind in ('credits', 'pro_plan', 'employer_pro', 'agency_plan', 'job_featured', 'profile_boost')
+  union all
+  select id, created_at, 'market', 'fee-' || source, fee_thb, null, user_id, null
+  from payouts where source in ('order', 'style_pack') and status <> 'void' and fee_thb > 0
+)`;
+
+/** buyers' money for work that is not finished: paid in, not given back, not yet owed to a creator */
+export async function readHeld(): Promise<number> {
+  const [r] = await sql`
+    select (select coalesce(sum(amount_thb - refund_thb), 0) from payment_orders
+            where status = 'paid' and provider <> 'simulated' and kind in ('order', 'campaign', 'ugc_pack'))
+         - (select coalesce(sum(gross_thb), 0) from payouts where source = 'order' and status <> 'void') as thb`;
+  return Math.max(0, n(r.thb));
+}
+
 export async function readIncome(start: Date): Promise<AdminIncome & { allTimeThb: number }> {
   const [r] = await sql`
-    with p as (select created_at, action, target_user_id, (detail->>'thb')::numeric as thb from admin_actions where ${paid()})
-    select coalesce(sum(thb) filter (where created_at >= ${start}), 0) as total,
-           coalesce(sum(thb) filter (where created_at >= ${start} and action = 'credits'), 0) as packs,
-           coalesce(sum(thb) filter (where created_at >= ${start} and action = 'plan'), 0) as plans,
-           count(*) filter (where created_at >= ${start} and thb > 0) as sales,
-           count(distinct target_user_id) filter (where created_at >= ${start} and thb > 0) as payers,
+    select coalesce(sum(thb) filter (where at >= ${start}), 0) as total,
+           coalesce(sum(thb) filter (where at >= ${start} and kind = 'credits'), 0) as packs,
+           coalesce(sum(thb) filter (where at >= ${start} and kind = 'plan'), 0) as plans,
+           coalesce(sum(thb) filter (where at >= ${start} and kind = 'market'), 0) as market,
+           count(*) filter (where at >= ${start} and thb > 0) as sales,
+           count(distinct user_id) filter (where at >= ${start} and thb > 0 and kind <> 'market') as payers,
            coalesce(sum(thb), 0) as all_time
-    from p`;
-  return { totalThb: n(r.total), packThb: n(r.packs), planThb: n(r.plans), sales: n(r.sales), payers: n(r.payers), allTimeThb: n(r.all_time) };
+    from ${sales()} s`;
+  return { totalThb: n(r.total), packThb: n(r.packs), planThb: n(r.plans), marketThb: n(r.market), heldThb: await readHeld(), sales: n(r.sales), payers: n(r.payers), allTimeThb: n(r.all_time) };
 }
 
 async function readClips(start: Date): Promise<Record<AITier, AdminClipCost>> {
@@ -93,15 +122,12 @@ async function readClips(start: Date): Promise<Record<AITier, AdminClipCost>> {
 export async function readRevenue(days: number, start: Date): Promise<AdminRevenue> {
   const income = await readIncome(start);
   const byPack = await sql`
-    select case when action = 'plan' then 'pro-plan' else coalesce(detail->>'pack', 'custom') end as id,
-           count(*) filter (where (detail->>'thb')::numeric > 0) as sales, sum((detail->>'thb')::numeric) as thb,
-           coalesce(sum((detail->>'amount')::numeric) filter (where action = 'credits'), 0) as credits
-    from admin_actions where ${paid()} and created_at >= ${start} group by 1 order by thb desc`;
-  const sales = await sql`
-    select a.*, ad.name as admin_name, t.name as target_name, t.email as target_email
-    from admin_actions a left join users ad on ad.id = a.admin_id left join users t on t.id = a.target_user_id
-    where a.action in ('credits', 'plan') and a.detail ? 'thb' and (a.detail->>'thb')::numeric <> 0 and a.created_at >= ${start}
-    order by a.created_at desc limit 50`;
+    select item as id, count(*) filter (where thb > 0) as sales, sum(thb) as thb, coalesce(sum(credits), 0) as credits
+    from ${sales()} s where at >= ${start} group by 1 order by thb desc`;
+  const latest = await sql`
+    select s.*, ad.name as admin_name, t.name as target_name, t.email as target_email
+    from ${sales()} s left join users ad on ad.id = s.admin_id left join users t on t.id = s.user_id
+    where s.at >= ${start} order by s.at desc limit 50`;
   const [cost] = await sql`
     select coalesce(sum(cost_usd), 0) as usd, coalesce(sum(cost_usd) filter (where free), 0) as free_usd, coalesce(-sum(charged), 0) as charged,
            coalesce(sum(-amount * ${discountSql()} / nullif(100 - ${discountSql()}, 0)) filter (where not free), 0) as discounted
@@ -111,28 +137,25 @@ export async function readRevenue(days: number, start: Date): Promise<AdminReven
            coalesce(sum(charged) filter (where note = 'เครดิตต้อนรับสมาชิกใหม่'), 0) as bonus,
            coalesce(sum(charged) filter (where note = 'เครดิตประจำเดือนของแพ็กเกจ Pro'), 0) as plan
     from credit_ledger where kind = 'grant' and created_at >= ${start}`;
-  const [sold] = await sql`
-    select coalesce(sum((detail->>'amount')::numeric), 0) as credits from admin_actions
-    where action = 'credits' and ${paid()} and created_at >= ${start}`;
+  const [sold] = await sql`select coalesce(sum(credits), 0) as credits from ${sales()} s where kind = 'credits' and at >= ${start}`;
   const [held] = await sql`select coalesce(sum(credits) filter (where credits > 0), 0) as credits from users where not demo and status = 'standard'`;
 
   return {
     days,
     income,
     byPack: byPack.map((r) => ({ id: String(r.id), sales: n(r.sales), thb: n(r.thb), credits: n(r.credits) })),
-    sales: sales.map((r): AdminSale => {
-      const d = r.detail as { thb: number; amount?: number; pack?: string };
-      return {
+    sales: latest.map(
+      (r): AdminSale => ({
         id: String(r.id),
-        at: new Date(r.created_at as string).toISOString(),
-        kind: r.action as AdminSale["kind"],
-        ...(d.pack ? { pack: String(d.pack) } : {}),
-        ...(r.action === "credits" ? { credits: n(d.amount) } : {}),
-        thb: n(d.thb),
-        target: r.target_user_id ? { id: String(r.target_user_id), name: String(r.target_name ?? ""), email: String(r.target_email ?? "") } : null,
+        at: new Date(r.at as string).toISOString(),
+        kind: r.kind as AdminSale["kind"],
+        pack: String(r.item),
+        ...(r.credits !== null ? { credits: n(r.credits) } : {}),
+        thb: n(r.thb),
+        target: r.user_id ? { id: String(r.user_id), name: String(r.target_name ?? ""), email: String(r.target_email ?? "") } : null,
         admin: r.admin_id ? String(r.admin_name ?? "") : null,
-      };
-    }),
+      }),
+    ),
     cost: { totalUsd: n(cost.usd), freeUsd: n(cost.free_usd) },
     credits: {
       charged: n(cost.charged),

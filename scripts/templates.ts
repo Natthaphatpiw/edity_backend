@@ -25,7 +25,8 @@ async function main() {
   for (const [i, t] of rows.entries()) {
     // created now, not on the seed's fixed date, so they lead the "new" order; a second apart,
     // so the feed keeps the order they are written in
-    const row = toRow(TEMPLATES, { ...t, createdAt: new Date(t0 - i * 1000).toISOString() });
+    // only what the seed sets: the counters (uses, pro_uses) and the credit price keep their column defaults or current values
+    const row = Object.fromEntries(Object.entries(toRow(TEMPLATES, { ...t, createdAt: new Date(t0 - i * 1000).toISOString() })).filter(([, v]) => v !== null));
     const done = await sql`insert into templates ${sql(row)} on conflict (id) do nothing returning id`;
     if (done.length) added++;
     else if (sync) {

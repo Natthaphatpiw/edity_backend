@@ -18,7 +18,7 @@ import { AIError, STAGES, gemini, plainRefusal, runJson } from "../ai/gemini";
 import { configuredProviders, normalizeTier, reviewByTier } from "../ai/models";
 import { requireUser, type Env } from "../lib/auth";
 import { HttpError, notFound, toResponse } from "../lib/http";
-import { Meter, allow, charge, runOf } from "../lib/credits";
+import { Meter, allow, charge, nextPreviewAt, runOf, startPreview, tierFor } from "../lib/credits";
 import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
@@ -34,7 +34,8 @@ const direct = (name: StageName) => async (c: Context<Env>) => {
     const runId = runOf(c);
     await allow(user, runId);
     const body = (await c.req.json()) as Record<string, unknown>;
-    const tier = normalizeTier(body.tier);
+    const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
+    body.tier = tier;
     const t0 = Date.now();
     const meter = new Meter();
     const result = await runStage(name, body, {
@@ -101,6 +102,27 @@ const routes = new Hono<Env>()
     });
   })
 
+  /** may this account cut 15 seconds for free now? `{ available, nextAt }` */
+  .get("/preview", async (c) => {
+    try {
+      const u = requireUser(c);
+      const nextAt = await nextPreviewAt(u.id);
+      c.header("cache-control", "no-store");
+      return c.json({ available: !nextAt && u.credits <= 0 && u.status === "standard" && u.emailVerified, nextAt });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  /** opens the free preview for the run in X-Edity-Run */
+  .post("/preview", async (c) => {
+    try {
+      await startPreview(requireUser(c), runOf(c));
+      return c.json({ ok: true });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
   /**
    * The image tool: one picture for one plan op.
    * `{ mode: "search", query, look }` → a free-to-use picture with its credit
@@ -158,7 +180,9 @@ const routes = new Hono<Env>()
       const user = requireUser(c);
       const runId = runOf(c);
       await allow(user, runId);
-      const id = await enqueue(kind as JobKind, parsed.body as Record<string, unknown>, user.id, runId);
+      const body = parsed.body as Record<string, unknown>;
+      if (kind !== "upload") body.tier = await tierFor(user.id, runId, normalizeTier(body.tier));
+      const id = await enqueue(kind as JobKind, body, user.id, runId);
       return c.json({ id, status: "queued" }, 202);
     } catch (e) {
       return toResponse(e);

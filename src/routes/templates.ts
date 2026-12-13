@@ -1,13 +1,16 @@
 /**
- * Template feed (CapCut-style): browse, use, save, buy (mock payment), publish.
+ * Template feed (CapCut-style): browse, use, save, publish. Paid templates open with Pro, or one
+ * at a time with credits. Finishing a clip with one (POST /:id/export) is what royalties count.
  * Covers live in Vercel Blob; the row keeps the URL.
  */
 import { Hono } from "hono";
 import { contains, sql, tx, type Q } from "../db/sql";
-import { byKey, fromRow, fromRows, insert, save, TEMPLATES } from "../db/tables";
+import { byKey, fromRow, fromRows, insert, save, TEMPLATES, USERS } from "../db/tables";
 import { blobPath, blobPathname, blobReady, deleteBlob, putDataUrl } from "../lib/blob";
 import { requireUser, type Env } from "../lib/auth";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { withPlan } from "../lib/plans";
+import { templateOutline } from "../lib/template-view";
 import type { Template, TemplateSort } from "../shared/api/types";
 import { TEMPLATE_CATEGORIES, normalizeTemplateSpec, templateDuration, type TemplateCategory, type TemplateSpec } from "../shared/ai/template-spec";
 import { logMemoryEvent } from "./memory";
@@ -40,20 +43,30 @@ async function storeCover(templateId: string, cover: unknown): Promise<string | 
   }
 }
 
-/** adds `saved` / `owned` for the signed-in user; one query each, reused for a whole list */
+/** adds `saved` / `owned` for the signed-in user; Pro opens every published template. One they have not opened is an outline */
 async function viewer(q: Q, userId?: string) {
-  if (!userId) return (t: Template) => ({ ...t, saved: false, owned: false });
+  if (!userId) return (t: Template) => ({ ...templateOutline(t), saved: false, owned: false });
+  const u = withPlan(await byKey(q, USERS, userId));
+  const isPro = u?.plan === "pro";
   const saved = new Set((await q`select template_id from saved_templates where user_id = ${userId}`).map((r) => r.template_id as string));
   const bought = new Set((await q`select template_id from template_purchases where user_id = ${userId}`).map((r) => r.template_id as string));
-  return (t: Template) => ({ ...t, saved: saved.has(t.id), owned: t.price === 0 || t.author.id === userId || bought.has(t.id) });
+  return (t: Template) => {
+    const owned = isPro || t.price === 0 || t.author.id === userId || bought.has(t.id);
+    return { ...(owned ? t : templateOutline(t)), saved: saved.has(t.id), owned };
+  };
 }
 
 async function owns(q: Q, t: Template, userId?: string) {
   if (!userId) return false;
   if (t.price === 0 || t.author.id === userId) return true;
+  const u = withPlan(await byKey(q, USERS, userId));
+  if (u?.plan === "pro") return true;
   const [p] = await q`select 1 from template_purchases where user_id = ${userId} and template_id = ${t.id}`;
   return !!p;
 }
+
+/** credits to open one paid template: 10 to 15 */
+const unlockPrice = (t: Template) => Math.max(10, Math.min(15, t.creditPrice ?? 12));
 
 export const templates = new Hono<Env>()
   .get("/", async (c) => {
@@ -97,15 +110,17 @@ export const templates = new Hono<Env>()
       const bought = await sql`
         select t.* from template_purchases p join templates t on t.id = p.template_id
         where p.user_id = ${u.id} order by p.created_at desc`;
-      const [{ earnings }] = await sql`
-        select coalesce(sum(p.price), 0)::int as earnings
-        from template_purchases p join templates t on t.id = p.template_id
-        where t.author_id = ${u.id}`;
+      const [own] = await sql`
+        select (select coalesce(sum(net_thb), 0)::int from payouts where user_id = ${u.id} and source = 'royalty' and status <> 'void') as earnings,
+               (select count(*)::int from template_exports e join templates t on t.id = e.template_id
+                where t.author_id = ${u.id} and e.month = to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM')) as exports`;
       return c.json({
         made: fromRows(TEMPLATES, made).map(view),
         saved: fromRows(TEMPLATES, saved).map(view),
         bought: fromRows(TEMPLATES, bought).map(view),
-        earnings,
+        /** baht from royalties, and how many Pro members finished a clip with these templates this month */
+        earnings: own.earnings,
+        exportsThisMonth: own.exports,
       });
     } catch (e) {
       return toResponse(e);
@@ -229,13 +244,16 @@ export const templates = new Hono<Env>()
       return toResponse(e);
     }
   })
-  /** returns the spec to build a project from; paid templates must be bought first */
+  /** returns the spec to build a project from; a paid one needs Pro, or an unlock with credits */
   .post("/:id/use", async (c) => {
     try {
-      const uid = c.get("user")?.id;
+      const u = c.get("user");
+      const uid = u?.id;
       const t = await byKey(sql, TEMPLATES, c.req.param("id"));
       if (!t || !visible(t, uid)) throw notFound("เทมเพลต");
-      if (t.price > 0 && !(await owns(sql, t, uid))) throw new HttpError(402, `เทมเพลตนี้ราคา ฿${t.price} ซื้อก่อนแล้วใช้ได้ไม่จำกัด`);
+      if (t.price > 0 && !(await owns(sql, t, uid))) {
+        throw new HttpError(402, `เทมเพลตนี้อยู่ในแพ็กเกจ Pro หรือปลดล็อกเฉพาะชิ้นนี้ด้วย ${unlockPrice(t)} เครดิต`, "plan");
+      }
       const [r] = await sql`update templates set uses = uses + 1 where id = ${t.id} returning *`;
       const fresh = fromRow(TEMPLATES, r);
       return c.json({ spec: fresh.spec, template: (await viewer(sql, uid))(fresh) });
@@ -243,18 +261,49 @@ export const templates = new Hono<Env>()
       return toResponse(e);
     }
   })
-  /** mock purchase: no money moves yet */
-  .post("/:id/purchase", async (c) => {
+  /** someone finished (exported) a clip made from this template; one Pro member counts once a month */
+  .post("/:id/export", async (c) => {
     try {
       const u = requireUser(c);
       const t = await byKey(sql, TEMPLATES, c.req.param("id"));
+      if (t && t.price > 0 && u.plan === "pro" && t.author.id !== u.id)
+        await tx(async (q) => {
+          const added = await q`
+            insert into template_exports (template_id, user_id, month) values (${t.id}, ${u.id}, to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM'))
+            on conflict do nothing returning template_id`;
+          if (added.length) await q`update templates set pro_uses = pro_uses + 1 where id = ${t.id}`;
+        });
+      return c.json({ ok: true });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  /** opens one paid template for good with credits */
+  .post("/:id/unlock-credits", async (c) => {
+    try {
+      const u = requireUser(c);
+      const tid = c.req.param("id");
+      const t = await byKey(sql, TEMPLATES, tid);
       if (!t || t.status !== "published") throw notFound("เทมเพลต");
-      if (!(await owns(sql, t, u.id)))
-        await sql`
-          insert into template_purchases (user_id, template_id, price)
-          values (${u.id}, ${t.id}, ${t.price})
-          on conflict (user_id, template_id) do nothing`;
-      return c.json({ template: (await viewer(sql, u.id))(t) });
+      if (await owns(sql, t, u.id)) return c.json({ template: (await viewer(sql, u.id))(t), credits: u.credits });
+      const cost = unlockPrice(t);
+      const newBalance = await tx(async (q) => {
+        const [row] = await q`select credits, status from users where id = ${u.id} for update`;
+        const free = row.status === "trial";
+        if (!free && Number(row.credits) < cost) throw new HttpError(402, `ต้องใช้ ${cost} เครดิต ตอนนี้มี ${Math.max(0, Number(row.credits))} เครดิต`, "credits");
+        const got = await q`
+          insert into template_purchases (user_id, template_id, price) values (${u.id}, ${t.id}, 0)
+          on conflict (user_id, template_id) do nothing returning template_id`;
+        // pressed twice: the first press already paid
+        if (!got.length || free) return Number(row.credits);
+        const bal = Number(row.credits) - cost;
+        await q`update users set credits = ${bal}, updated_at = now() where id = ${u.id}`;
+        await q`
+          insert into credit_ledger (user_id, kind, ref, amount, charged, balance, note)
+          values (${u.id}, 'template', ${`unlock:${u.id}:${t.id}`}, ${-cost}, ${-cost}, ${bal}, ${`ปลดล็อกเทมเพลต "${t.title}"`})`;
+        return bal;
+      });
+      return c.json({ template: (await viewer(sql, u.id))(t), credits: newBalance });
     } catch (e) {
       return toResponse(e);
     }

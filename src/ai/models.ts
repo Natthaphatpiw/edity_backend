@@ -40,6 +40,10 @@ export const STAGE_BUDGETS = {
   pictures: 90_000,
   overlays: 120_000,
   match: 50_000,
+  script: 60_000,
+  repurpose: 60_000,
+  brief: 50_000,
+  proposal: 50_000,
 } as const;
 
 export type Stage = keyof typeof STAGE_BUDGETS;
@@ -97,6 +101,10 @@ const DEFAULT_MATRIX: Record<AITier, Record<Stage, ModelTarget>> = {
     revise: t("openai", "gpt-6.1-terra", "medium"),
     template: t("gemini", "gemini-4-neon", "medium"),
     match: t("openai", "gpt-6.1-terra", "low"),
+    script: t("openai", "gpt-6.1-terra", "medium"),
+    repurpose: t("gemini", "gemini-4-hydrogen", "medium"),
+    brief: t("openai", "gpt-6.1-terra", "low"),
+    proposal: t("openai", "gpt-6.1-terra", "low"),
   },
   pro: {
     refine: t("gemini", "gemini-4-hydrogen", "low"),
@@ -112,6 +120,10 @@ const DEFAULT_MATRIX: Record<AITier, Record<Stage, ModelTarget>> = {
     revise: t("openai", "gpt-6.2-sol", "medium"),
     template: t("gemini", "gemini-4-neon", "high"),
     match: t("openai", "gpt-6.1-terra", "low"),
+    script: t("gemini", "gemini-4-neon", "low"),
+    repurpose: t("gemini", "gemini-4-neon", "medium"),
+    brief: t("openai", "gpt-6.2-sol", "low"),
+    proposal: t("openai", "gpt-6.2-sol", "low"),
   },
 };
 
@@ -189,9 +201,18 @@ function failoverTargets(stage: Stage, tier: AITier): ModelTarget[] {
       ];
     case "synthesize":
     case "match":
+    case "brief":
+    case "proposal":
       return [
-        t("gemini", "gemini-3.5-flash-lite", "low"),
         t("gemini", "gemini-4-hydrogen", "low"),
+        t("gemini", "gemini-3.5-flash-lite", "low"),
+      ];
+    case "script":
+    case "repurpose":
+      return [
+        t("openai", "gpt-6.2-sol", "low"),
+        t("gemini", "gemini-4-hydrogen", "medium"),
+        t("openai", "gpt-6.1-terra", "medium"),
       ];
     default:
       return [t("gemini", "gemini-4-hydrogen", "medium"), t("gemini", "gemini-3.5-flash-lite", "low")];

@@ -32,7 +32,7 @@ export const files = new Hono<Env>().get("/*", async (c) => {
     if (!p) throw notFound("ไฟล์");
     const isCover = !!sound || PUBLIC.some((folder) => p.startsWith(`${blobPath(folder)}/`));
     if (!isCover && !verifyFileSignature(p, c.req.query("exp"), c.req.query("sig")))
-      throw new HttpError(403, "ลิงก์ไฟล์หมดอายุ เปิดจากหน้าออเดอร์อีกครั้ง");
+      throw new HttpError(403, "ลิงก์ไฟล์หมดอายุ เปิดหน้าเดิมใหม่อีกครั้ง");
     const r = await readBlob(p, c.req.header("range"));
     if (r.status === 404) throw notFound("ไฟล์");
     if (!r.ok && r.status !== 416) throw new HttpError(502, "อ่านไฟล์ไม่สำเร็จ");

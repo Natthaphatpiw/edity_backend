@@ -48,5 +48,17 @@ writeFileSync(
   ),
 );
 writeFileSync(`${fn}/package.json`, JSON.stringify({ type: "module" }));
-writeFileSync(`${out}/config.json`, JSON.stringify({ version: 3, routes: [{ src: "/(.*)", dest: "/index" }] }, null, 2));
+writeFileSync(
+  `${out}/config.json`,
+  JSON.stringify(
+    {
+      version: 3,
+      routes: [{ src: "/(.*)", dest: "/index" }],
+      // once a day (every plan allows that): 02:00 in Thailand. Vercel adds "Authorization: Bearer $CRON_SECRET"
+      crons: [{ path: "/v1/cron/sweep", schedule: "0 19 * * *" }],
+    },
+    null,
+    2,
+  ),
+);
 console.log(`vercel output ready: one function in ${region}, maxDuration ${maxDuration}s`);

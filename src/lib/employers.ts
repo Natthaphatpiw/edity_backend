@@ -63,8 +63,8 @@ export async function employerProfile(q: Q, e: EmployerRow): Promise<EmployerPro
   return { ...rest, ...(await counts(q, userId)) };
 }
 
-/** what creators see: no contact person */
+/** what creators see: no contact person, plan or tax details */
 export async function employerPublic(q: Q, e: EmployerRow): Promise<EmployerPublic> {
-  const { userId, contactName: _n, contactLine: _l, contactPhone: _p, ...rest } = e;
+  const { userId, contactName: _n, contactLine: _l, contactPhone: _p, plan: _pl, planUntil: _pu, taxId: _t, taxAddress: _ta, ...rest } = e;
   return { ...rest, ...(await counts(q, userId)) };
 }

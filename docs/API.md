@@ -2,7 +2,7 @@
 
 Base URL: `http://localhost:8787` in development.
 
-**Formats.** Request and response bodies are JSON. `POST /v1/ai/upload` also takes `multipart/form-data` for small clips. Errors come back as `{ "error": "<Thai message for the user>", "code"? }` with a 4xx or 5xx status. `code` is `"signin"` (401: sign in first), `"credits"` (402: the account is out of credits) or `"suspended"` (403: AI use is paused for this account).
+**Formats.** Request and response bodies are JSON. `POST /v1/ai/upload` also takes `multipart/form-data` for small clips. Errors come back as `{ "error": "<Thai message for the user>", "code"? }` with a 4xx or 5xx status. `code` is `"signin"` (401: sign in first), `"credits"` (402: the account is out of credits), `"plan"` (402: the plan does not include this), `"storage"` (413: the video library is full), `"payments_closed"` (503: this server takes no money), `"slip"` (409: that transfer already paid for something) or `"suspended"` (403: AI use is paused for this account).
 
 **Auth.** Sign-in is Better Auth, which runs in the web app (`/api/auth/*` there) and writes `auth_sessions` in the same database. Send that session's token as `Authorization: Bearer <token>`; the web app reads it from `GET /api/auth/get-session` (`session.token`). Routes marked 🔒 return 401 without it. Every `/v1/ai` route except `GET /v1/ai/status` is 🔒 (the AI costs money per call), and so is `POST /v1/uploads`. Other routes work signed out; with a token they add per-user fields such as `saved` and `owned`.
 
@@ -36,6 +36,10 @@ Base URL: `http://localhost:8787` in development.
 | POST | `/style-reference` | `{ file, name, duration, note? }` → `{ dna: StyleDNA, model }` |
 | POST | `/template` | `{ prompt, aspectRatio?, seconds?, base? }` → `{ spec: TemplateSpec, model }` |
 
+| POST | `/image` | `{ mode: "search", query, look }` or `{ mode: "generate", provider, prompt, look, aspect }` → `{ image }` |
+| GET | `/preview` | `{ available, nextAt }`: may this account cut 15 seconds free now? Only a verified account with no credits left, once every 30 days |
+| POST | `/preview` | Opens the free preview for the run named in `X-Edity-Run`. The calls of that run are free for two hours or until they cost `PREVIEW_MAX_USD`, then answer 402 |
+
 **Queued or direct.** Every stage route below also runs as a job (same body, same result). The web app uses jobs when `/status` says `queue: true`, so no request stays open while Gemini works. `POST /v1/workflows/ai` is the endpoint QStash calls for those jobs; it accepts only requests signed by QStash.
 
 **Personal context.** `refine`, `clarify`, `plan` and `review` also receive the creator's memory, looked up server-side.
@@ -57,7 +61,7 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | --- | --- | --- |
 | GET | `/` | Full `CreatorMemory` |
 | DELETE | `/` | Forget everything |
-| POST | `/styles` | `{ dna, name?, sourceName?, makeDefault? }` saves a reference style |
+| POST | `/styles` | `{ dna, name?, sourceName?, makeDefault? }` saves a reference style. The free plan holds 1 and Pro 30 (402, code `plan`); styles got from a style pack do not count |
 | PATCH | `/styles/:id` | `{ name?, isDefault? }` |
 | DELETE | `/styles/:id` | |
 | POST | `/edits` | `{ preferences, summary? }`; call after each finished AI edit to update habits |
@@ -71,12 +75,13 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | --- | --- | --- |
 | GET | `/?category&q&sort=recommended\|popular\|new\|free\|paid` | `{ items, total }`. `recommended` (the default) lists Edity's own templates first, newest first, then the rest by uses |
 | GET 🔒 | `/mine` | `{ made, saved, bought, earnings }` |
-| GET | `/:id` | `{ template, related }` |
+| GET | `/:id` | `{ template, related }`. A paid template the caller has not opened comes as an outline, here and in every list: shots, words on screen and song, without the timing, motion, text styles, effects and stickers |
 | POST 🔒 | `/` | `{ spec, title?, description?, price?, cover?, publish?, fromAI? }` |
 | PATCH 🔒 | `/:id` | Author only |
 | DELETE 🔒 | `/:id` | Author only |
-| POST | `/:id/use` | `{ spec, template }`; 402 if paid and not bought |
-| POST 🔒 | `/:id/purchase` | Simulated payment |
+| POST | `/:id/use` | `{ spec, template }`. A paid template opens for its author, for Pro, and for accounts that unlocked it; otherwise 402 |
+| POST 🔒 | `/:id/unlock-credits` | Opens one paid template for good, for 10 to 15 credits (12 unless the template says otherwise); a second press costs nothing |
+| POST 🔒 | `/:id/export` | A clip made with it was finished. Counts once per member, template and month, for Pro members only; royalties are shared from this |
 | POST 🔒 | `/:id/save` | Toggles |
 
 ## Sound library: `/v1/sounds`
@@ -102,18 +107,23 @@ the list, and `npm run db:sounds` (see `scripts/sounds.ts`) stores the files and
 | GET | `/services/:id` | `{ service, creator, reviews, more, similar, mine }`; a draft or paused service is returned to its owner only |
 | GET | `/creators?q&category&platform&style&deal&minFollowers&maxPrice&open=1&verified=1&sort=recommended\|followers\|rating\|new\|price_asc` | `{ items: CreatorCard[], total }`, published profiles only. `saved` is set on each card when signed in; `rateFrom` falls back to the cheapest package |
 | GET | `/creators/:idOrHandle` | `{ creator, services, reviews, templates, mine, saved? }`. A draft profile is returned to its owner only. Contact details are never part of `creator` |
-| POST 🔒 | `/orders` | `{ serviceId, tier, note? }`; the order starts at `awaiting_payment` |
+| POST 🔒 | `/orders` | `{ serviceId, tier, note?, editableHandoff? }`; the order starts at `awaiting_payment` |
+| GET 🔒 | `/deals` | The creator's own deal links (a client they brought) |
+| POST 🔒 | `/deals` | Makes one: title, price, days, deliverables, rights. The client opens `/deal/<token>` |
+| POST 🔒 | `/deals/:id/cancel` | |
+| GET | `/deals/:token` | What the client reads before saying yes; no account ids |
+| POST 🔒 | `/deals/:token/accept` | The client agrees → an order with `isByoc`: 0% from the buyer, 2% from the creator |
 | GET 🔒 | `/orders` | Orders where you are the buyer or the creator |
 | GET 🔒 | `/orders/:id` | `{ order, party, actingAsDemoCreator, creator, contact? }`. Once the order is paid, the buyer's `contact` also carries the creator's `line`, `phone` and `email` from Creator Hub |
-| POST 🔒 | `/orders/:id/actions` | `{ action, note?, link? }`, where `action` is one of `pay`, `submit_draft`, `request_revision`, `approve_draft`, `submit_post`, `confirm_post`, `cancel`, `dispute` |
+| POST 🔒 | `/orders/:id/actions` | `{ action, note?, link? }`, where `action` is one of `pay` (sample creators and test mode only; real orders are paid through `/v1/payments`), `accept_terms`, `set_tracking` (`trackingNo`, `carrier`), `confirm_received`, `submit_draft`, `request_revision`, `approve_draft`, `submit_post`, `confirm_post`, `submit_spark_code` (`sparkCode`), `handoff_project` (`editableProject`), `cancel`, `dispute` |
 | POST 🔒 | `/orders/:id/messages` | `{ text, as?: "creator" }` |
 | POST 🔒 | `/orders/:id/review` | `{ scores: {response, service, skill, value}, text }`; buyer only, after completion |
 | GET | `/jobs?q&category&platform` | Open jobs |
 | GET 🔒 | `/jobs/mine` | `{ posted, offered }` |
-| GET | `/jobs/:id` | `{ job, isOwner, proposals, employer? }`; offers are visible to the poster, or to the creator who sent them. `employer` is the poster's public profile (`EmployerPublic`, no contact details) |
+| GET | `/jobs/:id` | `{ job, isOwner, proposals, employer? }`; offers are visible to the poster, or to the creator who sent them. `employer` is the poster's public profile (`EmployerPublic`, no contact details). `job.fixedPrice` is set when the post belongs to a campaign paid from a pack |
 | POST 🔒 | `/jobs` | Post a job: the earlier fields plus `dealType`, `referenceUrl?`, `creatorsWanted` (1–50), `usageRights`, `sendsProduct`. The first post creates the account's employer profile from `brandName`; after that the name comes from the profile |
 | POST 🔒 | `/jobs/:id/close` | |
-| POST 🔒 | `/jobs/:id/proposals` | `{ message, price, days }`. Needs a published creator profile (403, code `profile`); the account's `role` no longer matters |
+| POST 🔒 | `/jobs/:id/proposals` | `{ message, price, days }` (days 1 to 90). On a pack campaign the price must be the pack's. Needs a published creator profile (403, code `profile`); the account's `role` no longer matters |
 | POST 🔒 | `/jobs/:id/proposals/:pid/accept` | Poster only; creates an order. Works on a closed post too: closing stops new offers, not the choice among those already sent |
 
 ## Creator Hub: `/v1/hub` 🔒
@@ -133,26 +143,111 @@ side it started on.
 | PUT | `/services/:id` | Fields to change, `publish: true` (400, code `profile`, when the profile is a draft) or `status: "paused" \| "draft"` |
 | DELETE | `/services/:id` | Refused when the service has orders: pause it instead |
 | GET | `/videos` | `{ items: CreatorVideo[] }` |
-| POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity" }` → `{ video }`, after uploading with `kind: "video"`. Pro only (402, code `plan`); the file's real size is read from Blob and checked against the plan (413, code `storage`) |
+| POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity" }` → `{ video }`, after uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
 | PATCH | `/videos/:id` | `{ title }` |
-| DELETE | `/videos/:id` | Deletes the file and its poster, and takes the clip off the portfolio |
+| GET | `/videos/:id` | One clip |
+| DELETE | `/videos/:id` | Deletes the file and its poster, and a portfolio piece that played it keeps its title and link. Refused while a review link or a style pack uses it |
 | GET | `/plan` | `PlanState`: the plan, when it ends, every plan's limits and price, storage used, the next monthly credits, and `selfServe` |
-| POST | `/plan` | `{ plan: "pro" \| "free" }` → `PlanState & { creditsAdded, credits }`. 403 unless `PLANS_SELF_SERVE=1` (see CREDITS.md) |
+| POST | `/plan` | `{ plan: "pro" \| "free" }` → `PlanState & { creditsAdded, credits }`. 403 unless `PLANS_SELF_SERVE=1`, which a Vercel deployment ignores (see CREDITS.md) |
 | GET | `/planner` | `{ items: PlannerItem[], orders: PlannerOrder[] }`. `orders` are the creator's marketplace orders, read-only, with the due date and the net amount |
 | POST | `/planner/items` | Any `PlannerItem` fields; `title` is required → `{ item }` |
 | PATCH | `/planner/items/:id` | Only the keys sent change; `null` clears `date`, `time`, `dealType`, `draftUrl`, `postUrl` or `views` → `{ item }`. Clearing the date clears the time, and an item of kind `content` holds no amount (money is tracked on `job` and `income` items) |
 | DELETE | `/planner/items/:id` | |
+| GET | `/finance/summary?year=` | Income of the year: gross, withheld tax, net, what is unpaid and what is late, by brand, with the tax papers. Orders on Edity and jobs on the planner together |
+| PUT | `/finance/tax-info` | Name, tax id, address and receiving account → kept on the owner's account, read by an admin when a payout is made |
+| GET | `/invites` | `{ items: CampaignInvite[] }`: campaigns that want this creator, with the whole brief |
+| POST | `/invites/:id` | `{ accept, price?, message? }`. A price is ignored on a pack campaign |
 
 ## Employers: `/v1/employer` 🔒
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/profile` | `{ employer?: EmployerProfile }` |
-| PUT | `/profile` | `name` (2+ characters, required the first time), `kind`, `about`, `categories` (≤ 4), `city`, `website`, `shopUrl`, `logo`, `contactName`, `contactLine`, `contactPhone` → `{ employer }`. Renaming also renames the account's open job posts. The contact fields are never public |
+| PUT | `/profile` | `name` (2+ characters, required the first time), `kind`, `about`, `categories` (≤ 4), `city`, `website`, `shopUrl`, `logo`, `contactName`, `contactLine`, `contactPhone` → `{ employer }`. Renaming also renames the account's open job posts and running campaigns, except those under a client's brand. The contact fields are never public |
 | GET | `/overview` | `EmployerOverview`: open posts, offers not yet answered, orders in progress and waiting on the employer, saved creators |
 | GET | `/saved` | `{ items: CreatorCard[], total }` |
 | PUT / DELETE | `/saved/:creatorId` | `{ saved }` |
-| POST | `/match` | `{ brief (20+ characters), category?, platform?, budgetMax?, followerMin?, dealType? }` → `{ results: [{ creator, score, reasons, caution? }] (≤ 5), considered, by: "ai" \| "rules", summary?, fallback? }`. Every published creator gets a rule score first (category, platform, followers, budget, deal type, record, availability; with no `category` the one the brief names first is used); the best 24 go to Gemini (stage `match`), which returns the five with reasons. Costs credits (kind `match`, about 2 per brief). With no key, no credits (`fallback: "credits"`) or an error (`fallback: "unavailable"`) the rule ranking is returned and nothing is charged. 40 briefs a day per account |
+| POST | `/match` | `{ brief (20+ characters), category?, platform?, budgetMax?, followerMin?, dealType? }` → `{ results: [{ creator, score, reasons, caution? }] (≤ 5), considered, by: "ai" \| "rules", summary?, fallback? }`. Every published creator gets a rule score first (category, platform, followers, budget, deal type, record, availability; with no `category` the one the brief names first is used); the best 24 go to Gemini (stage `match`), which returns the five with reasons. Costs credits (kind `match`, about 2 per brief). With no key, no credits (`fallback: "credits"`) or an error (`fallback: "unavailable"`) the rule ranking is returned and nothing is charged. 40 briefs a day per account; the free plan has 2 AI matches a month |
+| GET | `/plan` | `{ plan, until?, plans, matchesThisMonth, monthlySpendThb, proSavingsThb }`. Bought through `/v1/payments` |
+| GET | `/packs` | `{ packs, orders }`: the clip packs on sale and the ones bought, with clips left |
+| GET | `/campaigns` | `{ items: Campaign[] }` |
+| POST | `/campaigns` | Campaign fields + `publish?` (also makes a public job post) + `packOrderId?` (the pack then sets price, rights and number of clips). `brandName` needs the Agency plan |
+| GET | `/campaigns/:id` | `{ campaign, members, pack? }`; a hired member's status comes from its order |
+| PATCH | `/campaigns/:id` | Fields, `publish`, `status` → `{ campaign, askedAgain }`. When the price, deadline, rights or agreement change, creators who had said yes and are not hired go back to `invited`; `askedAgain` says how many |
+| POST | `/campaigns/:id/invite` | `{ creatorIds, note? }`, up to the plan's creators per campaign |
+| POST | `/campaigns/:id/members/:mid/hire` | The creator's yes becomes an order. 402 (`plan`) past the plan's limit; a pack campaign is limited by its clips |
+| DELETE | `/campaigns/:id/members/:mid` | Only before hiring |
+
+## Payments: `/v1/payments`
+
+PromptPay and a slip; the rules are in `src/lib/payments.ts`. The server sets every price: a client only names what it wants.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/catalog` | What is on sale, and `mode`: `auto` (slips are checked with the bank), `manual` (an admin checks), `test` or `closed` |
+| POST 🔒 | `/checkout` | `{ kind, itemId? }` → `{ payment }` with its QR, good for 30 minutes; the slip is taken for 3 days. `kind`: `credits`, `pro_plan`, `employer_pro`, `agency_plan`, `ugc_pack`, `style_pack`, `order`, `campaign` (every unpaid hire at once), `job_featured`, `profile_boost` |
+| GET 🔒 | `/`, `/:id` | The account's payments, or one |
+| POST 🔒 | `/:id/slip` | `{ slipUrl }`, a picture uploaded with kind `doc` → `paid`, `review` (an admin will look) or 400 with the reason. 409 (`slip`) when the transfer was used before |
+| POST 🔒 | `/:id/test` | Test mode only |
+
+## Review rooms: `/v1/reviews`
+
+A link where a client watches a watermarked copy, comments on a moment and approves. The real file is never in a viewer's answer before it is released: by the buyer's approval on an order, by the owner otherwise.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET 🔒 | `/mine` | The account's links |
+| POST 🔒 | `/` | `{ videoId, previewUrl, orderId?, title?, accessMode: "public" \| "password" \| "emails", password?, allowedEmails?, expiresDays?, unprotected? }`. `previewUrl` is the watermarked copy; `unprotected: true` shows the real clip instead. Free: 1 a month |
+| PATCH, DELETE 🔒 | `/:id` | Who may open it, title, end date. A new password ends the old passes |
+| POST 🔒 | `/:id/version` | The next round at the same address; old comments stay |
+| POST 🔒 | `/:id/release` | `{ released? }`: the owner has been paid |
+| GET | `/:token` | The room, or `{ locked: "password" \| "signin" \| "forbidden" \| "expired" }` |
+| POST | `/:token/unlock` | `{ password }` → `{ room, pass }`; send `pass` as `X-Review-Pass`. 15 wrong tries, then 429 |
+| POST | `/:token/comments` | `{ text, timeSec?, tag?, authorName? }` |
+| PATCH | `/:token/comments/:cid` | `{ resolved }` |
+| POST | `/:token/approve`, `/:token/changes` | On an order only its buyer counts; a guest's approval is a message |
+
+## Media kit: `/v1/mediakit`
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/:handle` | The public page's data: published profiles only, no contact details or account id |
+| POST | `/:handle/event` | `{ action, targetId? }`; a visitor counts once a day per action |
+| POST | `/:handle/inquire` | `{ brandName, contact, budget?, message }` → a new deal on the creator's planner |
+| GET 🔒 | `/hub/radar` | Who looked. Free: the numbers; Pro: shops by name and the clips |
+| PUT 🔒 | `/hub/config` | How the page looks |
+| PATCH 🔒 | `/hub/inquiries/:id` | `{ status }` |
+
+## AI helpers: `/v1/ai-tools`
+
+Small text helpers, priced like any AI call unless noted. All but `/compliance` are 🔒.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/script` | Three openings and a shot list, with the claim check done. Free: 3 a month |
+| POST | `/compliance` | `{ text }` → risky phrases. Word rules only: no AI, no credits. A reminder, not legal advice |
+| POST | `/hooks` | Three openings picked from a finished clip's own lines (flat price) |
+| POST | `/lemon8` | Cover title, caption and tags for the 3:4 version (flat price) |
+| POST | `/smart-brief` | A first draft of a hiring brief |
+| POST | `/proposal-coach` | `{ jobId, angle? }` → a first draft of an offer |
+| POST | `/bio-coach` | A starting rate card (a formula) and, with `useAi`, a bio |
+
+## Style packs: `/v1/style-packs`
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` | `{ items, total }`; the style itself goes only to people who have the pack |
+| GET 🔒 | `/mine` | `{ made, bought, earningsNetThb }` |
+| POST, PATCH 🔒 | `/`, `/:id` | `{ styleProfileId, title, description?, price, sampleBefore?, sampleAfter? }`. Price 0 or 99 to 299 THB; a paid pack must show a sample |
+| POST 🔒 | `/:id/claim` | A free pack. Paid ones go through `/v1/payments` |
+| DELETE 🔒 | `/:id` | Deleted when nobody has it, otherwise only taken off sale |
+
+## Invite a friend: `/v1/referrals` 🔒
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/me` | The account's code, its link and who came |
+| POST | `/claim` | `{ code }`, once, within 14 days of signing up. Both sides get 50 credits after the friend verifies their email, for the first 5 friends |
 
 ## Files in a private store: `/v1/files`
 
@@ -181,6 +276,21 @@ Every route needs an account with `users.is_admin` (403 otherwise). Days are Ban
 | GET | `/actions?limit=` | `{ items: AdminAction[] }`, newest first, up to 300 |
 | GET | `/settings` | `AdminSettings`: credits per USD, sign-up bonus, overdraft, `USD_THB`, the price tables, the model and fallbacks of each stage in both modes, when the review runs, the long-clip limit, the plans, and the same `pricing` as `/revenue` |
 
+**Money: `/v1/admin/money`.** Edity moves no money by itself: transfers are made in the bank app and recorded here, and each change writes an `admin_actions` row.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` | Slips to check, payments with no slip, payouts to make, refunds due, disputes |
+| GET | `/orders/:id` | One order as both sides see it. Read-only, and every look is logged |
+| POST | `/payments/:id/confirm` | `{ bankRef }`: the money is in the account. The number on the slip is needed unless the slip service already read it, and one number pays for one thing (409) |
+| POST | `/payments/:id/reject` | `{ note }`, which the buyer sees |
+| POST | `/payments/:id/refunded` | `{ ref }` |
+| POST | `/payouts/:id/paid` | `{ transferRef, whtThb? }` |
+| POST | `/payouts/:id/void` | `{ note }` |
+| POST | `/orders/:id/settle` | `{ outcome: "release" \| "refund", note }` ends a dispute |
+| GET | `/royalties?month=YYYY-MM` | `{ proThb, suggestedThb, exports, authors: [{ name, exports, share, thb? }], sharedThb? }`. Every Pro member counts the same, split between the templates they used |
+| POST | `/royalties` | `{ month, poolThb }`: one payout per author, once a month |
+
 `GET /v1/auth/me` adds `isAdmin: true` to the user for an admin.
 
 ## File uploads: `/v1/uploads`
@@ -190,9 +300,17 @@ Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/
 - `JSON.stringify({ orderId })`: a draft clip or image for an order (signed in)
 - `JSON.stringify({ kind: "ai" })`: a clip for the AI, then `POST /v1/ai/upload` with the resulting URL as `blobUrl` (signed in, like the AI routes)
 - `JSON.stringify({ kind: "image" })`: a profile picture, cover or poster, under `${prefix}/images/<user id>/` (JPEG, PNG or WebP, up to 5 MB, 80 a day)
-- `JSON.stringify({ kind: "video" })`: a clip for the Creator Hub video library, under `${prefix}/videos/<user id>/` (MP4, MOV or WebM). Pro only (402, code `plan`); the token's size limit is the smaller of the plan's file limit and the room left (413, code `storage`, when full). Record it with `POST /v1/hub/videos`
+- `JSON.stringify({ kind: "video" })`: a clip for the Creator Hub video library, under `${prefix}/videos/<user id>/` (MP4, MOV or WebM). The token's size limit is the smaller of the plan's file limit and the room left (413, code `storage`, when full). Record it with `POST /v1/hub/videos`
+- `JSON.stringify({ kind: "preview" })`: the watermarked copy for a review room, under `${prefix}/previews/<user id>/`
+- `JSON.stringify({ kind: "doc" })`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`
+
+Files under `orders/`, `previews/` and `docs/` open only through signed links, and only when the store is private.
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/status` | `{ ready, access, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set. Pass `access` (`public` or `private`) to `upload()`: it must match the store |
 | POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft`. With `{ kind: "ai" }`: pathname under `${prefix}/ai/`, video only, up to 500 MB, expires after 1 day |
+
+## Daily sweep: `GET /v1/cron/sweep`
+
+Called by Vercel Cron with `Authorization: Bearer <CRON_SECRET>`. Moves on the orders whose 72 hours are over, ends payments nobody paid, and deletes `profile_views` older than 400 days. Orders also move on whenever someone reads them, so a missed day loses nothing.

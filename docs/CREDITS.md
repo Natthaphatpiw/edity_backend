@@ -1,6 +1,6 @@
 # Credits
 
-How AI use is paid for: what a credit is, what things cost, why the numbers are what they are, and how to run it by hand until payments exist.
+How AI use is paid for: what a credit is, what things cost, why the numbers are what they are, and how they are sold.
 
 Code: `src/lib/pricing.ts` (prices, stages, packs, the conversion), `src/lib/credits.ts` (gate, charge, history), `src/lib/revenue.ts` (the admin console's revenue page), `src/routes/credits.ts`, tables `users` and `credit_ledger` in `supabase/schema.sql`.
 
@@ -19,10 +19,10 @@ The creator picks a quality mode before a cut: `balanced` ("สมดุล") or
 | --- | --- | --- | --- |
 | `CREDITS_PER_USD` | 60 | 85 | 115 |
 | Multiplier, balanced / pro | 1.00 / 1.00 | 1.00 / 1.05 | 1.00 / 1.12 |
-| Pro-plan discount in pro mode | 20% | 20% | 15% |
-| Credits per clip, balanced / pro / pro on the Pro plan | 20 / 30 / 24 | 29 / 44 / 35 | 39 / 64 / 54 |
+| Pro-plan discount in pro mode | 10% | 10% | 10% |
+| Credits per clip, balanced / pro / pro on the Pro plan | 20 / 30 / 27 | 29 / 44 / 40 | 39 / 64 / 57 |
 | Our AI cost behind one credit | 0.57 THB | 0.40 THB | 0.30 THB |
-| The same, for a Pro-plan account in pro mode | 0.71 THB | 0.48 THB | 0.31 THB |
+| The same, for a Pro-plan account in pro mode | 0.63 THB | 0.42 THB | 0.29 THB |
 
 `CREDITS_PER_USD`, `AI_TIER_MULT_BALANCED`, `AI_TIER_MULT_PRO` and `PRO_PLAN_DISCOUNT_PCT` override one value of the stage, for moving in small steps (60 → 68 → 76 → 85 → 98 → 115). Try a step on `/admin/revenue` before setting it.
 
@@ -51,16 +51,16 @@ Placing the creator's own pictures adds about $0.007 for one and $0.023 for six 
 
 ## Packs
 
-`CREDIT_PACKS` in `src/lib/pricing.ts`. There is no payment provider: an admin takes the money, then adds the pack on the account's page, which records the sale.
+`CREDIT_PACKS` in `src/lib/pricing.ts`. Accounts buy them at `/credits` with PromptPay (`src/lib/payments.ts`); an admin can still add one by hand on the account's page, which records the sale.
 
 | Pack | Price | Credits | Gross margin at stage 1 | Stage 2 | Stage 3 |
 | --- | --- | --- | --- | --- | --- |
-| Try | 99 THB | 100 | 43% / 28% | 60% / 52% | 70% / 69% |
-| Regular | 299 THB | 330 (300 + 30) | 37% / 22% | 56% / 47% | 67% / 66% |
-| Creator | 499 THB | 600 (500 + 100) | 32% / 15% | 52% / 43% | 64% / 63% |
-| Studio | 990 THB | 1,300 (1,000 + 300) | 26% / **7%** | 47% / 37% | 61% / 59% |
+| Try | 99 THB | 100 | 43% / 36% | 60% / 57% | 70% / 70% |
+| Regular | 299 THB | 330 (300 + 30) | 37% / 31% | 56% / 53% | 67% / 68% |
+| Creator | 499 THB | 600 (500 + 100) | 32% / 24% | 52% / 49% | 64% / 65% |
+| Studio | 990 THB | 1,300 (1,000 + 300) | 26% / **17%** | 47% / 44% | 61% / 61% |
 
-The first number is an ordinary account. The second is a Pro-plan account that spends the whole pack in pro mode: the plan discount applies to bought credits too, so at stage 1 the Studio pack barely covers its AI cost. Margins are before payment fees (about 3.5%) and VAT, at 34 THB per USD.
+The first number is an ordinary account. The second is a Pro-plan account that spends the whole pack in pro mode: the plan discount applies to bought credits too, so at stage 1 the Studio pack has the thinnest margin. Margins are before VAT and the slip-checking service, at 34 THB per USD; a PromptPay transfer itself has no fee.
 
 The sign-up bonus is 100 credits: 57 THB of AI per new account at stage 1, and up to 91 THB when the account also uses the 60-credit overdraft.
 
@@ -134,8 +134,10 @@ also adds credits every 30 days, and those are ordinary credits.
 
 | Plan | Price | Video library | Monthly credits | Discount in pro mode |
 | --- | --- | --- | --- | --- |
-| `free` | 0 | none (portfolio items can still link out) | none | none |
-| `pro` | `PLAN_PRO_PRICE_THB` (199) baht a month | `PLAN_PRO_STORAGE_GB` (10) GB, one file up to `PLAN_PRO_MAX_VIDEO_MB` (500) MB | `PLAN_PRO_CREDITS` (150) | `PRO_PLAN_DISCOUNT_PCT` (20% at stages 1 and 2, 15% at stage 3) |
+| `free` | 0 | 2 GB, 5 clips, one file up to 250 MB (`PLAN_FREE_*`) | none | none |
+| `pro` | `PLAN_PRO_PRICE_THB` (199) baht a month | `PLAN_PRO_STORAGE_GB` (10) GB, one file up to `PLAN_PRO_MAX_VIDEO_MB` (500) MB | `PLAN_PRO_CREDITS` (150) | `PRO_PLAN_DISCOUNT_PCT` (10%) |
+
+Pro also pays 5% instead of 10% on orders, opens every paid template, keeps 30 styles instead of 1, and has no monthly limit on review links (1 on free) or scripts (3 on free). Employers have their own plans (`EMPLOYER_PLANS` in `src/lib/plans.ts`): Employer Pro 1,990 and Agency 4,990 THB for 30 days
 
 These numbers are a proposal, not a decision: change the env vars and both the API and the web
 app follow (`GET /v1/hub/plan` carries them).
@@ -146,7 +148,7 @@ app follow (`GET /v1/hub/plan` carries them).
   days have passed since the last time, with the ledger note "เครดิตประจำเดือนของแพ็กเกจ Pro".
 - When Pro ends, clips already stored stay viewable and stay on the profile; uploading is refused.
   No job deletes them. Decide a retention rule before charging real money.
-- There is no payment provider. Give Pro on the admin console, which also records the payment, or by SQL:
+- Bought at `/hub/plan` with PromptPay, 30 days at a time; nothing renews by itself. It can also be given on the admin console, which records the payment, or by SQL:
 
 ```sql
 -- 30 days of Pro (monthly credits arrive at the account's next visit)
@@ -156,7 +158,7 @@ update users set plan = 'free', plan_until = null where email = 'someone@example
 ```
 
 - `PLANS_SELF_SERVE=1` lets any account switch itself on `/hub/plan` without paying. It is a test
-  mode: the page says so. Leave it unset in production until payment exists.
+  mode, and a Vercel deployment ignores it.
 
 ## Settings
 
@@ -165,11 +167,16 @@ update users set plan = 'free', plan_until = null where email = 'someone@example
 | `PRICING_STAGE` | 1 | 1, 2 or 3: the set of values above |
 | `CREDITS_PER_USD` | from the stage (60) | Credits taken per 1 USD of real AI cost |
 | `AI_TIER_MULT_BALANCED`, `AI_TIER_MULT_PRO` | from the stage (1, 1) | Multiplier of each quality mode |
-| `PRO_PLAN_DISCOUNT_PCT` | from the stage (20) | Pro-plan discount in pro mode |
+| `PRO_PLAN_DISCOUNT_PCT` | from the stage (10) | Pro-plan discount in pro mode |
 | `CREDITS_SIGNUP_BONUS` | 100 | Free credits for a new account, once its email is verified. 0 turns it off |
 | `CREDITS_OVERDRAFT` | 60 | How far below 0 an edit already under way may go |
+| `PREVIEW_MAX_USD` | 0.5 | Where the AI bill of one free 15-second preview stops |
 | `PLAN_PRO_PRICE_THB`, `PLAN_PRO_CREDITS`, `PLAN_PRO_STORAGE_GB`, `PLAN_PRO_MAX_VIDEO_MB` | 199, 150, 10, 500 | The paid plan (see Plans) |
-| `PLANS_SELF_SERVE` | unset | `1` = accounts may switch plans themselves, without paying (test mode) |
+| `PLAN_EMPLOYER_PRO_THB`, `PLAN_EMPLOYER_AGENCY_THB` | 1990, 4990 | The employer plans |
+| `PROMPTPAY_ID`, `PROMPTPAY_ACCOUNT_NAME` | unset | Where buyers transfer to. Without both, nothing can be bought |
+| `SLIP_VERIFY_KEY` | unset | EasySlip API v2 key. With it slips are checked with the bank at once; without it an admin checks each one |
+| `PAYMENTS_SIMULATED` | unset | `1` = "pay" without money. Development only: a Vercel deployment ignores it |
+| `PLANS_SELF_SERVE` | unset | `1` = accounts may switch plans themselves, without paying. Development only as well |
 | `AI_MODEL_PRO_<STAGE>`, `AI_MODEL_BALANCED_<STAGE>`, `AI_MODEL_<STAGE>` | `src/ai/models.ts` | Model of one stage, e.g. `AI_MODEL_PRO_PLAN=gemini:gemini-4-neon:high` |
 | `AI_REVIEW_BALANCED`, `AI_REVIEW_PRO` | `auto`, `always` | `auto` = the second look is made only when the web app's own checks find something in the plan |
 | `USD_THB` | 34 | Baht per USD, only for showing costs in baht on the admin console |
@@ -188,14 +195,21 @@ update public.users set is_admin = true where email = lower('you@example.com');
 - **Overview:** accounts, active accounts (signed in, used the AI or opened a page in the last 1, 7 and 30 days), page views and visitors, editor opens, exports, template uses, AI runs, real AI cost per day split into paying and trial accounts, the database size and the video library size.
 - **Revenue and prices** (`/admin/revenue`): money recorded in the range, AI cost and what is left, sales by pack, credits in and out, credits accounts still hold and what they would cost us, the real cost per finished clip next to the estimate, and the three stages side by side with a column to try other numbers in.
 - **Costs:** by kind of call, by model and by account, with token counts. The numbers come from `credit_ledger.cost_usd`, which is the list price of the tokens each successful call reported. It also splits the cost by quality mode and by provider, and lists the model that really answered each stage, marking those that differ from the current setting (a fallback took over, or the setting changed). Failed calls are never written, so the total can sit a little under the providers' bills; check those from time to time. Shown in baht at `USD_THB` (default 34).
-- **Accounts:** search, then sell a pack, add or take back credits (a `grant` line with the note, which the user sees), change `status`, or give Pro for N days or with no end date. Days given to a Pro that is still running are added after its end date. The money received (or given back) is typed in the same form and kept in `admin_actions.detail.thb`; that is the only record of income, so credits added by SQL never count as revenue. Pro given here still brings the monthly credits at the account's next visit.
+- **Accounts:** search, then sell a pack, add or take back credits (a `grant` line with the note, which the user sees), change `status`, or give Pro for N days or with no end date. Days given to a Pro that is still running are added after its end date. The money received (or given back) is typed in the same form and kept in `admin_actions.detail.thb`; together with paid rows in `payment_orders` that is the record of income, so credits added by SQL never count as revenue. Pro given here still brings the monthly credits at the account's next visit.
 - **Change log:** every admin change, newest first.
 - **Models and settings:** the knobs the server is running with, the model and fallbacks of every stage in both modes, and the price tables. Change them through env vars and redeploy.
 
 Visits are counted by the web app (`src/lib/site/track.ts`) into `site_events`: the page path without its query, a random id kept in the browser, and the account if signed in. No IP or user agent is stored, Do Not Track and Global Privacy Control are respected, bots and `/admin` pages are skipped, and rows older than 400 days are deleted when the overview is read.
 
+## The free preview
+
+A verified account with no credits left may cut 15 seconds for free once every 30 days (`POST /v1/ai/preview`). It runs in balanced mode and its calls are written to the ledger as `free`. It ends after two hours or at `PREVIEW_MAX_USD` of real cost, whichever comes first, and the overdraft does not apply to it: without that, a run whose calls never lower the balance could go on for ever.
+
+## Credits given away
+
+Sign-up bonus (100, after the email is verified), the Pro plan's 150 a month, and 50 to each side when a friend joins, for an account's first 5 friends.
+
 ## Not built yet
 
-- Buying credits (payment provider, top-up page, receipts). Until then: the admin console.
-- Paying for a plan (the plan and its monthly credits exist; the charge does not).
-- Credits that expire, and referral bonuses.
+- Credits that expire.
+- Paying by card or by subscription: a plan is bought 30 days at a time.

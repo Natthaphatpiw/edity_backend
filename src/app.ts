@@ -26,6 +26,16 @@ import { employer } from "./routes/employer";
 import { uploads } from "./routes/uploads";
 import { events } from "./routes/events";
 import { admin } from "./routes/admin";
+import { adminMoney } from "./routes/admin-money";
+import { expirePayments } from "./lib/payments";
+import { sweepOrders } from "./lib/orders";
+import { sameText } from "./lib/secret";
+import { payments } from "./routes/payments";
+import { referrals } from "./routes/referrals";
+import { reviews } from "./routes/review";
+import { mediakit } from "./routes/mediakit";
+import { aiTools } from "./routes/ai-tools";
+import { stylePacks } from "./routes/style-packs";
 
 /** whether the sign-in and credit tables exist (GET /health) */
 const tablesReady = () =>
@@ -40,7 +50,7 @@ export const app = new Hono<Env>()
     "*",
     cors({
       origin: (origin) => (originAllowed(origin) ? origin : null),
-      allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run"],
+      allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run", "X-Review-Pass"],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
       maxAge: 600,
     }),
@@ -74,7 +84,7 @@ export const app = new Hono<Env>()
         providers: configuredProviders(),
         credits: { stage: PRICING_STAGE, perUsd: CREDITS_PER_USD, proDiscountPct: PRO_PLAN_DISCOUNT_PCT, signupBonus: SIGNUP_BONUS, overdraft: OVERDRAFT },
         service: "edity-backend",
-        version: "0.6.0",
+        version: "0.7.0",
       },
       db ? 200 : 503,
     );
@@ -102,7 +112,25 @@ export const app = new Hono<Env>()
   .route("/v1/uploads", uploads)
   .route("/v1/files", files)
   .route("/v1/events", events)
+  .route("/v1/admin/money", adminMoney)
   .route("/v1/admin", admin)
+  .route("/v1/payments", payments)
+  .route("/v1/referrals", referrals)
+  .route("/v1/reviews", reviews)
+  .route("/v1/mediakit", mediakit)
+  .route("/v1/ai-tools", aiTools)
+  .route("/v1/style-packs", stylePacks)
+  // once a day, by Vercel Cron (scripts/build-vercel.mjs), which sends CRON_SECRET: orders whose 72 hours
+  // ran out while nobody had them open, checkouts nobody paid, and media kit visits older than 400 days
+  .get("/v1/cron/sweep", async (c) => {
+    const secret = process.env.CRON_SECRET?.trim();
+    if (!secret) return c.json({ error: "CRON_SECRET is not set" }, 503);
+    if (!sameText(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "unauthorized" }, 401);
+    const due = await sql`select id from orders where auto_at is not null and auto_at <= now() order by auto_at limit 500`;
+    const orders = await sweepOrders(due.map((r) => String(r.id)));
+    await sql`delete from profile_views where created_at < now() - interval '400 days'`;
+    return c.json({ ok: true, orders, payments: await expirePayments() });
+  })
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))
   .onError((e, c) => {
     console.error("[api] unhandled", e);

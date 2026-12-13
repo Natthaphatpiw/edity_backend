@@ -91,7 +91,7 @@ Everything lives in Supabase Postgres; the schema is `supabase/schema.sql`. The 
 - **Writes that read first** (order actions, proposals, saves, memory updates) run in one transaction and lock the row with `select … for update`, so two tabs cannot both apply a step.
 - **Row Level Security** is on for every table with no policies. Only the backend (the `postgres` role) can read or write. The Supabase anon key sees nothing.
 
-**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters, site_events, admin_actions; creator_memory, style_profiles; templates, saved_templates, template_purchases; sounds; creators, services, reviews; employers, saved_creators; creator_videos, planner_items; jobs, proposals, orders.
+**Tables:** users, auth_sessions, auth_accounts, auth_verifications, auth_rate_limits, credit_ledger, usage_counters, site_events, admin_actions; creator_memory, style_profiles; templates, saved_templates, template_purchases; sounds; creators, services, reviews; employers, saved_creators; creator_videos, planner_items; jobs, proposals, orders; payment_orders, payouts; campaigns, campaign_members, ugc_pack_orders, deal_invites; review_links, review_comments; profile_views, media_inquiries; style_packs, style_pack_purchases, template_exports; referrals, preview_runs, ai_jobs.
 
 ## Files
 
@@ -136,25 +136,29 @@ The marketplace follows Fastwork's model, adapted for creator work:
    `awaiting_payment → in_progress → draft_submitted ⇄ revision_requested → draft_approved → posted → completed`
 
    Creator work needs a draft approval before posting, which a plain freelance delivery does not. A post link is then submitted as proof.
-4. **Auto-advance.** If the buyer doesn't respond within 72 hours, a submitted draft is approved automatically. The same applies to a submitted post, which is then confirmed. This runs on every read (`sweep`).
-5. **Fees.** The buyer pays 5% on top. The creator pays 10%, taken from the payout. Both rates are in `FEES` in the shared types.
+4. **Auto-advance.** If the buyer doesn't respond within 72 hours, a submitted draft is approved automatically. The same applies to a submitted post, which is then confirmed. This runs on every read (`sweepOrders` in `src/lib/orders.ts`) and once a day from `GET /v1/cron/sweep`.
+5. **Fees.** The buyer pays 5% on top (2.5% on a paid employer plan). The creator pays 10%, taken from the payout (5% on Pro). A client the creator brought: 0% and 2%. A hire from a prepaid pack: nothing more from the buyer. All rates are in `FEES` in the shared types, and an order keeps the amounts it was made with.
 6. **Contact details** unlock only after payment. Phone numbers sent in chat before payment are masked.
-7. **Disputes** freeze auto-advance.
+7. **Disputes** freeze auto-advance. An admin ends one at `/admin/money`: release to the creator or refund to the buyer.
+8. **What was agreed** is written into the order (`termsText`) with the time each side said yes. A campaign whose price, deadline, rights or agreement change asks the creators again before they can be hired.
 
-## Before launch
+## Money
 
-- [x] Real auth: Better Auth in the web app (email and password, email OTP, Google), sessions that expire, rate-limited sign-in.
-- [ ] Selling credits and the Pro plan: a payment provider, a top-up page and a subscription. Until then credits and plans are granted by hand on the admin console.
-- [ ] Terms of use and a privacy notice (the API now stores creators' and employers' contact details), and a way to ask for deletion.
+`src/lib/payments.ts` owns it; the screens are the checkout window and `/admin/money`.
+
+1. `openPayment` works out the price on the server and draws a PromptPay QR. The buyer uploads the slip.
+2. With `SLIP_VERIFY_KEY` the slip is checked with the bank: amount, receiving account, time, and that the transfer is new. Without it, or when that service is down, the payment waits for an admin, who types the number on the slip.
+3. `settle` hands over what was bought in one transaction with the payment row locked, so pressing twice gives it once. A unique index on `slip_ref` makes one transfer pay for one thing; numbers are compared without spaces, dashes or case.
+4. What cannot be handed over any more (an order called off meanwhile) becomes a refund due, shown to the admin.
+5. A finished order, a sold style pack and a month's royalties each write a row in `payouts`. Transfers are made in the bank app and recorded there.
+
+## Still open
+
+What has to be done outside the code before taking money (terms, tax, the receiving account) is listed in the web repository: `docs/engineering/PLAN.md` and `REQUIREMENTS.md`.
+
 - [ ] Notifications (email, LINE) for offers, drafts, payments and due dates.
 - [ ] Proof that a creator owns the channels on the profile; follower counts are self-reported.
 - [ ] A retention rule for stored videos after a plan ends, and a report button for uploaded content.
-- [x] Postgres (Supabase) and object storage (Vercel Blob) for covers and order files.
-- [x] Dated migrations in `supabase/migrations/` for databases that already exist; `schema.sql` creates a new one whole.
-- [ ] Payment provider (Omise or 2C2P, with PromptPay plus cards) and an escrow ledger. Payouts need KYC (Thai ID / bank book).
-- [x] Admin console for accounts, credits and AI cost (`/admin` in the web app).
-- [ ] A dispute desk.
-- [ ] Move the order sweep to a scheduled job.
-- [x] Usage metering on the `/v1/ai/*` routes, charged as credits.
-- [ ] Moderation for published templates and job posts.
+- [ ] Moderation for published templates, style packs and job posts.
+- [ ] Agency seats: one account is one login.
 - [ ] Shrink the CORS allow-list to production origins.
