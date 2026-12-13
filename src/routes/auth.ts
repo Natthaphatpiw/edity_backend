@@ -18,6 +18,7 @@ import { grantSignupBonus } from "../lib/credits";
 import { isAdmin } from "../lib/admin";
 import { str, toResponse } from "../lib/http";
 import { grantPlanCredits, withPlan } from "../lib/plans";
+import { settlePendingReferral } from "./referrals";
 import type { CreatorProfile, Role, User } from "../shared/api/types";
 
 export const auth = new Hono<Env>()
@@ -29,7 +30,10 @@ export const auth = new Hono<Env>()
     try {
       const me = requireUser(c);
       let bonus = false;
-      if (me.emailVerified) bonus = await grantSignupBonus(me.id);
+      if (me.emailVerified) {
+        bonus = await grantSignupBonus(me.id);
+        await settlePendingReferral(me.id).catch(() => 0);
+      }
       // a paid Creator Hub plan adds its credits once a month, the first time the account is read
       if (me.plan === "pro") await grantPlanCredits(me.id);
       if (me.role === "creator" && !me.creatorId) {

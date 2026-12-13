@@ -13,6 +13,14 @@ import { columnsOf, CREATORS, JOBS, PROPOSALS, REVIEWS, SERVICES, TEMPLATES, USE
 import { seed } from "../src/db/seed";
 
 const TABLES_IN_DELETE_ORDER = [
+  "review_comments",
+  "review_links",
+  "deal_invites",
+  "campaign_members",
+  "campaigns",
+  "payouts",
+  "ugc_pack_orders",
+  "payment_orders",
   "orders",
   "proposals",
   "jobs",
@@ -32,7 +40,8 @@ const TABLES_IN_DELETE_ORDER = [
 ];
 
 function literal(kind: string, v: unknown): string {
-  if (v === null || v === undefined) return "null";
+  // a field the seed does not set takes the column's own default
+  if (v === null || v === undefined) return "default";
   if (kind === "bool") return v ? "true" : "false";
   if (kind === "int" || kind === "num") {
     const n = Number(v);

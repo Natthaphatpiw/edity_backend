@@ -1,6 +1,6 @@
 {
   "name": "edity-backend",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Edity API: AI editing pipeline (Gemini), templates, KOL marketplace, Creator Hub, employers, accounts, credits and creator memory",
@@ -19,7 +19,8 @@
     "db:reset": "tsx scripts/seed.ts --reset",
     "db:sounds": "tsx scripts/sounds.ts",
     "db:templates": "tsx scripts/templates.ts",
-    "smoke": "node scripts/smoke.mjs"
+    "test:api": "tsx scripts/test-api.ts",
+    "fake-blob": "node scripts/fake-blob.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",

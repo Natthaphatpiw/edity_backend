@@ -4,8 +4,8 @@
  * client token. The file itself never passes through this server, so large clips are fine.
  *
  * clientPayload decides what is being uploaded:
- * - `{ orderId }`: a draft clip or image attached to an order (signed-in party of that order),
- *   under `${prefix}/orders/<orderId>/`
+ * - `{ orderId }`: a draft clip, or the files of a project handed over with an order (signed-in
+ *   party of that order), under `${prefix}/orders/<orderId>/`
  * - `{ kind: "ai" }`: a clip for the AI to watch, under `${prefix}/ai/`. Open to guests like the
  *   AI routes themselves. POST /v1/ai/upload hands it to Gemini and deletes it; a 1-day expiry
  *   cleans up clips that never got that far.
@@ -14,6 +14,9 @@
  * - `{ kind: "video" }`: a clip for the creator's video library, under
  *   `${prefix}/videos/<user id>/`. Paid plans only, and never past the plan's storage limit.
  *   POST /v1/hub/videos then records it (and checks the real size again).
+ * - `{ kind: "preview" }`: the watermarked copy of a draft for a review room, under
+ *   `${prefix}/previews/<user id>/`. Opens only through signed links.
+ * - `{ kind: "doc" }`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`. Same.
  */
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { Hono } from "hono";
@@ -81,12 +84,32 @@ export const uploads = new Hono<Env>()
           }
           if (kind === "video") {
             if (!pathname.startsWith(`${blobPath("videos", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
-            if (u.plan === "free") throw new HttpError(402, "คลังวิดีโอเป็นของแพ็กเกจ Pro", "plan");
             const room = await videoRoom(u);
-            if (room.left <= 0) throw new HttpError(413, "พื้นที่เก็บวิดีโอเต็มแล้ว ลบคลิปที่ไม่ใช้ก่อน", "storage");
+            if (room.limit <= 0) throw new HttpError(402, "อัปเกรดเป็น Pro เพื่อเพิ่มพื้นที่คลังวิดีโอ", "plan");
+            if (room.left <= 0) throw new HttpError(413, "พื้นที่เก็บวิดีโอเต็มแล้ว ลบคลิปเก่าหรืออัปเกรดเป็น Pro (10 GB)", "storage");
             return {
               allowedContentTypes: ["video/mp4", "video/quicktime", "video/webm"],
               maximumSizeInBytes: Math.min(room.maxFile, room.left),
+              addRandomSuffix: true,
+              tokenPayload: JSON.stringify({ userId: u.id, kind }),
+            };
+          }
+          if (kind === "preview") {
+            if (!pathname.startsWith(`${blobPath("previews", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
+            if (!(await underDailyLimit(u.id, "preview-upload", 40))) throw new HttpError(429, "วันนี้สร้างลิงก์ตรวจงานครบจำนวนแล้ว ลองใหม่พรุ่งนี้");
+            return {
+              allowedContentTypes: ["video/mp4", "video/webm"],
+              maximumSizeInBytes: 200 * 1024 * 1024,
+              addRandomSuffix: true,
+              tokenPayload: JSON.stringify({ userId: u.id, kind }),
+            };
+          }
+          if (kind === "doc") {
+            if (!pathname.startsWith(`${blobPath("docs", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
+            if (!(await underDailyLimit(u.id, "doc-upload", 40))) throw new HttpError(429, "วันนี้อัปโหลดเอกสารครบจำนวนแล้ว ลองใหม่พรุ่งนี้");
+            return {
+              allowedContentTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+              maximumSizeInBytes: 10 * 1024 * 1024,
               addRandomSuffix: true,
               tokenPayload: JSON.stringify({ userId: u.id, kind }),
             };
@@ -99,7 +122,7 @@ export const uploads = new Hono<Env>()
           if (!ok) throw notFound("ออเดอร์");
           if (!pathname.startsWith(`${blobPath("orders", orderId)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
           return {
-            allowedContentTypes: ["video/*", "image/*"],
+            allowedContentTypes: ["video/*", "image/*", "audio/*"],
             maximumSizeInBytes: MAX_BYTES,
             addRandomSuffix: true,
             tokenPayload: JSON.stringify({ userId: u.id, orderId }),

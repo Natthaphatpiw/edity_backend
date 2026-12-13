@@ -1,0 +1,86 @@
+// A stand-in for Vercel Blob on this machine, so uploads, review rooms and slips can be tried
+// without touching the real store. Files live in memory and are gone when it stops.
+//
+//   node scripts/fake-blob.mjs            listens on :8798
+//   API:  VERCEL_BLOB_API_URL=http://localhost:8798 BLOB_READ_WRITE_TOKEN=vercel_blob_rw_local_x BLOB_ACCESS=private
+//   Web:  NEXT_PUBLIC_VERCEL_BLOB_API_URL=http://localhost:8798
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+
+const PORT = Number(process.env.FAKE_BLOB_PORT || 8798);
+const files = new Map();
+const parts = new Map();
+
+const urlOf = (pathname) => `https://local.private.blob.vercel-storage.com/${pathname.split("/").map(encodeURIComponent).join("/")}`;
+const pathOf = (u) => decodeURIComponent(new URL(u).pathname).slice(1);
+const suffixed = (p) => p.replace(/(\.[a-z0-9]+)?$/i, (ext) => `-${randomBytes(9).toString("hex")}${ext}`);
+const meta = (p) => {
+  const f = files.get(p);
+  return { url: urlOf(p), downloadUrl: urlOf(p), pathname: p, size: f.body.length, contentType: f.type, contentDisposition: "inline", cacheControl: "public, max-age=0", uploadedAt: f.at, etag: `"${f.body.length}"` };
+};
+const readAll = async (req) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  return Buffer.concat(chunks);
+};
+
+const server = createServer(async (req, res) => {
+  const u = new URL(req.url, `http://localhost:${PORT}`);
+  res.setHeader("access-control-allow-origin", "*");
+  res.setHeader("access-control-allow-headers", "*, authorization");
+  res.setHeader("access-control-allow-methods", "GET, PUT, POST, DELETE, OPTIONS");
+  const json = (code, body) => {
+    res.writeHead(code, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method === "OPTIONS") return res.writeHead(204).end();
+
+  // reading a file: what https://<store>.private.blob.vercel-storage.com/<path> does
+  if (req.method === "GET" && u.pathname.startsWith("/files/")) {
+    const f = files.get(decodeURIComponent(u.pathname.slice(7)));
+    if (!f) return res.writeHead(404).end();
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    const total = f.body.length;
+    if (m && Number(m[1]) < total) {
+      const from = Number(m[1]);
+      const to = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+      res.writeHead(206, { "content-type": f.type, "content-length": to - from + 1, "content-range": `bytes ${from}-${to}/${total}`, "accept-ranges": "bytes" });
+      return res.end(f.body.subarray(from, to + 1));
+    }
+    res.writeHead(200, { "content-type": f.type, "content-length": total, "accept-ranges": "bytes" });
+    return res.end(f.body);
+  }
+  const type = req.headers["x-content-type"] || req.headers["content-type"] || "application/octet-stream";
+  const store = (pathname, body) => {
+    const p = req.headers["x-add-random-suffix"] === "1" ? suffixed(pathname) : pathname;
+    files.set(p, { body, type: String(type), at: new Date().toISOString() });
+    return meta(p);
+  };
+  if (req.method === "POST" && u.pathname === "/delete") {
+    for (const x of JSON.parse((await readAll(req)).toString()).urls ?? []) files.delete(pathOf(x));
+    return json(200, {});
+  }
+  if (req.method === "POST" && u.pathname === "/mpu") {
+    const action = req.headers["x-mpu-action"];
+    const pathname = u.searchParams.get("pathname");
+    if (action === "create") {
+      const key = randomBytes(8).toString("hex");
+      parts.set(key, { list: [], type: String(type) });
+      return json(200, { uploadId: key, key });
+    }
+    const up = parts.get(String(req.headers["x-mpu-upload-id"]));
+    const body = await readAll(req);
+    if (action === "upload") {
+      up.list[Number(req.headers["x-mpu-part-number"])] = body;
+      return json(200, { etag: `"${body.length}"` });
+    }
+    return json(200, store(pathname, Buffer.concat(up.list.filter(Boolean))));
+  }
+  if (req.method === "PUT") return json(200, store(u.searchParams.get("pathname") ?? pathOf(u.href), await readAll(req)));
+  if (req.method === "GET" && u.searchParams.get("url")) {
+    const p = pathOf(u.searchParams.get("url"));
+    return files.has(p) ? json(200, meta(p)) : json(404, { error: { code: "not_found", message: "The requested blob does not exist" } });
+  }
+  json(404, { error: { code: "not_found", message: "unknown request" } });
+});
+server.listen(PORT, () => console.log(`fake blob store on http://localhost:${PORT}`));

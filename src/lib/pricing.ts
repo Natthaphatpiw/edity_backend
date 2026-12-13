@@ -10,9 +10,9 @@
  *   hundreds of thousands of raw tokens.
  * - `PRICING_STAGE` (1 | 2 | 3) sets the launch → growth → profit margin curve in one knob, while
  *   keeping credit pack sticker prices and pack credit amounts unchanged:
- *     Stage 1 (Launch, default): CREDITS_PER_USD=60,  tierMult={balanced:1.00, pro:1.00}, proDiscount=20%
- *     Stage 2 (Growth):          CREDITS_PER_USD=85,  tierMult={balanced:1.00, pro:1.05}, proDiscount=20%
- *     Stage 3 (Profit harvest):  CREDITS_PER_USD=115, tierMult={balanced:1.00, pro:1.12}, proDiscount=15%
+ *     Stage 1 (Launch, default): CREDITS_PER_USD=60,  tierMult={balanced:1.00, pro:1.00}, proDiscount=10%
+ *     Stage 2 (Growth):          CREDITS_PER_USD=85,  tierMult={balanced:1.00, pro:1.05}, proDiscount=10%
+ *     Stage 3 (Profit harvest):  CREDITS_PER_USD=115, tierMult={balanced:1.00, pro:1.12}, proDiscount=10%
  * - Individual env vars (`CREDITS_PER_USD`, `AI_TIER_MULT_BALANCED`, `AI_TIER_MULT_PRO`,
  *   `PRO_PLAN_DISCOUNT_PCT`) always override the stage preset so you can micro-step gradually.
  *
@@ -72,16 +72,16 @@ const num = (name: string, fallback: number, min = 0) => {
 export type PricingStage = 1 | 2 | 3;
 
 const STAGE_PRESETS: Record<PricingStage, { creditsPerUsd: number; balancedMult: number; proMult: number; proDiscountPct: number }> = {
-  // Stage 1 — Launch & User Acquisition: low barrier (~20 balanced / ~30 pro cr/clip), 26–43% gross margin
-  1: { creditsPerUsd: 60, balancedMult: 1.0, proMult: 1.0, proDiscountPct: 20 },
+  // Stage 1 — Launch & User Acquisition: low barrier (~20 balanced / ~30 pro cr/clip), 10% Pro discount cap
+  1: { creditsPerUsd: 60, balancedMult: 1.0, proMult: 1.0, proDiscountPct: 10 },
   // Stage 2 — Growth & Optimization: healthy SaaS margin (48–60% gross margin), subtle Pro value premium
-  2: { creditsPerUsd: 85, balancedMult: 1.0, proMult: 1.05, proDiscountPct: 20 },
+  2: { creditsPerUsd: 85, balancedMult: 1.0, proMult: 1.05, proDiscountPct: 10 },
   // Stage 3 — Profit Harvest: full SaaS margin (61–75%+ gross margin), Pro mode captures commercial value
-  3: { creditsPerUsd: 115, balancedMult: 1.0, proMult: 1.12, proDiscountPct: 15 },
+  3: { creditsPerUsd: 115, balancedMult: 1.0, proMult: 1.12, proDiscountPct: 10 },
 };
 
 /**
- * The packs on offer. Nothing sells them yet: an admin adds one by hand and records the payment
+ * The packs on offer, sold through lib/payments.ts; an admin can also add one by hand
  * (POST /v1/admin/users/:id/credits). Price and credits stay the same in every stage; the stage
  * changes what a credit buys.
  */
@@ -184,6 +184,10 @@ export const TYPICAL_USD: Record<AITier, TierTypicalUsd> = {
  * What typical work costs in credits, for the "about N credits" hints in the app.
  * Top-level fields reflect the default tier (`pro`) for backward compatibility; `tiers` exposes both.
  */
+/** the free 15-second preview: which quality it uses, and where its AI bill stops */
+export const PREVIEW_TIER: AITier = "balanced";
+export const PREVIEW_MAX_USD = Number(process.env.PREVIEW_MAX_USD) > 0 ? Number(process.env.PREVIEW_MAX_USD) : 0.5;
+
 export function typicalCredits(opts?: { proPlan?: boolean }) {
   const forTier = (tier: AITier): TierTypicalCredits => {
     const u = TYPICAL_USD[tier];

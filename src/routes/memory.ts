@@ -13,12 +13,14 @@ import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
 import { fromRows, insert, STYLES } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
-import { bad, id, notFound, now, str, toResponse } from "../lib/http";
+import { bad, HttpError, id, notFound, now, str, toResponse } from "../lib/http";
+import { planOf } from "../lib/plans";
 import type { CreatorMemory, MemoryEvent, MemoryEventKind, StyleProfile } from "../shared/api/types";
 import type { StyleDNA } from "../shared/ai/reference";
 import type { UserPreferences } from "../shared/ai/contracts";
 
-const MAX_STYLES = 12;
+const MAX_STYLES_PRO = 30;
+const MAX_STYLES_FREE = 1;
 const MAX_EVENTS = 40;
 
 type Core = Omit<CreatorMemory, "styles">;
@@ -162,21 +164,28 @@ export const memory = new Hono<Env>()
       if (!b.dna?.summary) throw bad("ไม่มีข้อมูลสไตล์");
       const dna = b.dna;
       const m = await updateCore(u.id, async (core, q) => {
-        const [{ n }] = await q`select count(*)::int as n from style_profiles where user_id = ${u.id}`;
+        const [{ n }] = await q`select count(*)::int as n from style_profiles where user_id = ${u.id} and pack_id is null`;
+        const limit = planOf(u).styleLimit ?? (u.plan === "pro" ? MAX_STYLES_PRO : MAX_STYLES_FREE);
+        if (n >= limit) {
+          throw new HttpError(
+            402,
+            u.plan === "pro"
+              ? `เก็บสไตล์ส่วนตัวได้สูงสุด ${limit} สไตล์ ลบสไตล์เดิมที่ไม่ใช้ก่อนบันทึกใหม่`
+              : "แผนฟรีจำสไตล์การตัดต่อส่วนตัวได้ 1 สไตล์ อัปเกรดเป็น Edity Pro เพื่อเก็บหลายสไตล์แยกตามลูกค้าหรือช่องได้ไม่จำกัด",
+            "plan",
+          );
+        }
+        const [{ total }] = await q`select count(*)::int as total from style_profiles where user_id = ${u.id}`;
         const profile: StyleProfile = {
           id: id("sty"),
           name: str(b.name, 60) || `สไตล์จาก ${str(b.sourceName, 60) || "คลิปตัวอย่าง"}`,
           sourceName: str(b.sourceName, 120),
           dna,
-          isDefault: !!b.makeDefault || n === 0,
+          isDefault: !!b.makeDefault || total === 0,
           createdAt: now(),
         };
         if (profile.isDefault) await q`update style_profiles set is_default = false where user_id = ${u.id}`;
         await insert(q, STYLES, { ...profile, userId: u.id });
-        // keep the newest MAX_STYLES
-        await q`
-          delete from style_profiles where user_id = ${u.id} and id not in (
-            select id from style_profiles where user_id = ${u.id} order by created_at desc, id limit ${MAX_STYLES})`;
         pushEvent(core, "style", `จำสไตล์ "${profile.name}"`);
       });
       return c.json(m);

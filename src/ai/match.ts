@@ -12,7 +12,7 @@
  */
 import { sql } from "../db/sql";
 import { CREATORS, fromRow } from "../db/tables";
-import { creatorCard, totalFollowers } from "../lib/creators";
+import { creatorCard, scoreOf, totalFollowers } from "../lib/creators";
 import { Meter, allow, charge } from "../lib/credits";
 import { HttpError } from "../lib/http";
 import {
@@ -113,9 +113,14 @@ function byRules(k: Candidate, req: MatchRequest, hinted: MarketCategory | undef
     }
   } else score += 5;
 
-  if (c.reviewCount > 0) {
-    score += Math.round((c.rating / 5) * 6) + Math.min(4, Math.round(Math.log10(1 + c.completedOrders) * 2.5));
-    reasons.push(`รีวิว ${c.rating.toFixed(1)} จาก ${n(c.reviewCount)} รีวิว ส่งงานตรงเวลา ${c.onTimePct}%`);
+  const edityScore = scoreOf(c);
+  if (edityScore !== undefined) {
+    // up to 15: finished work on Edity counts as much as one matching category
+    score += Math.round((edityScore / 100) * 15);
+    reasons.push(`คะแนน Edity ${edityScore} จากงานที่จบแล้ว ${n(c.completedOrders)} งาน รีวิว ${c.rating.toFixed(1)}`);
+  } else if (c.reviewCount > 0) {
+    score += Math.round((c.rating / 5) * 6);
+    reasons.push(`รีวิว ${c.rating.toFixed(1)} จาก ${n(c.reviewCount)} รีวิว`);
   } else caution ??= "ยังไม่มีรีวิวในระบบ ขอดูผลงานก่อนตกลง";
 
   if (c.availability === "closed") {

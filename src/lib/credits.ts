@@ -11,13 +11,17 @@
  *
  * Accounts with status "trial" pass allow() with any balance and are charged nothing; their use
  * is still written to the ledger (free = true) so the real cost stays visible.
+ *
+ * A preview run (see 15 seconds before paying) works the same way for one run: it is opened by
+ * startPreview() for an account with no credits, once a month, and ends when its AI calls have
+ * cost PREVIEW_MAX_USD.
  */
 import type { Context } from "hono";
 import { sql, tx } from "../db/sql";
 import type { AITier } from "../shared/ai/contracts";
 import type { CreditEntry, CreditSummary, User } from "../shared/api/types";
 import { HttpError } from "./http";
-import { OVERDRAFT, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
+import { OVERDRAFT, PREVIEW_MAX_USD, PREVIEW_TIER, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
 
 /** the edit this call belongs to (one id per run in the web app), from the X-Edity-Run header */
 export function runOf(c: Context): string | undefined {
@@ -106,9 +110,20 @@ const NO_CREDITS = "เครดิตหมดแล้ว เติมเค�
  * A run that began with credits may finish below 0 (down to -OVERDRAFT), so the last credits
  * never leave a half-made clip behind; the next run needs a top-up.
  */
-export async function allow(user: User, runId?: string): Promise<void> {
+export async function allow(user: User, runId?: string, need = 1): Promise<void> {
   if (user.status === "suspended") throw new HttpError(403, "บัญชีนี้ถูกพักการใช้ AI ไว้ ติดต่อทีม Edity", "suspended");
-  if (user.status === "trial" || user.credits > 0) return;
+  if (user.status === "trial" || user.credits >= need) return;
+  if (need > 1) throw new HttpError(402, `ต้องใช้ ${need} เครดิต ตอนนี้มี ${Math.max(0, user.credits)} เครดิต`, "credits");
+  if (runId) {
+    // a free preview ends at its cost limit or after its two hours, and never gets the overdraft below:
+    // its calls are written as free, so the credits would not go down and it could go on for ever
+    const [preview] = await sql`
+      select created_at > now() - interval '2 hours' as open,
+        (select coalesce(sum(cost_usd), 0) from credit_ledger where user_id = ${user.id} and run_id = ${runId} and free) as usd
+      from preview_runs where run_id = ${runId} and user_id = ${user.id}`;
+    if (preview?.open && Number(preview.usd) < PREVIEW_MAX_USD) return;
+    if (preview) throw new HttpError(402, "ตัวอย่างฟรีรอบนี้ใช้ครบแล้ว เติมเครดิตเพื่อตัดทั้งคลิป", "credits");
+  }
   if (runId && user.credits > -OVERDRAFT) {
     const [started] = await sql`
       select 1 from credit_ledger
@@ -118,14 +133,48 @@ export async function allow(user: User, runId?: string): Promise<void> {
   throw new HttpError(402, NO_CREDITS, "credits");
 }
 
+/* ---------------- see 15 seconds before paying ---------------- */
+
+const PREVIEW_EVERY_DAYS = 30;
+
+async function isPreview(userId: string, runId: string): Promise<boolean> {
+  const [r] = await sql`select 1 from preview_runs where run_id = ${runId} and user_id = ${userId} and created_at > now() - interval '2 hours'`;
+  return !!r;
+}
+
+/** the quality a run may use: a free preview is always cut in the cheaper mode */
+export async function tierFor(userId: string, runId: string | undefined, asked: AITier): Promise<AITier> {
+  return runId && (await isPreview(userId, runId)) ? PREVIEW_TIER : asked;
+}
+
+/** when the account may open its next free preview; null = now */
+export async function nextPreviewAt(userId: string): Promise<string | null> {
+  const [r] = await sql`select max(created_at) + make_interval(days => ${PREVIEW_EVERY_DAYS}) as at from preview_runs where user_id = ${userId}`;
+  return r?.at && new Date(r.at as string).getTime() > Date.now() ? new Date(r.at as string).toISOString() : null;
+}
+
+export async function startPreview(user: User, runId: string | undefined): Promise<void> {
+  if (!runId) throw new HttpError(400, "ไม่พบรหัสงานตัดต่อ");
+  if (user.status === "suspended") throw new HttpError(403, "บัญชีนี้ถูกพักการใช้ AI ไว้ ติดต่อทีม Edity", "suspended");
+  if (!user.emailVerified) throw new HttpError(403, "ยืนยันอีเมลก่อนใช้ตัวอย่างฟรี", "verify");
+  if (user.credits > 0 || user.status === "trial") throw new HttpError(400, "ยังมีเครดิตอยู่ ตัดทั้งคลิปได้เลย");
+  await tx(async (q) => {
+    await q`select id from users where id = ${user.id} for update`;
+    const [used] = await q`select run_id from preview_runs where user_id = ${user.id} and created_at > now() - make_interval(days => ${PREVIEW_EVERY_DAYS}) limit 1`;
+    if (used && used.run_id !== runId) throw new HttpError(402, "ใช้ตัวอย่างฟรีของเดือนนี้ไปแล้ว เติมเครดิตเพื่อตัดทั้งคลิป", "credits");
+    if (!used) await q`insert into preview_runs (run_id, user_id) values (${runId}, ${user.id}) on conflict do nothing`;
+  });
+}
+
 /**
  * Prices what `meter` collected and takes it from the account. Never throws: the work is
  * already done, so a bookkeeping error is logged instead of failing the creator's request.
  * `ref` makes it safe to call twice for the same piece of work (a retried queue step).
+ * `flat` is a fixed price in credits, shown to the creator before they press the button.
  */
-export async function charge(userId: string, o: { kind: string; meter: Meter; runId?: string | null; ref?: string; tier?: AITier }): Promise<void> {
+export async function charge(userId: string, o: { kind: string; meter: Meter; runId?: string | null; ref?: string; tier?: AITier; flat?: number }): Promise<void> {
   const usd = o.meter.usd;
-  if (!(usd > 0)) return;
+  if (!(usd > 0) && !o.flat) return;
   try {
     await tx(async (q) => {
       if (o.ref) {
@@ -134,14 +183,19 @@ export async function charge(userId: string, o: { kind: string; meter: Meter; ru
       }
       const [u] = await q`select status, credits, credit_carry, plan, plan_until from users where id = ${userId} for update`;
       if (!u) return;
-      const free = u.status === "trial";
+      const preview = !!o.runId && Number(u.credits) <= 0 && (await q`select 1 from preview_runs where run_id = ${o.runId} and user_id = ${userId}`).length > 0;
+      const free = u.status === "trial" || preview;
       const proPlan = u.plan === "pro" && (!u.plan_until || Date.parse(String(u.plan_until)) > Date.now());
-      const amount = Math.round(creditsFor(usd, { tier: o.tier, proPlan }) * 10_000) / 10_000;
-      const discountApplied = o.tier === "pro" && proPlan && PRO_PLAN_DISCOUNT_PCT > 0;
+      const amount = o.flat ?? Math.round(creditsFor(usd, { tier: o.tier, proPlan }) * 10_000) / 10_000;
+      const discountApplied = !o.flat && o.tier === "pro" && proPlan && PRO_PLAN_DISCOUNT_PCT > 0;
       const note = o.tier ? (discountApplied ? `tier:pro (-${PRO_PLAN_DISCOUNT_PCT}% Pro)` : `tier:${o.tier}`) : null;
       let credits = Number(u.credits);
       let charged = 0;
-      if (!free) {
+      if (!free && o.flat) {
+        charged = o.flat;
+        credits -= charged;
+        await q`update users set credits = ${credits} where id = ${userId}`;
+      } else if (!free) {
         const total = Number(u.credit_carry) + amount;
         charged = Math.floor(total + 1e-9);
         credits -= charged;
@@ -200,6 +254,10 @@ function label(kinds: string[]): string {
   if (has("image") || has("search")) return "image";
   if (has("style-reference")) return "style";
   if (has("match")) return "match";
+  if (has("script")) return "script";
+  if (has("hooks")) return "hooks";
+  if (has("lemon8")) return "lemon8";
+  if (has("brief") || has("proposal")) return "writing";
   return "other";
 }
 

@@ -1,38 +1,44 @@
 /**
- * KOL marketplace, modelled on how Fastwork works (services with packages, job board with
- * offers, money held until the buyer approves) and adapted to creator work: the creator
- * submits a draft for approval BEFORE posting, then submits the live post link.
+ * KOL marketplace, modelled on how Fastwork works (services with packages, job board with offers,
+ * money held until the buyer approves) and adapted to creator work: the creator submits a draft
+ * for approval before posting, then the live post link.
  *
- * Payments are simulated. With demo creators (seed data, no real owner) the buyer may also
- * play the creator's side so the whole flow can be tried alone; the UI says so.
+ * The rules of an order (who may press what, fees, deadlines, payouts) are in lib/orders.ts;
+ * taking the money is lib/payments.ts. Sample creators (seed data) take no real money: the buyer
+ * rehearses the whole flow, the creator's side included, and the app says so.
  *
- * Every order change is one transaction that locks the order row (`select … for update`),
- * so two tabs pressing buttons at once cannot both win.
+ *   /deals   a client the creator found outside Edity: the creator writes the deal, the client
+ *            accepts it at /deal/<token> and pays here, for FEES.byocPct
  */
+import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
-import { blobPath, viewableUrl } from "../lib/blob";
 import { contains, sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES } from "../db/tables";
+import { byKey, CREATORS, DEAL_INVITES, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES, type CreatorRow, type DealInviteRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
-import { creatorCard, creatorPublic } from "../lib/creators";
+import { briefObject, hire, jobView, joinCampaign, packPrice } from "../lib/campaigns";
+import { templateOutline } from "../lib/template-view";
+import { creatorCard, creatorPublic, isBoosted } from "../lib/creators";
 import { employerOf, employerPublic, ensureEmployer } from "../lib/employers";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { underDailyLimit } from "../lib/limits";
+import { act, adDays, canActAs, loadCtx, newOrder, orderBrief, orderListColumns, orderView, partyOf, slipInReview, sweepOrders, systemMessage, withOrder, type ActionBody, type Ctx } from "../lib/orders";
+import { activeEmployerPlan } from "../lib/plans";
 import {
+  CAMPAIGN_GOALS,
   CONTENT_STYLES,
   DEAL_TYPES,
   FEES,
   MARKET_CATEGORIES,
   PLATFORMS,
+  type CampaignGoal,
   type ContentStyle,
-  type CreatorContact,
   type CreatorProfile,
+  type DealInvite,
   type DealType,
   type JobPost,
   type MarketCategory,
-  type Order,
   type OrderAction,
   type OrderParty,
-  type OrderStatus,
   type Platform,
   type Proposal,
   type Service,
@@ -40,266 +46,39 @@ import {
   type User,
 } from "../shared/api/types";
 
-const HOUR = 3_600_000;
-
 /* ---------------- services ---------------- */
 /** service row + its creator as JSON, so one query builds a card */
 const withCreator = (q: Q) => q`select s.*, to_jsonb(c.*) as creator_row from services s join creators c on c.id = s.creator_id`;
 
 function card(row: Record<string, unknown>): ServiceCard {
   const s = fromRow(SERVICES, row);
-  const c = fromRow(CREATORS, row.creator_row as Record<string, unknown>);
+  const c: CreatorRow = fromRow(CREATORS, row.creator_row as Record<string, unknown>);
   return {
     ...s,
     creator: { id: c.id, handle: c.handle, name: c.name, level: c.level, verified: c.verified, platforms: c.platforms, responseHours: c.responseHours, demo: c.demo, avatar: c.avatar },
     startingPrice: Math.min(...s.packages.map((p) => p.price)),
+    ...(isBoosted(c) ? { boosted: true } : {}),
   };
 }
 
 /** a draft profile is its owner's alone */
 const canSee = (c: CreatorProfile, u: User | null) => (c.status ?? "published") === "published" || (!!c.userId && c.userId === u?.id);
 
-/* ---------------- orders ---------------- */
-/** an order and the creator it belongs to; the creator decides who may act */
-type Ctx = { o: Order; c: CreatorProfile | undefined };
+/* ---------------- deals brought from outside ---------------- */
 
-function partyOf({ o, c }: Ctx, u: User): OrderParty | null {
-  if (o.buyerId === u.id) return "buyer";
-  if (c?.userId === u.id) return "creator";
-  return null;
+/** these two already work together, or met, on Edity: the normal fees apply */
+async function metOnEdity(q: Q, buyerId: string, creatorId: string): Promise<boolean> {
+  const [r] = await q`
+    select exists (select 1 from orders where buyer_id = ${buyerId} and creator_id = ${creatorId} and not is_byoc and status not in ('cancelled', 'awaiting_payment'))
+        or exists (select 1 from proposals p join jobs j on j.id = p.job_id where j.owner_id = ${buyerId} and p.creator_id = ${creatorId})
+        or exists (select 1 from campaign_members m join campaigns c on c.id = m.campaign_id where c.employer_user_id = ${buyerId} and m.creator_id = ${creatorId}) as met`;
+  return !!r?.met;
 }
 
-/** buyer may also act for a demo creator (seed profile without a real owner) */
-function canActAs({ o, c }: Ctx, u: User, need: "buyer" | "creator") {
-  if (need === "buyer") return o.buyerId === u.id;
-  return c?.userId === u.id || (!!c?.demo && !c.userId && o.buyerId === u.id);
-}
-
-function push(o: Order, status: OrderStatus, by: OrderParty, note?: string) {
-  o.status = status;
-  o.events.push({ at: now(), status, by, note });
-}
-
-/**
- * Auto-approve the draft / auto-confirm the post when the buyer goes quiet (72h, like
- * Fastwork's 3 days). Returns what changed so the caller can persist it.
- */
-function sweep(o: Order): { changed: boolean; completed: boolean } {
-  if (!o.autoAt || Date.parse(o.autoAt) > Date.now()) return { changed: false, completed: false };
-  if (o.status === "draft_submitted") {
-    push(o, "draft_approved", "system", "อนุมัติร่างอัตโนมัติ เพราะไม่มีการตอบกลับภายใน 72 ชั่วโมง");
-    o.autoAt = undefined;
-    return { changed: true, completed: false };
-  }
-  if (o.status === "posted") {
-    push(o, "completed", "system", "ยืนยันโพสต์อัตโนมัติ ปล่อยเงินให้ครีเอเตอร์");
-    o.autoAt = undefined;
-    return { changed: true, completed: true };
-  }
-  return { changed: false, completed: false };
-}
-
-/** a finished order counts toward the creator's record and the service's order count */
-async function bumpCreator(q: Q, o: Order) {
-  const [{ n }] = await q`
-    select count(*)::int as n from orders
-    where id <> ${o.id} and buyer_id = ${o.buyerId} and creator_id = ${o.creatorId} and status = 'completed'`;
-  await q`
-    update creators
-    set completed_orders = completed_orders + 1, repeat_clients = repeat_clients + ${n === 1 ? 1 : 0}
-    where id = ${o.creatorId}`;
-  if (o.serviceId) await q`update services set orders = orders + 1 where id = ${o.serviceId}`;
-}
-
-async function loadCtx(q: Q, orderId: string, lock = false): Promise<Ctx | undefined> {
-  const o = await byKey(q, ORDERS, orderId, lock);
-  if (!o) return undefined;
-  return { o, c: await byKey(q, CREATORS, o.creatorId) };
-}
-
-/** locks the order, applies any due auto-step, then runs `fn`; saves the order afterwards */
-async function withOrder<T>(orderId: string, u: User, fn: (ctx: Ctx, q: Q) => T | Promise<T>, opts: { buyerOnly?: boolean } = {}) {
-  return tx(async (q) => {
-    const ctx = await loadCtx(q, orderId, true);
-    if (!ctx || !partyOf(ctx, u) || (opts.buyerOnly && ctx.o.buyerId !== u.id)) throw notFound("ออเดอร์");
-    const swept = sweep(ctx.o);
-    if (swept.completed) await bumpCreator(q, ctx.o);
-    const out = await fn(ctx, q);
-    await save(q, ORDERS, ctx.o);
-    return { ctx, out };
-  });
-}
-
-/** catches up orders whose 72h timer ran out (each in its own short transaction) */
-async function sweepDue(orders: Order[]) {
-  const due = orders.filter((o) => o.autoAt && Date.parse(o.autoAt) <= Date.now());
-  for (const d of due)
-    await tx(async (q) => {
-      const o = await byKey(q, ORDERS, d.id, true);
-      if (!o) return;
-      const swept = sweep(o);
-      if (!swept.changed) return;
-      if (swept.completed) await bumpCreator(q, o);
-      await save(q, ORDERS, o);
-      Object.assign(d, o, { autoAt: o.autoAt });
-    });
-}
-
-async function orderView(ctx: Ctx, u: User) {
-  const { o, c } = ctx;
-  // what the creator chose to share with paying buyers (Creator Hub → profile); the buyer sees it once the order is paid
-  let reach: Partial<CreatorContact> = {};
-  if (o.contactUnlocked && c && o.buyerId === u.id) {
-    const [r] = await sql`select contact from creators where id = ${c.id}`;
-    reach = (r?.contact ?? {}) as Partial<CreatorContact>;
-  }
-  // files attached from a private Blob store open through signed links that expire
-  const folder = blobPath("orders", o.id);
-  const deliveries = o.deliveries.map((d) => ({ ...d, link: viewableUrl(d.link, folder) }));
-  return {
-    order: { ...o, deliveries },
-    party: partyOf(ctx, u),
-    actingAsDemoCreator: !!c?.demo && !c.userId && o.buyerId === u.id,
-    creator: c ? creatorPublic(c) : undefined,
-    contact:
-      o.contactUnlocked && c
-        ? {
-            handle: c.handle,
-            note: "ติดต่อผ่านแชตนี้ได้เลย ข้อมูลติดต่อเปิดให้หลังชำระเงิน",
-            ...(reach.line ? { line: reach.line } : {}),
-            ...(reach.phone ? { phone: reach.phone } : {}),
-            ...(reach.email ? { email: reach.email } : {}),
-          }
-        : undefined,
-  };
-}
-
-async function newOrder(
-  q: Q,
-  args: {
-    buyer: User;
-    creator: CreatorProfile;
-    title: string;
-    packageName: string;
-    deliverables: string[];
-    price: number;
-    days: number;
-    revisions: number;
-    serviceId?: string;
-    jobId?: string;
-    proposalId?: string;
-    note?: string;
-  },
-): Promise<Order> {
-  const o: Order = {
-    id: id("ord"),
-    buyerId: args.buyer.id,
-    buyerName: args.buyer.name,
-    creatorId: args.creator.id,
-    creatorName: args.creator.name,
-    serviceId: args.serviceId,
-    jobId: args.jobId,
-    proposalId: args.proposalId,
-    title: args.title,
-    packageName: args.packageName,
-    deliverables: args.deliverables,
-    price: args.price,
-    buyerFee: Math.round((args.price * FEES.buyerPct) / 100),
-    creatorFee: Math.round((args.price * FEES.creatorPct) / 100),
-    days: args.days,
-    revisionsAllowed: args.revisions,
-    revisionsUsed: 0,
-    status: "awaiting_payment",
-    events: [{ at: now(), status: "awaiting_payment", by: "buyer", note: "สร้างออเดอร์" }],
-    deliveries: [],
-    messages: [],
-    contactUnlocked: false,
-    createdAt: now(),
-  };
-  if (args.note) o.messages.push({ id: id("msg"), at: now(), from: "buyer", text: args.note });
-  o.messages.push({
-    id: id("msg"),
-    at: now(),
-    from: "system",
-    text: `ชำระเงินแล้วเงินจะพักไว้กับ Edity จนกว่าคุณอนุมัติงาน ข้อมูลติดต่อนอกแพลตฟอร์มจะเปิดให้หลังชำระเงิน`,
-  });
-  return insert(q, ORDERS, o);
-}
-
-const LINK = /^https?:\/\/\S+$/i;
-
-/** applies one action to the order in memory; returns true when the order just completed */
-function act(ctx: Ctx, u: User, action: OrderAction, b: { note?: string; link?: string }): boolean {
-  const { o } = ctx;
-  const note = str(b.note, 1000);
-  const link = str(b.link, 400);
-  const need = (who: "buyer" | "creator") => {
-    if (!canActAs(ctx, u, who)) throw forbidden(who === "buyer" ? "ขั้นนี้นายจ้างเป็นคนกด" : "ขั้นนี้ครีเอเตอร์เป็นคนกด");
-  };
-  const from = (...s: OrderStatus[]) => {
-    if (!s.includes(o.status)) throw bad("ทำรายการนี้ในสถานะปัจจุบันไม่ได้");
-  };
-  switch (action) {
-    case "pay":
-      need("buyer");
-      from("awaiting_payment");
-      push(o, "in_progress", "buyer", `ชำระ ฿${(o.price + o.buyerFee).toLocaleString()} (จำลอง) เงินพักไว้กับ Edity`);
-      o.contactUnlocked = true;
-      return false;
-    case "submit_draft":
-      need("creator");
-      from("in_progress", "revision_requested");
-      if (!LINK.test(link)) throw bad("แนบลิงก์ร่างคลิป (ขึ้นต้นด้วย https://)");
-      o.deliveries.push({ at: now(), kind: "draft", link, note });
-      push(o, "draft_submitted", "creator", note || "ส่งร่างให้ตรวจ");
-      o.autoAt = new Date(Date.now() + FEES.autoApproveHours * HOUR).toISOString();
-      return false;
-    case "request_revision":
-      need("buyer");
-      from("draft_submitted");
-      if (o.revisionsUsed >= o.revisionsAllowed) throw bad(`ขอแก้ครบ ${o.revisionsAllowed} ครั้งตามแพ็กเกจแล้ว อนุมัติงานหรือคุยในแชตเพื่อเพิ่มรอบแก้`);
-      if (note.length < 5) throw bad("บอกจุดที่อยากให้แก้สั้น ๆ");
-      o.revisionsUsed++;
-      o.autoAt = undefined;
-      push(o, "revision_requested", "buyer", note);
-      return false;
-    case "approve_draft":
-      need("buyer");
-      from("draft_submitted");
-      o.autoAt = undefined;
-      push(o, "draft_approved", "buyer", note || "อนุมัติร่าง ลงโพสต์ได้");
-      return false;
-    case "submit_post":
-      need("creator");
-      from("draft_approved");
-      if (!LINK.test(link)) throw bad("แนบลิงก์โพสต์จริง (ขึ้นต้นด้วย https://)");
-      o.deliveries.push({ at: now(), kind: "post", link, note });
-      push(o, "posted", "creator", note || "ลงโพสต์แล้ว");
-      o.autoAt = new Date(Date.now() + FEES.autoApproveHours * HOUR).toISOString();
-      return false;
-    case "confirm_post":
-      need("buyer");
-      from("posted");
-      o.autoAt = undefined;
-      push(o, "completed", "buyer", `ยืนยันโพสต์ ปล่อยเงิน ฿${(o.price - o.creatorFee).toLocaleString()} ให้ครีเอเตอร์`);
-      return true;
-    case "cancel":
-      from("awaiting_payment");
-      if (!canActAs(ctx, u, "buyer") && !canActAs(ctx, u, "creator")) throw forbidden();
-      push(o, "cancelled", o.buyerId === u.id ? "buyer" : "creator", note || "ยกเลิกก่อนชำระเงิน");
-      return false;
-    case "dispute":
-      from("in_progress", "draft_submitted", "revision_requested", "draft_approved", "posted");
-      if (!canActAs(ctx, u, "buyer") && !canActAs(ctx, u, "creator")) throw forbidden();
-      if (note.length < 10) throw bad("อธิบายปัญหาอย่างน้อย 10 ตัวอักษร");
-      o.autoAt = undefined;
-      push(o, "disputed", o.buyerId === u.id ? "buyer" : "creator", note);
-      o.messages.push({ id: id("msg"), at: now(), from: "system", text: "ทีม Edity รับเรื่องแล้ว เงินยังพักไว้จนกว่าจะตัดสิน (โหมดทดลอง: ยังไม่มีทีมตัดสินจริง)" });
-      return false;
-    default:
-      throw bad("ไม่รู้จักคำสั่งนี้");
-  }
-}
+const dealPublic = ({ creatorId: _c, ...d }: DealInviteRow): DealInvite => ({
+  ...d,
+  status: d.status === "open" && Date.parse(d.expiresAt) < Date.now() ? "cancelled" : d.status,
+});
 
 /** proposal with the public bits of its creator */
 const proposalWithCreator = (p: Proposal, cr: CreatorProfile | undefined): Proposal =>
@@ -331,7 +110,7 @@ export const market = new Hono<Env>()
               ? sql`${startingPrice} asc`
               : sort === "price_desc"
                 ? sql`${startingPrice} desc`
-                : sql`(s.rating * 20 + log(1 + s.orders) * 8 - c.response_hours) desc`;
+                : sql`(coalesce(c.boost_until > now(), false)) desc, (s.rating * 20 + log(1 + s.orders) * 8 - c.response_hours) desc`;
       const rows = await sql`
         select s.*, to_jsonb(c.*) as creator_row
         from services s join creators c on c.id = s.creator_id
@@ -396,8 +175,8 @@ export const market = new Hono<Env>()
               ? sql`c.joined_at desc`
               : sort === "price_asc"
                 ? sql`nullif(${price}, 0) asc nulls last`
-                : // open for work first, then track record; a new profile with no orders still gets a turn
-                  sql`(case c.availability when 'closed' then 0 else 1 end) desc, (c.rating * 20 + log(1 + c.completed_orders) * 8 + (case when c.verified then 6 else 0 end)) desc, c.joined_at desc`;
+                : // promoted profiles (labelled in the app), open for work, then track record; a new profile still gets a turn
+                  sql`(coalesce(c.boost_until > now(), false)) desc, (case c.availability when 'closed' then 0 else 1 end) desc, (c.rating * 20 + log(1 + c.completed_orders) * 8 + (case when c.completed_orders >= 3 then (c.on_time_pct - 90) * 0.3 else 0 end) + (case when c.verified then 6 else 0 end)) desc, c.joined_at desc`;
       const rows = await sql`
         select c.*, ${price} as price_from,
           (select count(*)::int from services s where s.creator_id = c.id and s.status = 'published') as service_count,
@@ -443,7 +222,7 @@ export const market = new Hono<Env>()
         creator: creatorPublic(cr),
         services: services.map(card),
         reviews: fromRows(REVIEWS, reviews),
-        templates: fromRows(TEMPLATES, templates),
+        templates: fromRows(TEMPLATES, templates).map(templateOutline),
         mine,
         ...(u && !mine ? { saved: !!sv } : {}),
       });
@@ -452,11 +231,11 @@ export const market = new Hono<Env>()
     }
   })
 
-  /** buyer orders a service package */
+  /** a buyer orders a service package */
   .post("/orders", async (c) => {
     try {
       const u = requireUser(c);
-      const b = (await c.req.json()) as { serviceId?: string; tier?: string; note?: string };
+      const b = (await c.req.json()) as { serviceId?: string; tier?: string; note?: string; editableHandoff?: boolean; sparkAdsDays?: number };
       const s: Service | undefined = await byKey(sql, SERVICES, b.serviceId);
       if (!s || (s.status ?? "published") !== "published") throw notFound("บริการ");
       const p = s.packages.find((x) => x.tier === b.tier) ?? s.packages[0];
@@ -474,8 +253,140 @@ export const market = new Hono<Env>()
         revisions: p.revisions,
         serviceId: s.id,
         note: str(b.note, 1000) || undefined,
+        editableHandoff: !!b.editableHandoff,
+        sparkAdsDays: int(b.sparkAdsDays, 0),
       });
       return c.json(await orderView({ o, c: cr }, u));
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /* ---- deals brought from outside (BYOC) ---- */
+  .get("/deals", async (c) => {
+    try {
+      const u = requireUser(c);
+      const rows = u.creatorId ? await sql`select * from deal_invites where creator_id = ${u.creatorId} order by created_at desc limit 50` : [];
+      return c.json({ items: fromRows(DEAL_INVITES, rows).map(dealPublic) });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  .post("/deals", async (c) => {
+    try {
+      const u = requireUser(c);
+      const cr = await byKey(sql, CREATORS, u.creatorId);
+      if (!cr) throw new HttpError(403, "สร้างโปรไฟล์ครีเอเตอร์ใน Creator Hub ก่อน", "profile");
+      const b = (await c.req.json()) as Partial<DealInvite>;
+      const title = str(b.title, 100);
+      if (title.length < 4) throw bad("ใส่ชื่องานอย่างน้อย 4 ตัวอักษร");
+      const price = int(b.price);
+      if (price < 300 || price > 1_000_000) throw bad("ราคาต้องอยู่ระหว่าง 300 ถึง 1,000,000 บาท");
+      if (!(await underDailyLimit(`user:${u.id}`, "deal", 20))) throw new HttpError(429, "สร้างลิงก์ดีลครบจำนวนของวันนี้แล้ว");
+      const deliverables = (Array.isArray(b.deliverables) ? b.deliverables : []).map((d) => str(d, 120)).filter(Boolean).slice(0, 8);
+      const d = await insert(sql, DEAL_INVITES, {
+        id: id("deal"),
+        token: randomBytes(12).toString("base64url"),
+        creatorId: cr.id,
+        title,
+        clientName: str(b.clientName, 80),
+        price,
+        days: Math.min(90, Math.max(1, int(b.days, 7))),
+        revisions: Math.min(10, Math.max(0, int(b.revisions, 2))),
+        deliverables: deliverables.length ? deliverables : ["คลิปแนวตั้ง 1 คลิป"],
+        note: str(b.note, 1000),
+        sparkAdsDays: adDays(b.sparkAdsDays),
+        editableHandoff: !!b.editableHandoff,
+        sendsProduct: !!b.sendsProduct,
+        termsText: str(b.termsText, 2000),
+        status: "open",
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        createdAt: now(),
+      });
+      return c.json({ deal: dealPublic(d) });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  .post("/deals/:id/cancel", async (c) => {
+    try {
+      const u = requireUser(c);
+      const rows = await sql`
+        update deal_invites set status = 'cancelled' where id = ${c.req.param("id")} and creator_id = ${u.creatorId ?? ""} and status = 'open' returning *`;
+      if (!rows[0]) throw notFound("ดีลที่ยังเปิดอยู่");
+      return c.json({ deal: dealPublic(fromRow(DEAL_INVITES, rows[0])) });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  /** what the client sees at /deal/<token>; anyone with the link may read it */
+  .get("/deals/:token", async (c) => {
+    try {
+      const [row] = await sql`select * from deal_invites where token = ${c.req.param("token")}`;
+      if (!row) throw notFound("ดีลนี้");
+      const d = fromRow(DEAL_INVITES, row);
+      const cr = await byKey(sql, CREATORS, d.creatorId);
+      if (!cr) throw notFound("ดีลนี้");
+      const u = c.get("user");
+      const met = u ? await metOnEdity(sql, u.id, cr.id) : false;
+      const emp = met ? await employerOf(sql, u!.id) : undefined;
+      const pct = met ? (activeEmployerPlan(emp?.plan, emp?.planUntil) !== "free" ? FEES.buyerProPct : FEES.buyerPct) : 0;
+      const base = d.price + (d.editableHandoff ? FEES.editableHandoffThb : 0);
+      const buyerFee = Math.round((base * pct) / 100);
+      const deal = dealPublic(d);
+      const mine = !!u && cr.userId === u.id;
+      const [o] = u && d.orderId ? await sql`select buyer_id from orders where id = ${d.orderId}` : [];
+      const canOpen = mine || (!!o && o.buyer_id === u?.id);
+      return c.json({
+        deal: { ...deal, creator: creatorCard(cr), ...(canOpen ? {} : { orderId: undefined }) },
+        mine,
+        buyerFee,
+        total: base + buyerFee,
+      });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  .post("/deals/:token/accept", async (c) => {
+    try {
+      const u = requireUser(c);
+      const ctx = await tx(async (q): Promise<Ctx> => {
+        const [row] = await q`select * from deal_invites where token = ${c.req.param("token")} for update`;
+        if (!row) throw notFound("ดีลนี้");
+        const d = fromRow(DEAL_INVITES, row);
+        const cr = await byKey(q, CREATORS, d.creatorId);
+        if (!cr) throw notFound("ดีลนี้");
+        if (cr.userId === u.id) throw bad("นี่คือดีลของคุณเอง ส่งลิงก์นี้ให้ลูกค้ากดรับ");
+        if (d.status === "accepted") {
+          const o = await byKey(q, ORDERS, d.orderId);
+          if (o?.buyerId === u.id) return { o, c: cr };
+          throw bad("ดีลนี้มีคนกดรับไปแล้ว");
+        }
+        if (dealPublic(d).status !== "open") throw bad("ดีลนี้ปิดแล้ว ขอลิงก์ใหม่จากครีเอเตอร์");
+        const o = await newOrder(q, {
+          buyer: u,
+          creator: cr,
+          title: d.title,
+          packageName: "ดีลจากลิงก์ของครีเอเตอร์",
+          deliverables: d.deliverables,
+          price: d.price,
+          days: d.days,
+          revisions: d.revisions,
+          isByoc: !(await metOnEdity(q, u.id, cr.id)),
+          editableHandoff: d.editableHandoff,
+          sparkAdsDays: d.sparkAdsDays,
+          sendsProduct: d.sendsProduct,
+          extraTerms: d.termsText,
+          creatorAgreed: true,
+        });
+        if (d.note) systemMessage(o, `ข้อความจากครีเอเตอร์: ${d.note}`);
+        await save(q, ORDERS, o);
+        d.status = "accepted";
+        d.orderId = o.id;
+        await save(q, DEAL_INVITES, d);
+        return { o, c: cr };
+      });
+      return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
     }
@@ -484,14 +395,17 @@ export const market = new Hono<Env>()
   .get("/orders", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`
-        select o.* from orders o left join creators c on c.id = o.creator_id
+      const mine = (q: Q) => q`
+        select ${q(orderListColumns.map((col) => `o.${col}`))}, (o.editable_project is not null) as has_project
+        from orders o left join creators c on c.id = o.creator_id
         where o.buyer_id = ${u.id} or c.user_id = ${u.id}
         order by o.created_at desc
         limit 200`;
-      const mine = fromRows(ORDERS, rows);
-      await sweepDue(mine);
-      return c.json({ items: mine, total: mine.length });
+      let rows = await mine(sql);
+      const due = rows.filter((r) => r.auto_at && new Date(r.auto_at as string).getTime() <= Date.now()).map((r) => String(r.id));
+      if (due.length && (await sweepOrders(due))) rows = await mine(sql);
+      const items = rows.map((r) => ({ ...orderBrief(fromRow(ORDERS, r)), ...(r.has_project ? { hasProject: true } : {}) }));
+      return c.json({ items, total: items.length });
     } catch (e) {
       return toResponse(e);
     }
@@ -500,7 +414,10 @@ export const market = new Hono<Env>()
   .get("/orders/:id", async (c) => {
     try {
       const u = requireUser(c);
-      const { ctx } = await withOrder(c.req.param("id"), u, () => undefined);
+      const oid = c.req.param("id");
+      let ctx = await loadCtx(sql, oid);
+      if (!ctx || !partyOf(ctx, u)) throw notFound("ออเดอร์");
+      if (ctx.o.autoAt && Date.parse(ctx.o.autoAt) <= Date.now() && (await sweepOrders([oid]))) ctx = (await loadCtx(sql, oid))!;
       return c.json(await orderView(ctx, u));
     } catch (e) {
       return toResponse(e);
@@ -510,9 +427,10 @@ export const market = new Hono<Env>()
   .post("/orders/:id/actions", async (c) => {
     try {
       const u = requireUser(c);
-      const b = (await c.req.json()) as { action: OrderAction; note?: string; link?: string };
+      const b = (await c.req.json()) as ActionBody & { action: OrderAction };
       const { ctx } = await withOrder(c.req.param("id"), u, async (ctx, q) => {
-        if (act(ctx, u, b.action, b)) await bumpCreator(q, ctx.o);
+        if (b.action === "cancel" && (await slipInReview(q, ctx.o.id))) throw bad("มีสลิปของงานนี้รอทีม Edity ตรวจอยู่ ยกเลิกได้หลังตรวจเสร็จ");
+        act(ctx, u, b.action, b);
       });
       return c.json(await orderView(ctx, u));
     } catch (e) {
@@ -589,9 +507,9 @@ export const market = new Hono<Env>()
         ${category && category in MARKET_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${platform && platform in PLATFORMS ? sql`and platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${q ? sql`and concat_ws(' ', title, body, brand_name) ilike ${contains(q)}` : sql``}
-        order by created_at desc, id
+        order by coalesce(featured_until > now(), false) desc, created_at desc, id
         limit 300`;
-      const items = fromRows(JOBS, rows);
+      const items = fromRows(JOBS, rows).map(jobView);
       return c.json({ items, total: items.length });
     } catch (e) {
       return toResponse(e);
@@ -601,7 +519,7 @@ export const market = new Hono<Env>()
   .get("/jobs/mine", async (c) => {
     try {
       const u = requireUser(c);
-      const posted = fromRows(JOBS, await sql`select * from jobs where owner_id = ${u.id} order by created_at desc`);
+      const posted = fromRows(JOBS, await sql`select * from jobs where owner_id = ${u.id} order by created_at desc`).map(jobView);
       const offered = u.creatorId
         ? (
             await sql`
@@ -637,7 +555,8 @@ export const market = new Hono<Env>()
         proposalWithCreator(fromRow(PROPOSALS, r), r.creator_row ? fromRow(CREATORS, r.creator_row as Record<string, unknown>) : undefined),
       );
       const emp = await employerOf(sql, j.ownerId);
-      return c.json({ job: j, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
+      const fixed = await packPrice(sql, j.campaignId);
+      return c.json({ job: { ...jobView(j), ...(fixed ? { fixedPrice: fixed } : {}) }, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -679,6 +598,13 @@ export const market = new Hono<Env>()
           creatorsWanted: Math.min(50, Math.max(1, int(b.creatorsWanted, 1))),
           usageRights: str(b.usageRights, 120),
           sendsProduct: !!b.sendsProduct,
+          goal: b.goal && b.goal in CAMPAIGN_GOALS ? (b.goal as CampaignGoal) : "organic",
+          smartBrief: briefObject(b.smartBrief),
+          evergreen: !!b.evergreen,
+          threeHooks: !!b.threeHooks,
+          sparkAdsDays: adDays(b.sparkAdsDays),
+          editableHandoff: !!b.editableHandoff,
+          agreementText: str(b.agreementText, 4000),
         };
         return insert(q, JOBS, j);
       });
@@ -723,10 +649,14 @@ export const market = new Hono<Env>()
         const [dup] = await q`select 1 from proposals where job_id = ${j.id} and creator_id = ${creatorId}`;
         if (dup) throw bad("คุณยื่นข้อเสนองานนี้แล้ว");
         if (message.length < 30) throw bad("เล่าว่าจะทำงานนี้ยังไงอย่างน้อย 30 ตัวอักษร");
-        if (price < 100) throw bad("ใส่ราคาที่เสนอ");
-        const p: Proposal = { id: id("prp"), jobId: j.id, creatorId, message, price, days: Math.max(1, int(b.days, 7)), status: "sent", createdAt: now() };
+        const fixed = await packPrice(q, j.campaignId);
+        if (fixed && price !== fixed) throw bad(`งานนี้แบรนด์จ่ายล่วงหน้าไว้แล้ว ค่าจ้างคนละ ${fixed.toLocaleString()} บาท ต่อรองราคาไม่ได้`);
+        // a product-for-a-post job may have no fee at all
+        if (price < 100 && !(j.dealType === "barter" && price === 0)) throw bad("ใส่ราคาที่เสนอ อย่างน้อย 100 บาท");
+        const p: Proposal = { id: id("prp"), jobId: j.id, creatorId, message, price, days: Math.min(90, Math.max(1, int(b.days, 7))), status: "sent", createdAt: now() };
         await insert(q, PROPOSALS, p);
         await q`update jobs set proposal_count = proposal_count + 1 where id = ${j.id}`;
+        if (j.campaignId) await joinCampaign(q, j.campaignId, creatorId, id("cmem"), { price, message });
         return p;
       });
       return c.json({ proposal: p });
@@ -754,6 +684,10 @@ export const market = new Hono<Env>()
         }
         p.status = "accepted";
         await save(q, PROPOSALS, p);
+        if (j.campaignId) {
+          const [m] = await q`select id from campaign_members where campaign_id = ${j.campaignId} and creator_id = ${cr.id}`;
+          if (m) return hire(q, u, j.campaignId, String(m.id), { id: p.id, days: p.days });
+        }
         const o = await newOrder(q, {
           buyer: u,
           creator: cr,
@@ -766,6 +700,12 @@ export const market = new Hono<Env>()
           jobId: j.id,
           proposalId: p.id,
           note: `รับข้อเสนอจากประกาศ "${j.title}"`,
+          editableHandoff: !!j.editableHandoff,
+          sparkAdsDays: j.sparkAdsDays ?? 0,
+          sendsProduct: j.sendsProduct,
+          needsPost: j.goal !== "ugc_ads",
+          extraTerms: j.agreementText,
+          creatorAgreed: true,
         });
         return { o, c: cr };
       });

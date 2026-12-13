@@ -117,10 +117,13 @@ async function urlOf(pathname: string): Promise<string> {
   return `https://${storeId}.${await blobAccess()}.blob.vercel-storage.com/${pathname.split("/").map(encodeURIComponent).join("/")}`;
 }
 
+/** development only: the store scripts/fake-blob.mjs runs (the Blob SDK reads the same variable for writes) */
+const localStore = process.env.VERCEL ? "" : (process.env.VERCEL_BLOB_API_URL ?? "").replace(/\/+$/, "");
+
 /** reads a blob of this store (private stores need the token); forwards a Range header */
 export async function readBlob(pathname: string, range?: string | null): Promise<Response> {
   const a = await blobAccess();
-  const url = await urlOf(pathname);
+  const url = localStore ? `${localStore}/files/${pathname.split("/").map(encodeURIComponent).join("/")}` : await urlOf(pathname);
   return fetch(url, {
     headers: { ...(a === "private" ? { authorization: `Bearer ${ENV.blobToken}` } : {}), ...(range ? { range } : {}) },
   });

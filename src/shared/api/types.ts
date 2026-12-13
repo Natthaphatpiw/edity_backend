@@ -36,6 +36,8 @@ export interface User {
   planUntil?: string;
   /** may open the admin console (/admin). Set by hand in the database (users.is_admin) */
   isAdmin?: boolean;
+  /** unique Gamma-style referral code */
+  referralCode?: string;
 }
 
 /* ---------------- Creator Hub plans ---------------- */
@@ -52,10 +54,22 @@ export interface PlanInfo {
   priceThb: number;
   /** credits added at the start of every paid month */
   monthlyCredits: number;
-  /** video storage, bytes; 0 = no video storage */
+  /** video storage, bytes */
   storageBytes: number;
   /** largest single video, bytes */
   maxVideoBytes: number;
+  /** max clips kept in video library */
+  maxVideos?: number;
+  /** max saved StyleDNA profiles (purchased Style Packs do not count against this) */
+  styleLimit?: number;
+  /** marketplace creator fee percentage */
+  creatorFeePct?: number;
+  /** Pro AI mode discount percentage */
+  proAiDiscountPct?: number;
+  /** Client Draft Review links allowed per month (-1 = unlimited) */
+  reviewLinksPerMonth?: number;
+  /** AI script + compliance checks per month (-1 = unlimited) */
+  scriptsPerMonth?: number;
 }
 
 /** GET /v1/hub/plan */
@@ -63,11 +77,20 @@ export interface PlanState {
   plan: PlanId;
   until?: string;
   plans: Record<PlanId, PlanInfo>;
-  storage: { usedBytes: number; limitBytes: number; videos: number };
+  storage: { usedBytes: number; limitBytes: number; videos: number; maxVideos?: number };
   /** when the next monthly credits arrive (paid plans) */
   nextCreditsAt?: string;
-  /** this server lets an account switch plans without paying (test mode); otherwise the Edity team switches it */
+  /** this server lets an account switch plans without paying (test mode); otherwise use PromptPay checkout */
   selfServe: boolean;
+  /** active Pro-mode AI discount percentage (10%) */
+  proDiscountPct?: number;
+  /** live marketplace fee savings math based on recent orders */
+  feeMath?: {
+    monthlyOrderVolume: number;
+    proSavingsThb: number;
+    creatorFeePct: number;
+    proFeePct: number;
+  };
 }
 
 /* ---------------- credits ---------------- */
@@ -104,7 +127,7 @@ export interface CreditSummary {
 export interface CreditEntry {
   id: string;
   at: string;
-  /** "clip" | "revise" | "image" | "template" | "style" | "match" | "grant" | "other" */
+  /** "clip" | "revise" | "image" | "template" | "style" | "match" | "script" | "hooks" | "lemon8" | "writing" | "grant" | "other" */
   what: string;
   /** whole credits: negative = used, positive = added */
   credits: number;
@@ -121,6 +144,8 @@ export interface StyleProfile {
   sourceName: string;
   dna: StyleDNA;
   isDefault: boolean;
+  /** set when unlocked via AI Style Pack marketplace (exempt from Free 1-style limit) */
+  packId?: string;
   createdAt: string;
 }
 
@@ -182,6 +207,10 @@ export interface Template {
   saves: number;
   source: TemplateSource;
   status: "draft" | "published";
+  /** Pro Pass usage count (royalty metric for template creators) */
+  proUses?: number;
+  /** credit cost for Free users to unlock a paid template without Pro */
+  creditPrice?: number;
   createdAt: string;
 }
 
@@ -304,6 +333,10 @@ export interface CreatorProfile {
   availability: "open" | "limited" | "closed";
   /** who watches: the creator fills this in from their own channel analytics */
   audience: { femalePct?: number; ages?: AgeGroup[]; note?: string };
+  /** customizable Live Media Kit settings */
+  mediaKit?: MediaKitConfig;
+  /** Edity Score 0-100, sent once there are SCORE_MIN_ORDERS finished orders and a rating */
+  score?: number;
 }
 
 /** what only the creator and Edity see; shared with a buyer once an order is paid */
@@ -339,6 +372,10 @@ export type CreatorCard = Pick<
 > & {
   /** up to three portfolio thumbnails */
   samples: string[];
+  /** 0-100 from finished orders on Edity; missing until there are enough of them (SCORE_MIN_ORDERS) */
+  score?: number;
+  /** the creator paid to be shown first; always labelled */
+  boosted?: boolean;
   serviceCount: number;
   /** the signed-in employer saved this creator */
   saved?: boolean;
@@ -368,9 +405,15 @@ export interface HubOverview {
   ordersToDo: number;
   /** open job posts in the creator's categories */
   jobsForMe: number;
+  /** campaigns that asked this creator to join and are waiting for an answer */
+  invitesNew: number;
+  /** brands that wrote through the media kit and have not been answered */
+  inquiriesNew: number;
+  /** posted work that is 15 days or more past its date and still not paid */
+  overduePayments: number;
 }
 
-/* ---------------- Creator Hub: video library (paid plans) ---------------- */
+/* ---------------- Creator Hub: video library ---------------- */
 export interface CreatorVideo {
   id: string;
   title: string;
@@ -382,9 +425,60 @@ export interface CreatorVideo {
   duration: number;
   width: number;
   height: number;
-  /** upload: sent from the device · edity: saved from the Edity editor */
+  /** upload: sent from the device · edity: saved from the Edity editor / AI Studio */
   source: "upload" | "edity";
+  /** the Edity project behind the clip (only in GET /v1/hub/videos/:id; lists carry `hasProject`) */
+  projectJson?: Record<string, unknown>;
+  hasProject?: boolean;
+  aspectRatio?: string;
+  parentVideoId?: string;
+  variantLabel?: string;
   createdAt: string;
+}
+
+/* ---------------- Creator Hub: CRM, Scripts, Tax & Planner ---------------- */
+export const CRM_STAGES = {
+  lead: "ทักมา/สนใจ",
+  quoted: "ส่งเรตการ์ด",
+  waiting_sample: "รอสินค้าตัวอย่าง",
+  producing: "กำลังถ่าย/ตัด",
+  draft_sent: "ส่งร่างแล้ว",
+  waiting_pay: "รอโอนเงิน",
+  done: "จบงาน",
+} as const;
+export type CrmStage = keyof typeof CRM_STAGES;
+
+export interface ScriptComplianceFlag {
+  phrase: string;
+  risk: "high" | "medium";
+  reason: string;
+  safeAlternative: string;
+}
+
+export interface ScriptHook {
+  label: string;
+  angle: string;
+  text: string;
+  visualTip: string;
+}
+
+export interface ScriptLine {
+  timeRange: string;
+  section: string;
+  spoken: string;
+  visual: string;
+  onScreenText?: string;
+}
+
+export interface ScriptData {
+  product: string;
+  goal: string;
+  hooks: ScriptHook[];
+  lines: ScriptLine[];
+  directorTips: string[];
+  compliance: ScriptComplianceFlag[];
+  safeScore: number;
+  generatedAt: string;
 }
 
 /* ---------------- Creator Hub: planner ---------------- */
@@ -432,6 +526,27 @@ export interface PlannerItem {
   postUrl?: string;
   /** views after posting, typed in by the creator */
   views?: number;
+  /** Deal CRM stage for brand jobs */
+  crmStage?: CrmStage;
+  /** AI-generated script + hooks + compliance checks (used by Teleprompter & Studio) */
+  scriptData?: ScriptData;
+  /** TikTok Shop affiliate GMV / sales generated, baht */
+  gmv?: number;
+  /** withholding tax the client takes off this payment, percent; missing = not set (counted as 0) */
+  whtPct?: number;
+  /** uploaded 50 ทวิ (ทวิ 50) tax document URL */
+  taxDocUrl?: string;
+  /** Thai tax year (e.g. 2569 / 2026) */
+  taxYear?: number;
+  /** invoice / quotation reference number */
+  invoiceNo?: string;
+  /** when the clip went live (used for 15d/30d overdue payment alerts) */
+  postedAt?: string;
+  /** when the client's money came in */
+  paidAt?: string;
+  clientContact?: string;
+  clientTaxId?: string;
+  clientAddress?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -488,6 +603,10 @@ export interface EmployerProfile extends EmployerPublic {
   contactName: string;
   contactLine: string;
   contactPhone: string;
+  plan?: EmployerPlanId;
+  planUntil?: string;
+  taxId?: string;
+  taxAddress?: string;
 }
 
 /** GET /v1/employer/overview: what needs the employer's attention */
@@ -569,6 +688,8 @@ export interface Service {
 export interface ServiceCard extends Service {
   creator: Pick<CreatorProfile, "id" | "handle" | "name" | "level" | "verified" | "platforms" | "responseHours" | "demo" | "avatar">;
   startingPrice: number;
+  /** the creator paid to be shown first; always labelled */
+  boosted?: boolean;
 }
 
 export interface Review {
@@ -609,6 +730,20 @@ export interface JobPost {
   usageRights: string;
   /** the brand sends the product to the creator */
   sendsProduct: boolean;
+  goal?: CampaignGoal;
+  smartBrief?: Record<string, unknown>;
+  evergreen?: boolean;
+  threeHooks?: boolean;
+  sparkAdsDays?: number;
+  editableHandoff?: boolean;
+  agreementText?: string;
+  /** paid to be shown first (7 days); always labelled */
+  featured?: boolean;
+  featuredUntil?: string;
+  /** set when the post recruits for a campaign: everyone who applies joins its tracker */
+  campaignId?: string;
+  /** the campaign runs on a prepaid pack: every creator gets this much, and an offer cannot change it (GET /jobs/:id) */
+  fixedPrice?: number;
 }
 
 export interface Proposal {
@@ -642,7 +777,20 @@ export type OrderStatus =
   | "disputed"
   | "refunded";
 
-export type OrderAction = "pay" | "submit_draft" | "request_revision" | "approve_draft" | "submit_post" | "confirm_post" | "cancel" | "dispute";
+export type OrderAction =
+  | "pay"
+  | "submit_draft"
+  | "request_revision"
+  | "approve_draft"
+  | "submit_post"
+  | "confirm_post"
+  | "cancel"
+  | "dispute"
+  | "set_tracking"
+  | "confirm_received"
+  | "submit_spark_code"
+  | "handoff_project"
+  | "accept_terms";
 
 export type OrderParty = "buyer" | "creator" | "system";
 
@@ -697,10 +845,66 @@ export interface Order {
   review?: { rating: number; text: string; at: string };
   /** contact details unlock once the order is paid (like Fastwork) */
   contactUnlocked: boolean;
+  /** the creator brought this client to Edity (FEES.byocPct instead of the normal fees) */
+  isByoc?: boolean;
+  /** the buyer also gets the editable Edity project (+FEES.editableHandoffThb) */
+  editableHandoff?: boolean;
+  /** the project itself; only in GET /orders/:id, and for the buyer only once the draft is approved */
+  editableProject?: Record<string, unknown>;
+  /** a project is attached (also while the buyer cannot open it yet) */
+  hasProject?: boolean;
+  /** how long the brand may run the clip as an ad, days; 0 = no ad rights */
+  sparkAdsDays?: number;
+  /** TikTok Spark Ads authorization code submitted by creator */
+  sparkCode?: string;
+  /** linked Client Draft Review Portal token */
+  reviewToken?: string;
+  /** product shipment tracking number & carrier */
+  trackingNo?: string;
+  carrier?: string;
+  productReceivedAt?: string;
+  /** the buyer sends a product first: the deadline starts when the creator has it */
+  sendsProduct?: boolean;
+  /** when the first draft is due; set once the clock has started */
+  dueAt?: string;
+  /** the one-page agreement both sides accept before work starts */
+  termsText?: string;
+  buyerAgreedAt?: string;
+  creatorAgreedAt?: string;
+  /** the payment that holds this order's money; missing on sample orders */
+  paymentId?: string;
+  /** false = an ad-only clip: approving the draft finishes the work, no post link needed */
+  needsPost?: boolean;
+  /** number of the tax invoice Edity's accounts issued for it, once there is one */
+  taxInvoiceNo?: string;
+  campaignId?: string;
   createdAt: string;
 }
 
-export const FEES = { buyerPct: 5, creatorPct: 10, autoApproveHours: 72 } as const;
+export const FEES = {
+  buyerPct: 5,
+  buyerProPct: 2.5,
+  creatorPct: 10,
+  creatorProPct: 5,
+  byocPct: 2,
+  autoApproveHours: 72,
+  editableHandoffThb: 300,
+  /** the creator's part of editableHandoffThb */
+  editableHandoffCreatorThb: 200,
+  /** part of the month's Pro income shared by authors of paid templates */
+  royaltyPct: 15,
+  stylePackPct: 25,
+} as const;
+
+/** what the buyer pays in all */
+export const orderTotal = (o: Pick<Order, "price" | "buyerFee" | "editableHandoff">) => o.price + o.buyerFee + (o.editableHandoff ? FEES.editableHandoffThb : 0);
+/** what the creator receives in all */
+export const orderNet = (o: Pick<Order, "price" | "creatorFee" | "editableHandoff">) => o.price - o.creatorFee + (o.editableHandoff ? FEES.editableHandoffCreatorThb : 0);
+
+/** ad rights a brand can ask for, days */
+export const AD_RIGHTS_DAYS = [0, 30, 90, 365] as const;
+/** finished orders before a creator gets a score */
+export const SCORE_MIN_ORDERS = 3;
 
 /* ---------------- sound library (music and sound effects stored by Edity) ---------------- */
 
@@ -823,6 +1027,10 @@ export interface AdminIncome {
   totalThb: number;
   packThb: number;
   planThb: number;
+  /** Edity's part of marketplace work: order fees, style pack commission, promoted posts */
+  marketThb: number;
+  /** buyers' money Edity is holding for work that is not finished (not income) */
+  heldThb: number;
   /** recorded payments, refunds not counted */
   sales: number;
   payers: number;
@@ -952,7 +1160,7 @@ export interface AdminAction {
   at: string;
   admin: { id: string; name: string } | null;
   target: { id: string; name: string; email: string } | null;
-  /** "credits" | "status" | "plan" */
+  /** "credits" | "status" | "plan" | "payment" | "payout" | "dispute" | "royalty" | "order" (an admin opened an order to settle it) */
   action: string;
   detail: Record<string, unknown>;
 }
@@ -1021,7 +1229,7 @@ export interface AdminPricing extends PricingRates {
 export interface AdminSale {
   id: string;
   at: string;
-  kind: "credits" | "plan";
+  kind: "credits" | "plan" | "market";
   pack?: string;
   credits?: number;
   thb: number;
@@ -1089,4 +1297,511 @@ export interface AdminSettings {
   pricing?: AdminPricing;
   plans: PlanInfo[];
   selfServePlans: boolean;
+}
+
+
+/* ---------------- PromptPay Checkout & Referrals ---------------- */
+export const PAYMENT_KINDS = {
+  credits: "เติมเครดิต",
+  pro_plan: "แพ็กเกจ Pro",
+  employer_pro: "Employer Pro",
+  agency_plan: "Agency",
+  ugc_pack: "แพ็กคลิป UGC",
+  style_pack: "Style Pack",
+  order: "ค่าจ้างงาน",
+  campaign: "ค่าจ้างทั้งแคมเปญ",
+  job_featured: "ดันประกาศงาน",
+  profile_boost: "ดันโปรไฟล์",
+} as const;
+export type PaymentKind = keyof typeof PAYMENT_KINDS;
+
+/**
+ * How this server takes money (GET /v1/payments/catalog):
+ *   auto    a slip is checked against the bank by the slip service, then applied at once
+ *   manual  an admin checks the slip; the item is applied when they confirm
+ *   test    nothing is charged (a developer's machine only, never on the live server)
+ *   closed  no account to pay into is set up: checkout says so instead of showing a QR
+ */
+export type PaymentMode = "auto" | "manual" | "test" | "closed";
+export type PaymentStatus = "pending" | "review" | "paid" | "rejected" | "expired" | "cancelled";
+
+export interface PaymentOrder {
+  id: string;
+  kind: PaymentKind;
+  itemId: string;
+  label: string;
+  amountThb: number;
+  creditsGrant: number;
+  status: PaymentStatus;
+  provider: "promptpay_slip" | "manual" | "simulated";
+  mode: PaymentMode;
+  /** PromptPay QR text; empty when there is nothing to scan (test, closed, already paid) */
+  qrPayload: string;
+  /** the name the bank app should show before the buyer confirms */
+  accountName: string;
+  createdAt: string;
+  /** the QR should not be paid after this */
+  expiresAt?: string;
+  paidAt?: string;
+  /** why a slip was turned down */
+  note?: string;
+}
+
+/** GET /v1/payments/catalog */
+export interface PaymentCatalog {
+  mode: PaymentMode;
+  accountName: string;
+  creditPacks: CreditPack[];
+  proPlan: PlanInfo;
+  employerPlans: EmployerPlanInfo[];
+  ugcPacks: UgcPackDef[];
+  addons: { kind: "job_featured" | "profile_boost"; name: string; priceThb: number; days: number }[];
+  /** set only when the company behind Edity can issue a Thai tax invoice */
+  taxInvoice: boolean;
+}
+
+/** money Edity owes someone: a finished order, a style pack sale or a template royalty */
+export interface Payout {
+  id: string;
+  source: "order" | "style_pack" | "royalty";
+  ref: string;
+  label: string;
+  grossThb: number;
+  feeThb: number;
+  netThb: number;
+  /** withheld tax, filled in when it is paid */
+  whtThb: number;
+  status: "pending" | "paid" | "void";
+  createdAt: string;
+  paidAt?: string;
+  transferRef?: string;
+}
+
+/** GET /v1/admin/money */
+export interface AdminMoney {
+  mode: PaymentMode;
+  /** slips waiting for an admin, oldest first */
+  review: AdminPayment[];
+  /** newest payments of every status */
+  recent: AdminPayment[];
+  /** opened in the last 14 days and never answered with a slip: the money may still have come in */
+  unpaid: AdminPayment[];
+  payouts: AdminPayout[];
+  disputes: { id: string; title: string; buyerName: string; creatorName: string; amountThb: number; note: string; at: string; paymentId?: string }[];
+  totals: { reviewThb: number; payoutsThb: number; heldThb: number };
+}
+export interface AdminPayment extends PaymentOrder {
+  user: { id: string; name: string; email: string } | null;
+  /** opens the slip for a few hours */
+  slipUrl?: string;
+  slipRef?: string;
+  slipAt?: string;
+  /** baht that has to go back to the buyer (called off, or a lost dispute) */
+  refundThb: number;
+  refundedThb: number;
+}
+/** GET /v1/admin/money/orders/:id: one order as both sides see it (read-only) */
+export interface AdminOrder {
+  order: Order;
+  payable: number;
+  creatorNet: number;
+  creator?: CreatorProfile;
+  /** what was pinned on the draft in its review room */
+  comments: { timeSec: number; text: string; by: string; round: number; resolved: boolean; at: string }[];
+}
+/** GET /v1/admin/money/royalties: one finished month of paid templates used by Pro members */
+export interface AdminRoyalties {
+  month: string;
+  /** what Pro brought in that month, baht */
+  proThb: number;
+  /** the share to hand out if the admin does not type another amount */
+  suggestedThb: number;
+  exports: number;
+  /** `share` (0 to 1): every Pro member counts the same, split between the templates they used */
+  authors: { userId: string; name: string; exports: number; share: number; /** what they were given, once the month was shared out */ thb?: number }[];
+  /** set once the month was shared out */
+  sharedThb?: number;
+}
+
+export interface AdminPayout extends Payout {
+  user: { id: string; name: string; email: string } | null;
+  account: CreatorTaxInfo | null;
+}
+
+export interface ReferralSummary {
+  code: string;
+  link: string;
+  bonusCredits: number;
+  maxReferrals: number;
+  rewardedCount: number;
+  pendingCount: number;
+  totalCreditsEarned: number;
+}
+
+/* ---------------- Client Draft Review Portal (Frame.io x Edity AI) ---------------- */
+export type ReviewAccessMode = "public" | "password" | "emails";
+
+export const REVIEW_TAGS = {
+  caption: "แก้ข้อความ/ซับ",
+  pace: "ตัดให้ไวขึ้น",
+  music: "ลดเสียงเพลง",
+  fda: "แก้คำเสี่ยง อย.",
+  visual: "ปรับภาพ/สินค้า",
+  hook: "ปรับ Hook เปิด",
+} as const;
+export type ReviewTag = keyof typeof REVIEW_TAGS;
+
+/** a link as its owner sees it */
+export interface ReviewLink {
+  id: string;
+  token: string;
+  videoId?: string;
+  title: string;
+  accessMode: ReviewAccessMode;
+  allowedEmails: string[];
+  expiresAt?: string;
+  /** the order this draft was sent for */
+  orderId?: string;
+  /** 1 for the first draft, +1 each time a new version replaces it */
+  round: number;
+  approvedAt?: string;
+  approvedBy?: string;
+  changesRequestedAt?: string;
+  /** viewers may download the clean file */
+  released: boolean;
+  /** viewers get a copy with the watermark burned in, never the real file */
+  watermarked: boolean;
+  hideBranding: boolean;
+  createdAt: string;
+  commentCount?: number;
+  openCount?: number;
+}
+
+export interface ReviewComment {
+  id: string;
+  reviewId: string;
+  timeSec: number;
+  authorName: string;
+  /** only the owner of the link sees it */
+  authorEmail?: string;
+  authorRole: "owner" | "client";
+  /** which version of the draft it was written on */
+  round: number;
+  tag: string;
+  text: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+/** GET /v1/reviews/:token. When `locked` is set nothing else about the draft is in the answer. */
+export interface ReviewRoomData {
+  locked?: "password" | "signin" | "forbidden" | "expired";
+  ownerName: string;
+  ownerHandle?: string;
+  review?: ReviewLink;
+  comments: ReviewComment[];
+  /** owner: made the link · buyer: hired them for the linked order · guest: anyone else */
+  role: "owner" | "buyer" | "guest";
+  /** what the player loads: the watermarked copy for viewers, the real clip for the owner */
+  streamUrl?: string;
+  /** the clean file; only for the owner, or once it is released */
+  downloadUrl?: string;
+  order?: { id: string; title: string; status: OrderStatus; revisionsLeft: number };
+}
+
+/* ---------------- Live Media Kit + Brand-View Radar ---------------- */
+export interface MediaKitConfig {
+  theme: "clean" | "editorial" | "contrast" | "warm";
+  accent: string;
+  layout: "grid" | "spotlight";
+  headline: string;
+  showRateCard: boolean;
+  showStats: boolean;
+  showInquiry: boolean;
+  featuredIds: string[];
+}
+
+export interface PublicMediaKit {
+  creator: CreatorCard & Pick<CreatorProfile, "bio" | "portfolio" | "mediaKit" | "onTimePct">;
+  services: ServiceCard[];
+  /** average views, and what it was worked out from; 0 = not shown */
+  avgViewsComputed: number;
+  avgViewsFrom: "posts" | "platforms" | "none";
+  postsCounted: number;
+  totalFollowers: number;
+  topClips: PortfolioItem[];
+  hideBranding: boolean;
+}
+
+export interface MediaInquiry {
+  id: string;
+  creatorId: string;
+  brandName: string;
+  contact: string;
+  budget: number;
+  message: string;
+  status: "new" | "replied" | "converted";
+  plannerItemId?: string;
+  createdAt: string;
+}
+
+export interface BrandViewRadar {
+  isPro: boolean;
+  views7d: number;
+  views30d: number;
+  rateCardClicks30d: number;
+  clipClicks30d: number;
+  inquiries30d: number;
+  recentEvents?: { id: string; at: string; action: string; company: string; category: string; targetId?: string }[];
+  topTargets?: { targetId: string; label: string; clicks: number }[];
+  inquiries: MediaInquiry[];
+}
+
+/* ---------------- Thai Creator Finance & Tax Suite ---------------- */
+export interface CreatorTaxInfo {
+  fullName: string;
+  taxId: string;
+  address: string;
+  promptPayId: string;
+  bankName: string;
+  bankAccount: string;
+}
+
+export interface FinanceSummary {
+  year: number;
+  /** years that have at least one item, newest first */
+  years: number[];
+  isPro: boolean;
+  grossThb: number;
+  whtThb: number;
+  netThb: number;
+  pendingThb: number;
+  paidCount: number;
+  pendingCount: number;
+  /** the year's items that carry money, newest first */
+  items: PlannerItem[];
+  /** posted 15-29 days ago and still not paid */
+  overdue15: PlannerItem[];
+  /** 30 days or more */
+  overdue30: PlannerItem[];
+  /** Pro only (empty on the free plan) */
+  byMonth: { month: string; gross: number; wht: number; net: number }[];
+  byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
+  taxInfo: CreatorTaxInfo;
+  /** what Edity owes or has paid this account */
+  payouts: Payout[];
+}
+
+/* ---------------- B2B Employer Plans, Campaigns & UGC Packs ---------------- */
+export type EmployerPlanId = "free" | "pro" | "agency";
+
+export interface EmployerPlanInfo {
+  id: EmployerPlanId;
+  name: string;
+  priceThb: number;
+  buyerFeePct: number;
+  aiMatchesPerMonth: number;
+  maxCreatorsPerCampaign: number;
+  features: string[];
+}
+
+export const CAMPAIGN_GOALS = {
+  organic: "รีวิวลงช่องครีเอเตอร์",
+  ugc_ads: "คลิปไว้ยิงแอด",
+  affiliate: "ปักตะกร้า แบ่งค่าคอม",
+  barter: "ส่งสินค้าแลกรีวิว",
+} as const;
+export type CampaignGoal = keyof typeof CAMPAIGN_GOALS;
+
+export const CAMPAIGN_MEMBER_STATUS = {
+  invited: "รอตอบรับ",
+  declined: "ไม่สะดวกรับ",
+  applied: "พร้อมรับงาน",
+  selected: "จ้างแล้ว",
+  shipped: "ส่งสินค้าแล้ว",
+  draft_submitted: "รอตรวจร่าง",
+  approved: "อนุมัติแล้ว",
+  posted: "โพสต์แล้ว",
+  completed: "ปิดงาน",
+} as const;
+export type CampaignMemberStatus = keyof typeof CAMPAIGN_MEMBER_STATUS;
+
+export interface Campaign {
+  id: string;
+  employerUserId: string;
+  title: string;
+  goal: CampaignGoal;
+  productName: string;
+  category: MarketCategory;
+  platforms: Platform[];
+  brief: Record<string, unknown>;
+  budgetPerCreator: number;
+  creatorsWanted: number;
+  evergreen: boolean;
+  threeHooks: boolean;
+  sparkAdsDays: number;
+  editableHandoff: boolean;
+  sendsProduct: boolean;
+  agreementText: string;
+  status: "open" | "active" | "completed";
+  /** which of the employer's brands this is for (agencies run several) */
+  brandName: string;
+  /** days to the first draft */
+  days: number;
+  /** the public job post creators apply through */
+  jobId?: string;
+  /** that post takes applications right now (GET /v1/employer/campaigns/:id only) */
+  jobOpen?: boolean;
+  /** hires are paid from this prepaid pack */
+  packOrderId?: string;
+  memberCount?: number;
+  hiredCount?: number;
+  createdAt: string;
+}
+
+export interface CampaignMember {
+  id: string;
+  campaignId: string;
+  creatorId: string;
+  creator?: CreatorCard;
+  /** before hiring: the invitation; after: follows the order */
+  status: CampaignMemberStatus;
+  /** what the creator asked for; missing = the campaign's budget */
+  price?: number;
+  /** the creator's message when they applied */
+  message: string;
+  orderId?: string;
+  order?: { id: string; status: OrderStatus; price: number; trackingNo: string; carrier: string; sparkCode: string; reviewToken?: string; postUrl: string; dueAt?: string };
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /v1/hub/invites: a campaign that wants this creator */
+export interface CampaignInvite {
+  id: string;
+  status: CampaignMemberStatus;
+  note: string;
+  createdAt: string;
+  orderId?: string;
+  /** what this creator asked for when they said yes */
+  price?: number;
+  /** paid from a pack: the price is set and cannot be negotiated */
+  fixedPrice: boolean;
+  campaign: Pick<
+    Campaign,
+    "id" | "title" | "goal" | "productName" | "category" | "platforms" | "budgetPerCreator" | "threeHooks" | "evergreen" | "sparkAdsDays" | "editableHandoff" | "sendsProduct" | "agreementText" | "brandName" | "days" | "brief"
+  > & {
+    /** the brief in plain lines */
+    details: string;
+  };
+}
+
+/** a deal a creator made outside Edity and wants to close here (BYOC); the client opens /deal/<token> */
+export interface DealInvite {
+  id: string;
+  token: string;
+  title: string;
+  clientName: string;
+  price: number;
+  days: number;
+  revisions: number;
+  deliverables: string[];
+  note: string;
+  sparkAdsDays: number;
+  editableHandoff: boolean;
+  sendsProduct: boolean;
+  termsText: string;
+  status: "open" | "accepted" | "cancelled";
+  orderId?: string;
+  expiresAt: string;
+  createdAt: string;
+  creator?: CreatorCard;
+}
+
+export type UgcPackId = "starter5" | "growth10";
+
+export interface UgcPackDef {
+  id: UgcPackId;
+  name: string;
+  clips: number;
+  priceThb: number;
+  perClipThb: number;
+  /** what the creator is offered per clip */
+  creatorThb: number;
+  adDays: number;
+  editableHandoff: boolean;
+  includes: string[];
+}
+
+export interface UgcPackOrder {
+  id: string;
+  employerUserId: string;
+  packId: UgcPackId;
+  clipsTotal: number;
+  clipsUsed: number;
+  priceThb: number;
+  status: "active" | "completed";
+  campaignId?: string;
+  createdAt: string;
+}
+
+/* ---------------- AI StyleDNA Packs & AI Co-Pilot Results ---------------- */
+export interface StylePack {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  title: string;
+  description: string;
+  category: string;
+  /** 0 = free, else STYLE_PACK_PRICE */
+  price: number;
+  /** only for people who have the pack */
+  dna?: StyleDNA;
+  /** one line about the style, for the feed */
+  summary?: string;
+  sampleBefore?: string;
+  sampleAfter?: string;
+  sales: number;
+  status: "draft" | "published";
+  createdAt: string;
+  owned?: boolean;
+}
+
+export const STYLE_PACK_PRICE = { min: 99, max: 299 };
+
+/** credits for the two flat-priced helpers of the video library */
+export const TOOL_CREDITS = { hooks: 8, lemon8: 5 };
+
+/** one opening the AI picked from the clip's own lines; times are seconds on the finished clip */
+export interface HookPick {
+  label: string;
+  /** why this moment stops the scroll */
+  reason: string;
+  from: number;
+  to: number;
+  /** words for the first seconds, on screen */
+  headline: string;
+}
+/** POST /v1/ai-tools/hooks */
+export interface HookPicks {
+  picks: HookPick[];
+}
+/** POST /v1/ai-tools/lemon8: words for the 3:4 version */
+export interface Lemon8Copy {
+  coverTitle: string;
+  caption: string;
+  tags: string[];
+}
+
+export interface SmartBriefDraft {
+  title: string;
+  body: string;
+  deliverables: string[];
+  recommendedBudgetMin: number;
+  recommendedBudgetMax: number;
+  complianceWarnings: string[];
+  hookSuggestions: string[];
+  agreementText: string;
 }

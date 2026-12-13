@@ -31,7 +31,7 @@ The server refuses to start without `DATABASE_URL`.
 In another terminal:
 
 ```bash
-npm run smoke             # sign-in, templates, a full marketplace order (no Gemini calls)
+DATABASE_URL=postgres://postgres:local@localhost:54329/edity_test npm run test:api   # money, orders, plans (no AI calls)
 ```
 
 Run the web app with `NEXT_PUBLIC_API_URL=http://localhost:8787`. The default `CORS_ORIGINS` already allows `http://localhost:3000`.
@@ -50,7 +50,8 @@ Without `GEMINI_API_KEY`, every `/v1/ai/*` call returns 503 and the web app fall
 | `npm run db:seed` | Insert the demo data through `DATABASE_URL` (existing rows are left alone) |
 | `npm run db:seed:sql` | Regenerate `supabase/seed.sql` from `src/db/seed.ts` |
 | `npm run db:reset` | Empty every Edity table, then seed again (development databases only) |
-| `npm run smoke` | End-to-end check against a running server |
+| `npm run test:api` | Every money, order and permission rule, against a local database made from `supabase/schema.sql` and `seed.sql`. Refuses any host but localhost; starts its own stand-ins for Blob and the slip service |
+| `npm run fake-blob` | A stand-in for Vercel Blob, for running the app locally without the production token |
 
 ## Layout
 
@@ -100,7 +101,9 @@ The function runs in `sin1` (Singapore, next to a Supabase project there) with a
 
 **AI job queue (optional).** Create a QStash project at [console.upstash.com](https://console.upstash.com) and add `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY` and `QSTASH_NEXT_SIGNING_KEY` to the Vercel project (and `QSTASH_URL` if the console shows a regional one). Run `supabase/schema.sql` again so the `ai_jobs` table exists, then redeploy; `/health` shows `"queue": true`. From then on each AI stage is a queued job and no function waits on Gemini (see `docs/ARCHITECTURE.md`). If the production URL sits behind Vercel Deployment Protection, QStash cannot reach `/v1/workflows/ai`; this project's production domain is public. Locally, `QSTASH_DEV=true` runs the same queue against a QStash dev server with no account.
 
-**Creator Hub (v0.6).** Run `supabase/migrations/2026-12-11-creator-hub.sql` in the Supabase SQL Editor before deploying this version: the creator, employer, plan and planner routes (`/v1/hub`, `/v1/employer`) need its columns and tables. The plan's price and limits are env vars (`PLAN_PRO_*`), and there is no payment provider: see `docs/CREDITS.md` for switching an account by SQL and for `PLANS_SELF_SERVE`. Library sounds and Creator Hub files are served through `/v1/files`, so deploy the API together with the web app.
+**Creator Hub (v0.6).** Run `supabase/migrations/2026-12-11-creator-hub.sql` in the Supabase SQL Editor before deploying this version: the creator, employer, plan and planner routes (`/v1/hub`, `/v1/employer`) need its columns and tables. The plan's price and limits are env vars (`PLAN_PRO_*`), see `docs/CREDITS.md`. Library sounds and Creator Hub files are served through `/v1/files`, so deploy the API together with the web app.
+
+**Payments, campaigns and review rooms (v0.7).** Run `supabase/migrations/2026-12-13-creator-os-b2b.sql` before deploying this version. Nothing can be bought until `PROMPTPAY_ID` and `PROMPTPAY_ACCOUNT_NAME` are set; `SLIP_VERIFY_KEY` checks slips by itself, and `CRON_SECRET` turns on the daily sweep. The Blob store must be private, or draft clips and slips open to anyone who has their address (`GET /v1/uploads/status` says which it is).
 
 **Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 

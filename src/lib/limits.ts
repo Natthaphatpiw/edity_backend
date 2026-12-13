@@ -9,3 +9,12 @@ export async function underDailyLimit(subject: string, kind: string, max: number
     returning count`;
   return Number(r?.count ?? 0) <= max;
 }
+
+/** the same per calendar month (kept on the month's first day); deleting what was made gives nothing back */
+export async function underMonthlyLimit(subject: string, kind: string, max: number): Promise<boolean> {
+  const [r] = await sql`
+    insert into usage_counters (subject, day, kind, count) values (${subject}, date_trunc('month', now())::date, ${`${kind}:month`}, 1)
+    on conflict (subject, day, kind) do update set count = usage_counters.count + 1
+    returning count`;
+  return Number(r?.count ?? 0) <= max;
+}

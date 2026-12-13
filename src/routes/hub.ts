@@ -4,33 +4,42 @@
  *   /profile     the profile employers see (draft until the creator publishes it), private contact
  *   /services    the creator's own services: create, edit, pause, delete
  *   /portfolio   past work shown on the profile
- *   /videos      the video library (paid plans): clips kept in Edity's storage
+ *   /videos      the video library: clips kept in Edity's storage, with the project behind them
  *   /plan        the Creator Hub plan and storage used
- *   /planner     content calendar, paid work and income the creator tracks themself
+ *   /planner     content calendar, deals (CRM) and income the creator tracks themself
+ *   /finance     the year's income, tax withheld, who still owes, and what Edity owes them
+ *   /invites     campaigns that asked this creator to join
  *   /overview    what needs attention now
  *
  * Every route needs a signed-in user and only ever touches that user's own rows.
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, fromRows, insert, PLANNER, remove, save, SERVICES, USERS, VIDEOS, type PlannerRow, type VideoRow } from "../db/tables";
+import { byKey, CAMPAIGN_MEMBERS, CAMPAIGNS, CREATORS, fromRow, fromRows, insert, PAYOUTS, PLANNER, remove, save, SERVICES, USERS, VIDEOS, type PlannerRow, type VideoRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
-import { blobPath, deleteBlob, servedUrl, statBlob } from "../lib/blob";
+import { blobPath, blobPathname, deleteBlob, servedUrl, statBlob, viewableUrl } from "../lib/blob";
+import { briefText } from "../lib/campaigns";
 import { createCreatorFor, freeHandle, missingFor } from "../lib/creators";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { creatorNet } from "../lib/orders";
 import { grantPlanCredits, planOf, planState, SELF_SERVE, switchPlan, withPlan } from "../lib/plans";
 import {
   AGE_GROUPS,
   CONTENT_STYLES,
+  CRM_STAGES,
   DEAL_TYPES,
   MARKET_CATEGORIES,
   PLANNER_STATUS,
   PLATFORMS,
   type AgeGroup,
+  type CampaignInvite,
   type CreatorContact,
   type CreatorProfile,
+  type CreatorTaxInfo,
   type CreatorVideo,
+  type CrmStage,
   type DealType,
+  type FinanceSummary,
   type HubOverview,
   type HubProfile,
   type PlannerData,
@@ -39,6 +48,7 @@ import {
   type Platform,
   type PlatformStat,
   type PortfolioItem,
+  type ScriptData,
   type Service,
   type ServicePackage,
   type User,
@@ -48,6 +58,12 @@ const MAX_SERVICES = 12;
 const MAX_PORTFOLIO = 12;
 const MAX_VIDEOS = 300;
 const MAX_PLANNER_ITEMS = 1500;
+/** the project kept with a library clip (its media are separate files), and a planner item's script */
+const MAX_PROJECT_CHARS = 1_000_000;
+const MAX_SCRIPT_CHARS = 40_000;
+const DAY = 86_400_000;
+/** YYYY-MM-DD in Thailand */
+const thaiDay = (iso: string) => new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 10);
 
 /* ---------------- input helpers ---------------- */
 const link = (v: unknown, max = 300) => {
@@ -152,10 +168,12 @@ function serviceFrom(b: Partial<Service>, u: User, base: Service): Service {
 
 /* ---------------- planner ---------------- */
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** a day that exists: 2026-02-30 does not */
+const realDate = (d: string) => DATE.test(d) && !Number.isNaN(Date.parse(d)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** applies the keys present in `b` to `it`; null clears an optional field */
-function applyPlanner(it: PlannerItem, b: Record<string, unknown>) {
+function applyPlanner(it: PlannerItem, b: Record<string, unknown>, u: User) {
   if ("kind" in b && ["content", "job", "income"].includes(b.kind as string)) it.kind = b.kind as PlannerItem["kind"];
   if ("title" in b) {
     const t = str(b.title, 120);
@@ -163,7 +181,7 @@ function applyPlanner(it: PlannerItem, b: Record<string, unknown>) {
     it.title = t;
   }
   if ("status" in b && typeof b.status === "string" && b.status in PLANNER_STATUS) it.status = b.status as PlannerItem["status"];
-  if ("date" in b) it.date = typeof b.date === "string" && DATE.test(b.date) && !Number.isNaN(Date.parse(b.date)) ? b.date : undefined;
+  if ("date" in b) it.date = typeof b.date === "string" && realDate(b.date) ? b.date : undefined;
   if ("time" in b) it.time = typeof b.time === "string" && TIME.test(b.time) ? b.time : undefined;
   // a time belongs to a day: without a date there is nothing for it to be the time of
   if (!it.date) it.time = undefined;
@@ -172,6 +190,7 @@ function applyPlanner(it: PlannerItem, b: Record<string, unknown>) {
   if ("dealType" in b) it.dealType = typeof b.dealType === "string" && b.dealType in DEAL_TYPES ? (b.dealType as DealType) : undefined;
   if ("amount" in b) it.amount = clamp(int(b.amount), 0, 100_000_000);
   if ("pay" in b && ["none", "waiting", "paid"].includes(b.pay as string)) it.pay = b.pay as PlannerItem["pay"];
+  if ("paidAt" in b) it.paidAt = typeof b.paidAt === "string" && !Number.isNaN(Date.parse(b.paidAt)) ? new Date(b.paidAt).toISOString() : undefined;
   if ("notes" in b) it.notes = str(b.notes, 4000);
   if ("checklist" in b)
     it.checklist = (Array.isArray(b.checklist) ? b.checklist : [])
@@ -181,19 +200,59 @@ function applyPlanner(it: PlannerItem, b: Record<string, unknown>) {
   if ("draftUrl" in b) it.draftUrl = link(b.draftUrl) || undefined;
   if ("postUrl" in b) it.postUrl = link(b.postUrl) || undefined;
   if ("views" in b) it.views = b.views === null || b.views === "" || b.views === undefined ? undefined : clamp(int(b.views), 0, 2_000_000_000);
+  if ("crmStage" in b) it.crmStage = typeof b.crmStage === "string" && b.crmStage in CRM_STAGES ? (b.crmStage as CrmStage) : undefined;
+  if ("scriptData" in b) {
+    it.scriptData = b.scriptData && typeof b.scriptData === "object" ? (b.scriptData as ScriptData) : undefined;
+    if (it.scriptData && JSON.stringify(it.scriptData).length > MAX_SCRIPT_CHARS) throw bad("สคริปต์นี้ยาวเกินไป");
+  }
+  if ("gmv" in b) it.gmv = b.gmv === null || b.gmv === "" || b.gmv === undefined ? undefined : clamp(int(b.gmv), 0, 2_000_000_000);
+  // nothing is assumed: empty means "not set", and no tax is counted
+  if ("whtPct" in b) it.whtPct = b.whtPct === null || b.whtPct === "" || b.whtPct === undefined ? undefined : clamp(int(b.whtPct), 0, 15);
+  if ("taxDocUrl" in b) {
+    const doc = str(b.taxDocUrl, 800);
+    const p = doc ? blobPathname(doc) : null;
+    // the signed link the app was given points at the same file: nothing to change
+    if (!doc) it.taxDocUrl = undefined;
+    else if (p !== (it.taxDocUrl ? blobPathname(it.taxDocUrl) : "")) {
+      if (u.plan !== "pro") throw new HttpError(402, "เก็บเอกสารภาษีได้ในแพ็กเกจ Pro", "plan");
+      if (!p?.startsWith(`${blobPath("docs", u.id)}/`)) throw bad("แนบไฟล์ผ่าน Edity ก่อน");
+      it.taxDocUrl = doc;
+    }
+  }
+  if ("taxYear" in b) {
+    // people write the Buddhist year on tax papers
+    const y = int(b.taxYear);
+    it.taxYear = y ? clamp(y > 2400 ? y - 543 : y, 2020, 2100) : undefined;
+  }
+  if ("invoiceNo" in b) it.invoiceNo = str(b.invoiceNo, 60) || undefined;
+  if ("postedAt" in b) it.postedAt = typeof b.postedAt === "string" && !Number.isNaN(Date.parse(b.postedAt)) ? b.postedAt : undefined;
+  if ("clientContact" in b) it.clientContact = str(b.clientContact, 120);
+  if ("clientTaxId" in b) it.clientTaxId = str(b.clientTaxId, 30);
+  if ("clientAddress" in b) it.clientAddress = str(b.clientAddress, 300);
+  if (it.status === "posted" && !it.postedAt) it.postedAt = now();
   // money needs a state: an amount with "none" would never show up in the income sums
   if (it.amount > 0 && it.pay === "none") it.pay = "waiting";
   // the creator's own clip earns nothing by itself: money is tracked on jobs and income only, so
   // an item changed back to "content" drops the amount it carried and no sum counts it
   if (it.kind === "content") it.amount = 0;
   if (it.amount === 0 && it.kind !== "income") it.pay = "none";
+  if (it.pay !== "paid") it.paidAt = undefined;
+  else it.paidAt ??= now();
+  // done or paid with no day given: it belongs to the day it happened, so the month's sums include it
+  const happened = it.pay === "paid" ? it.paidAt : it.status === "posted" ? it.postedAt : undefined;
+  if (!it.date && happened && !("date" in b)) it.date = thaiDay(new Date(happened).toISOString());
   it.updatedAt = now();
 }
 
-const plannerOut = ({ userId: _u, ...it }: PlannerRow): PlannerItem => it;
-const videoOut = ({ userId: _u, ...v }: VideoRow): CreatorVideo => v;
+/** tax papers are private: they open through links that expire */
+const plannerOut = ({ userId, ...it }: PlannerRow): PlannerItem => ({ ...it, ...(it.taxDocUrl ? { taxDocUrl: viewableUrl(it.taxDocUrl, blobPath("docs", userId)) } : {}) });
+const videoOut = ({ userId: _u, projectJson, ...v }: VideoRow): CreatorVideo => ({ ...v, ...(projectJson ? { hasProject: true } : {}) });
+/** every column of a clip except its project, for lists */
+const videoList = (q: Q) => q`${q(VIDEOS.cols.map(([, col]) => col).filter((col) => col !== "project_json"))}, (project_json is not null) as has_project`;
+const gb = (bytes: number) => `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
 
-const NEEDS_PRO = () => new HttpError(402, "คลังวิดีโอเป็นของแพ็กเกจ Pro", "plan");
+/** what the account keeps beside its clips */
+const TAX_FIELDS = { fullName: 120, taxId: 20, address: 300, promptPayId: 30, bankName: 60, bankAccount: 40 } as const;
 
 export const hub = new Hono<Env>()
   /* ---- overview ---- */
@@ -208,7 +267,15 @@ export const hub = new Hono<Env>()
         ordersActive: 0,
         ordersToDo: 0,
         jobsForMe: 0,
+        invitesNew: 0,
+        inquiriesNew: 0,
+        overduePayments: 0,
       };
+      const [late] = await sql`
+        select count(*)::int as n from planner_items
+        where user_id = ${u.id} and pay = 'waiting' and amount > 0 and status = 'posted'
+          and coalesce(to_char(posted_at, 'YYYY-MM-DD'), date, to_char(updated_at, 'YYYY-MM-DD')) <= to_char(now() - interval '15 days', 'YYYY-MM-DD')`;
+      out.overduePayments = late.n;
       if (cr) {
         const [s] = await sql`
           select count(*) filter (where status = 'published')::int as published, count(*) filter (where status <> 'published')::int as draft
@@ -222,6 +289,11 @@ export const hub = new Hono<Env>()
           select count(*) filter (where status in ('in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted'))::int as active,
                  count(*) filter (where status in ('in_progress', 'revision_requested', 'draft_approved'))::int as todo
           from orders where creator_id = ${cr.id}`;
+        const [w] = await sql`
+          select (select count(*)::int from campaign_members m join campaigns cp on cp.id = m.campaign_id where m.creator_id = ${cr.id} and m.status = 'invited' and cp.status <> 'completed') as invites,
+                 (select count(*)::int from media_inquiries where creator_id = ${cr.id} and status = 'new') as inquiries`;
+        out.invitesNew = w.invites;
+        out.inquiriesNew = w.inquiries;
         out.ordersActive = o.active;
         out.ordersToDo = o.todo;
         if (cr.categories.length) {
@@ -435,12 +507,23 @@ export const hub = new Hono<Env>()
     }
   })
 
-  /* ---- video library (paid plans) ---- */
+  /* ---- video library ---- */
   .get("/videos", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`select * from creator_videos where user_id = ${u.id} order by created_at desc, id limit ${MAX_VIDEOS}`;
-      return c.json({ items: fromRows(VIDEOS, rows).map(videoOut) });
+      const rows = await sql`select ${videoList(sql)} from creator_videos where user_id = ${u.id} order by created_at desc, id limit ${MAX_VIDEOS}`;
+      return c.json({ items: rows.map((r) => ({ ...videoOut(fromRow(VIDEOS, r)), ...(r.has_project ? { hasProject: true } : {}) })) });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  /** one clip, with the project it was made from */
+  .get("/videos/:id", async (c) => {
+    try {
+      const u = requireUser(c);
+      const v = await byKey(sql, VIDEOS, c.req.param("id"));
+      if (!v || v.userId !== u.id) throw notFound("คลิป");
+      return c.json({ video: { ...videoOut(v), ...(v.projectJson ? { projectJson: v.projectJson } : {}) } });
     } catch (e) {
       return toResponse(e);
     }
@@ -449,7 +532,7 @@ export const hub = new Hono<Env>()
   .post("/videos", async (c) => {
     try {
       const u = requireUser(c);
-      if (u.plan === "free") throw NEEDS_PRO();
+      const info = planOf(u);
       const b = (await c.req.json()) as Partial<CreatorVideo>;
       const folder = blobPath("videos", u.id);
       const url = servedUrl(str(b.url, 600), folder);
@@ -460,14 +543,15 @@ export const hub = new Hono<Env>()
         await deleteBlob(url, folder);
         throw bad("ไฟล์นี้ไม่ใช่วิดีโอ");
       }
-      const info = planOf(u);
+      const maxClips = info.maxVideos ?? MAX_VIDEOS;
+      const project = b.projectJson && typeof b.projectJson === "object" && JSON.stringify(b.projectJson).length <= MAX_PROJECT_CHARS ? b.projectJson : undefined;
       const row = await tx(async (q) => {
         // one upload at a time per account, so two tabs cannot both slip under the limit
         await q`select 1 from users where id = ${u.id} for update`;
         const [dup] = await q`select 1 from creator_videos where user_id = ${u.id} and url = ${url}`;
         if (dup) throw bad("คลิปนี้อยู่ในคลังแล้ว");
         const [t] = await q`select coalesce(sum(bytes), 0)::float8 as used, count(*)::int as n from creator_videos where user_id = ${u.id}`;
-        if (t.n >= MAX_VIDEOS) return "count" as const;
+        if (t.n >= maxClips) return "count" as const;
         if (Number(t.used) + meta.size > info.storageBytes || meta.size > info.maxVideoBytes) return "full" as const;
         const thumb = b.thumb ? servedUrl(str(b.thumb, 600), blobPath("images", u.id)) : null;
         const v: VideoRow = {
@@ -481,13 +565,23 @@ export const hub = new Hono<Env>()
           width: clamp(int(b.width), 0, 16_384),
           height: clamp(int(b.height), 0, 16_384),
           source: b.source === "edity" ? "edity" : "upload",
+          ...(project ? { projectJson: project } : {}),
+          aspectRatio: str(b.aspectRatio, 16) || "9:16",
+          ...(b.parentVideoId ? { parentVideoId: str(b.parentVideoId, 60) } : {}),
+          variantLabel: str(b.variantLabel, 80),
           createdAt: now(),
         };
         return insert(q, VIDEOS, v);
       });
       if (row === "count" || row === "full") {
         await deleteBlob(url, folder);
-        throw new HttpError(413, row === "full" ? "พื้นที่เก็บวิดีโอไม่พอสำหรับคลิปนี้ ลบคลิปที่ไม่ใช้ก่อน" : `เก็บได้ไม่เกิน ${MAX_VIDEOS} คลิป`, "storage");
+        throw new HttpError(
+          413,
+          row === "full"
+            ? `พื้นที่คลังวิดีโอ ${gb(info.storageBytes)} ไม่พอสำหรับคลิปนี้ ลบคลิปที่ไม่ใช้ก่อน`
+            : `คลังวิดีโอเก็บได้ ${maxClips} คลิป และตอนนี้เต็มแล้ว ลบคลิปที่ไม่ใช้ก่อน`,
+          u.plan === "free" ? "plan" : "storage",
+        );
       }
       return c.json({ video: videoOut(row) });
     } catch (e) {
@@ -511,6 +605,12 @@ export const hub = new Hono<Env>()
     try {
       const u = requireUser(c);
       const v = await tx(async (q) => {
+        const [room] = await q`select title from review_links where video_id = ${c.req.param("id")} and owner_id = ${u.id} limit 1`;
+        if (room) throw bad(`คลิปนี้ใช้อยู่ในลิงก์ตรวจงาน "${String(room.title)}" ลบลิงก์นั้นก่อน`);
+        const [pack] = await q`
+          select p.title from style_packs p join creator_videos v on v.url in (p.sample_before, p.sample_after)
+          where v.id = ${c.req.param("id")} and v.user_id = ${u.id} and p.author_id = ${u.id} limit 1`;
+        if (pack) throw bad(`คลิปนี้เป็นตัวอย่างของ Style Pack "${String(pack.title)}" เปลี่ยนตัวอย่างหรือลบแพ็กนั้นก่อน`);
         const rows = await q`delete from creator_videos where id = ${c.req.param("id")} and user_id = ${u.id} returning *`;
         if (!rows[0]) throw notFound("คลิป");
         const v = fromRows(VIDEOS, rows)[0];
@@ -563,7 +663,7 @@ export const hub = new Hono<Env>()
       const u = requireUser(c);
       const items = fromRows(PLANNER, await sql`select * from planner_items where user_id = ${u.id} order by date nulls last, time nulls last, created_at limit ${MAX_PLANNER_ITEMS}`).map(plannerOut);
       const rows = await sql`
-        select o.id, o.title, o.buyer_name, o.status, o.created_at, o.days, o.price, o.creator_fee
+        select o.id, o.title, o.buyer_name, o.status, o.created_at, o.due_at, o.days, o.price, o.creator_fee, o.editable_handoff
         from orders o join creators cr on cr.id = o.creator_id
         where cr.user_id = ${u.id} and o.status not in ('awaiting_payment', 'cancelled', 'refunded')
         order by o.created_at desc limit 200`;
@@ -572,8 +672,8 @@ export const hub = new Hono<Env>()
         title: r.title as string,
         brand: r.buyer_name as string,
         status: r.status as PlannerOrder["status"],
-        date: new Date(new Date(r.created_at as string).getTime() + Number(r.days) * 86_400_000).toISOString().slice(0, 10),
-        net: Number(r.price) - Number(r.creator_fee),
+        date: thaiDay(r.due_at ? new Date(r.due_at as string).toISOString() : new Date(new Date(r.created_at as string).getTime() + Number(r.days) * DAY).toISOString()),
+        net: creatorNet({ price: Number(r.price), creatorFee: Number(r.creator_fee), editableHandoff: !!r.editable_handoff }),
         paid: r.status === "completed",
       }));
       c.header("cache-control", "no-store");
@@ -603,7 +703,7 @@ export const hub = new Hono<Env>()
         createdAt: now(),
         updatedAt: now(),
       };
-      applyPlanner(it, { title: "", ...b });
+      applyPlanner(it, { title: "", ...b }, u);
       // money that came in has nothing left to make
       if (it.kind === "income" && !("status" in b)) it.status = "posted";
       await insert(sql, PLANNER, it);
@@ -619,7 +719,7 @@ export const hub = new Hono<Env>()
       const it = await tx(async (q) => {
         const cur = await byKey(q, PLANNER, c.req.param("id"), true);
         if (!cur || cur.userId !== u.id) throw notFound("รายการ");
-        applyPlanner(cur, b);
+        applyPlanner(cur, b, u);
         return save(q, PLANNER, cur);
       });
       return c.json({ item: plannerOut(it) });
@@ -633,6 +733,160 @@ export const hub = new Hono<Env>()
       const rows = await sql`delete from planner_items where id = ${c.req.param("id")} and user_id = ${u.id} returning id`;
       if (!rows[0]) throw notFound("รายการ");
       return c.json({ ok: true });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /* ---- finance ---- */
+  /**
+   * One year of income. Money counts in the year it came in (how personal income tax works in
+   * Thailand) unless the creator set another tax year on the item. Documents, monthly and
+   * per-brand tables are part of Pro; the totals and reminders are for everyone.
+   */
+  .get("/finance/summary", async (c) => {
+    try {
+      const u = requireUser(c);
+      const isPro = u.plan === "pro";
+      const thisYear = Number(thaiDay(now()).slice(0, 4));
+      const year = clamp(int(c.req.query("year"), thisYear), 2020, 2100);
+      const rows = await sql`select * from planner_items where user_id = ${u.id} and amount > 0 order by created_at desc limit ${MAX_PLANNER_ITEMS}`;
+      const all = fromRows(PLANNER, rows).map(plannerOut);
+      const dayOf = (it: PlannerItem) => (it.pay === "paid" && it.paidAt ? thaiDay(it.paidAt) : (it.date ?? thaiDay(it.createdAt)));
+      const yearOf = (it: PlannerItem) => it.taxYear ?? Number(dayOf(it).slice(0, 4));
+      const items = all.filter((it) => yearOf(it) === year).sort((a, b) => dayOf(b).localeCompare(dayOf(a)));
+
+      const sum = { gross: 0, wht: 0, pending: 0, paidN: 0, pendingN: 0 };
+      const months = new Map<string, { gross: number; wht: number; net: number }>();
+      const brands = new Map<string, { deals: number; total: number; paid: number; waiting: number; lastAt: string; waits: number[] }>();
+      for (const it of items) {
+        const wht = Math.round((it.amount * (it.whtPct ?? 0)) / 100);
+        const day = dayOf(it);
+        const b = brands.get(it.brand || "") ?? { deals: 0, total: 0, paid: 0, waiting: 0, lastAt: day, waits: [] };
+        b.deals++;
+        b.total += it.amount;
+        if (day > b.lastAt) b.lastAt = day;
+        if (it.pay === "paid") {
+          sum.gross += it.amount;
+          sum.wht += wht;
+          sum.paidN++;
+          b.paid += it.amount;
+          if (it.postedAt && it.paidAt) b.waits.push(Math.max(0, (Date.parse(it.paidAt) - Date.parse(it.postedAt)) / DAY));
+          const key = day.startsWith(String(year)) ? day.slice(0, 7) : `${year}-12`;
+          const m = months.get(key) ?? { gross: 0, wht: 0, net: 0 };
+          months.set(key, { gross: m.gross + it.amount, wht: m.wht + wht, net: m.net + it.amount - wht });
+        } else if (it.pay === "waiting") {
+          sum.pending += it.amount;
+          sum.pendingN++;
+          b.waiting += it.amount;
+        }
+        brands.set(it.brand || "", b);
+      }
+
+      const late = all
+        .filter((it) => it.pay === "waiting" && it.status === "posted")
+        .map((it) => ({ it, days: Math.floor((Date.now() - Date.parse(it.postedAt ?? (it.date ? `${it.date}T00:00:00+07:00` : it.updatedAt))) / DAY) }));
+      const [cr] = u.creatorId ? await sql`select tax_info from creators where id = ${u.creatorId}` : [];
+      const tax = (cr?.tax_info ?? {}) as Partial<CreatorTaxInfo>;
+      const payouts = fromRows(PAYOUTS, await sql`select * from payouts where user_id = ${u.id} order by created_at desc limit 100`).map(({ userId: _u, ...p }) => p);
+
+      const out: FinanceSummary = {
+        year,
+        years: [...new Set([thisYear, ...all.map(yearOf)])].sort((a, b) => b - a),
+        isPro,
+        grossThb: sum.gross,
+        whtThb: sum.wht,
+        netThb: sum.gross - sum.wht,
+        pendingThb: sum.pending,
+        paidCount: sum.paidN,
+        pendingCount: sum.pendingN,
+        items,
+        overdue15: late.filter((x) => x.days >= 15 && x.days < 30).map((x) => x.it),
+        overdue30: late.filter((x) => x.days >= 30).map((x) => x.it),
+        byMonth: isPro ? [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([month, v]) => ({ month, ...v })) : [],
+        byBrand: isPro
+          ? [...brands]
+              .sort((a, b) => b[1].total - a[1].total)
+              .map(([brand, { waits, ...v }]) => ({ brand, ...v, ...(waits.length ? { avgPayDays: Math.round(waits.reduce((s, n) => s + n, 0) / waits.length) } : {}) }))
+          : [],
+        taxInfo: { fullName: tax.fullName ?? "", taxId: tax.taxId ?? "", address: tax.address ?? "", promptPayId: tax.promptPayId ?? "", bankName: tax.bankName ?? "", bankAccount: tax.bankAccount ?? "" },
+        payouts,
+      };
+      c.header("cache-control", "no-store");
+      return c.json(out);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** name, tax id and where to be paid: printed on documents, and where Edity sends payouts */
+  .put("/finance/tax-info", async (c) => {
+    try {
+      const u = requireUser(c);
+      const b = (await c.req.json()) as Partial<CreatorTaxInfo>;
+      const info = Object.fromEntries(Object.entries(TAX_FIELDS).map(([k, max]) => [k, str(b[k as keyof CreatorTaxInfo], max)])) as unknown as CreatorTaxInfo;
+      if (info.taxId && !/^\d{13}$/.test(info.taxId.replace(/[\s-]/g, ""))) throw bad("เลขประจำตัวผู้เสียภาษีต้องมี 13 หลัก");
+      if (info.promptPayId && !/^(0\d{9}|\d{13}|\d{15})$/.test(info.promptPayId.replace(/[\s-]/g, ""))) throw bad("พร้อมเพย์ใส่เบอร์มือถือ 10 หลัก หรือเลขประจำตัว 13 หลัก");
+      await tx(async (q) => {
+        const { creator } = await mine(q, u.id, true);
+        await q`update creators set tax_info = ${q.json(info as never)}, updated_at = now() where id = ${creator!.id}`;
+      });
+      return c.json({ taxInfo: info });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /* ---- campaign invitations ---- */
+  .get("/invites", async (c) => {
+    try {
+      const u = requireUser(c);
+      const rows = u.creatorId
+        ? await sql`
+            select m.*, to_jsonb(cp.*) as campaign_row from campaign_members m join campaigns cp on cp.id = m.campaign_id
+            where m.creator_id = ${u.creatorId} and (cp.status <> 'completed' or m.order_id is not null)
+            order by (m.status = 'invited') desc, m.updated_at desc limit 100`
+        : [];
+      const items: CampaignInvite[] = rows.map((r) => {
+        const m = fromRow(CAMPAIGN_MEMBERS, r);
+        const { employerUserId: _e, brief, creatorsWanted: _n, status: _s, jobId: _j, packOrderId, createdAt: _c, ...campaign } = fromRow(CAMPAIGNS, r.campaign_row as Record<string, unknown>);
+        return {
+          id: m.id,
+          status: m.status,
+          note: m.note,
+          createdAt: m.createdAt,
+          ...(m.orderId ? { orderId: m.orderId } : {}),
+          ...(m.price ? { price: m.price } : {}),
+          fixedPrice: !!packOrderId,
+          campaign: { ...campaign, brief, details: briefText(brief, 2000) },
+        };
+      });
+      return c.json({ items });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  /** yes or no to an invitation; a yes may name another price (not for work paid from a pack) */
+  .post("/invites/:id", async (c) => {
+    try {
+      const u = requireUser(c);
+      const b = (await c.req.json()) as { accept?: boolean; price?: number; message?: string };
+      const m = await tx(async (q) => {
+        const m = await byKey(q, CAMPAIGN_MEMBERS, c.req.param("id"), true);
+        if (!m || !u.creatorId || m.creatorId !== u.creatorId) throw notFound("คำชวน");
+        if (m.orderId) throw bad("งานนี้เริ่มไปแล้ว");
+        const camp = (await byKey(q, CAMPAIGNS, m.campaignId))!;
+        if (camp.status === "completed") throw bad("แคมเปญนี้ปิดแล้ว");
+        m.status = b.accept ? "applied" : "declined";
+        const price = int(b.price);
+        m.price = b.accept && !camp.packOrderId && price >= 100 ? clamp(price, 100, 1_000_000) : undefined;
+        m.message = str(b.message, 1000);
+        m.updatedAt = now();
+        // an offer sent on the public post shows the same price as this answer
+        if (b.accept && camp.jobId && !camp.packOrderId) await q`update proposals set price = ${m.price ?? camp.budgetPerCreator} where job_id = ${camp.jobId} and creator_id = ${m.creatorId} and status = 'sent'`;
+        return save(q, CAMPAIGN_MEMBERS, m);
+      });
+      return c.json({ status: m.status, ...(m.price ? { price: m.price } : {}) });
     } catch (e) {
       return toResponse(e);
     }
