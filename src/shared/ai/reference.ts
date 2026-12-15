@@ -321,7 +321,7 @@ export function styleIllustrationPrefs(dna: StyleDNA): IllustrationPrefs | undef
 /** which reference role an editor text preset plays */
 export function roleOfPreset(preset: string): TextRole {
   if (preset.startsWith("caption")) return "caption";
-  if (preset === "keyword-pop" || preset.startsWith("verdict")) return "keyword";
+  if (preset === "keyword-pop" || preset === "kol-aside" || preset.startsWith("verdict")) return "keyword";
   if (preset === "kol-card" || preset === "editorial-tag") return "product-header";
   if (preset === "label-chip" || preset === "kol-note" || preset === "kol-list" || preset === "corner-tag") return "badge";
   if (preset === "price-tag") return "price";

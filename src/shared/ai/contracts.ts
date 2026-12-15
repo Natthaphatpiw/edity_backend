@@ -88,6 +88,12 @@ export interface ChunkAnalysis {
     shot: "talking-head" | "product-closeup" | "demo" | "b-roll" | "screen" | "other";
     productVisible: boolean;
     faceRegion: "top" | "middle" | "bottom" | "none";
+    /**
+     * left and right edge of what has to stay on screen (face + the thing being held up), 0–1000 from the
+     * left of the picture. 0 and 0 = nothing in particular. Missing on analyses made before this was asked.
+     */
+    keepLeft?: number;
+    keepRight?: number;
   }[];
   silenceReview: { start: number; end: number; verdict: "cut" | "keep" | "shorten"; reason: string }[];
   fillers: TimedText[];
@@ -463,6 +469,8 @@ export const CHUNK_SCHEMA = obj({
       shot: en(["talking-head", "product-closeup", "demo", "b-roll", "screen", "other"]),
       productVisible: bool(),
       faceRegion: en(["top", "middle", "bottom", "none"]),
+      keepLeft: num("ขอบซ้ายสุดของสิ่งที่ต้องเห็นครบ (หน้า + ของที่ถือ) 0-1000 จากขอบซ้ายของภาพ"),
+      keepRight: num("ขอบขวาสุดของสิ่งที่ต้องเห็นครบ 0-1000 จากขอบซ้ายของภาพ (0 = ไม่มีอะไรต้องเห็นเป็นพิเศษ)"),
     }),
   ),
   silenceReview: arr(obj({ start: num(), end: num(), verdict: en(["cut", "keep", "shorten"]), reason: str() })),
