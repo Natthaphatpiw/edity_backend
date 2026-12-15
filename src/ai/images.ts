@@ -30,7 +30,7 @@ export interface ImageResult {
   enhancedPrompt?: string;
 }
 
-const UA = "Edity/1.0 (+https://edity-five.vercel.app)";
+const UA = "Edity/1.0 (+https://www.edityaicreate.com)";
 const MAX_DOWNLOAD = 8 * 1024 * 1024;
 
 /** looks whose subject should stand alone on a transparent background */

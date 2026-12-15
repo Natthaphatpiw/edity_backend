@@ -70,7 +70,7 @@ export const referrals = new Hono<Env>()
         from referrals where referrer_id = ${u.id}`;
       // the web app that asked is the one the link should open
       const origin = c.req.header("origin");
-      const base = (process.env.WEB_URL || (origin && originAllowed(origin) ? origin : "https://edity-five.vercel.app")).replace(/\/+$/, "");
+      const base = (process.env.WEB_URL || (origin && originAllowed(origin) ? origin : "https://www.edityaicreate.com")).replace(/\/+$/, "");
       const out: ReferralSummary = {
         code,
         link: `${base}/auth/sign-up?ref=${code}`,

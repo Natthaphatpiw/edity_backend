@@ -6,8 +6,8 @@
  *   credits         = real cost × effective rate
  *
  * Value-based dynamic credit economy (Gamma / ElevenLabs style):
- * - Credit counts stay small, calm and intuitive (~20–30 cr/clip at launch) rather than exposing
- *   hundreds of thousands of raw tokens.
+ * - Credit counts stay small, calm and intuitive (~30 balanced / ~44 pro cr/clip at launch) rather
+ *   than exposing hundreds of thousands of raw tokens.
  * - `PRICING_STAGE` (1 | 2 | 3) sets the launch → growth → profit margin curve in one knob, while
  *   keeping credit pack sticker prices and pack credit amounts unchanged:
  *     Stage 1 (Launch, default): CREDITS_PER_USD=60,  tierMult={balanced:1.00, pro:1.00}, proDiscount=10%
@@ -72,11 +72,11 @@ const num = (name: string, fallback: number, min = 0) => {
 export type PricingStage = 1 | 2 | 3;
 
 const STAGE_PRESETS: Record<PricingStage, { creditsPerUsd: number; balancedMult: number; proMult: number; proDiscountPct: number }> = {
-  // Stage 1 — Launch & User Acquisition: low barrier (~20 balanced / ~30 pro cr/clip), 10% Pro discount cap
+  // Stage 1 — Launch & User Acquisition: low barrier (~30 balanced / ~44 pro cr/clip), 10% Pro discount cap
   1: { creditsPerUsd: 60, balancedMult: 1.0, proMult: 1.0, proDiscountPct: 10 },
-  // Stage 2 — Growth & Optimization: healthy SaaS margin (48–60% gross margin), subtle Pro value premium
+  // Stage 2 — Growth & Optimization: healthy SaaS margin (48–61% gross margin), subtle Pro value premium
   2: { creditsPerUsd: 85, balancedMult: 1.0, proMult: 1.05, proDiscountPct: 10 },
-  // Stage 3 — Profit Harvest: full SaaS margin (61–75%+ gross margin), Pro mode captures commercial value
+  // Stage 3 — Profit Harvest: full SaaS margin (61–73% gross margin), Pro mode captures commercial value
   3: { creditsPerUsd: 115, balancedMult: 1.0, proMult: 1.12, proDiscountPct: 10 },
 };
 
@@ -119,7 +119,7 @@ export const TIER_MULTIPLIERS: Record<AITier, number> = {
 /** percentage discount active Pro Plan subscribers receive on Pro-tier AI runs (0–50) */
 export const PRO_PLAN_DISCOUNT_PCT = Math.min(50, Math.round(num("PRO_PLAN_DISCOUNT_PCT", preset.proDiscountPct, 0)));
 
-/** credits a new account gets once its email is verified (100 = ~3 full Pro clips at launch) */
+/** credits a new account gets once its email is verified (100 = ~2 full Pro clips or ~3 Balanced clips at launch) */
 export const SIGNUP_BONUS = Math.floor(num("CREDITS_SIGNUP_BONUS", 100));
 /** how far below 0 a run that started with credits may go before its next call is refused */
 export const OVERDRAFT = Math.floor(num("CREDITS_OVERDRAFT", 60));
@@ -171,13 +171,13 @@ export function creditsFor(usd: number, opts?: { tier?: AITier; proPlan?: boolea
 }
 
 /**
- * Measured real USD averages for one typical 45–60s clip per quality tier (Dec 2026):
- * - balanced: Hydrogen refine/analyze + Terra/Luna clarify + Neon High plan + auto Neon Med review (~30% trigger)
- * - pro:      Hydrogen refine + Neon Med analyze + Sol/Terra clarify + Neon High plan + always Neon Med review (40% cache)
+ * Measured real USD averages for one typical 45–60s clip per quality tier (calibrated from live runs, Dec 2026):
+ * - balanced: Hydrogen refine/analyze + Terra/Luna clarify + Neon High plan + auto Neon Med review (~30% trigger) → ~$0.50 (~30 cr @ Stage 1)
+ * - pro:      Hydrogen refine + Neon Med analyze + Sol/Terra clarify + Neon High plan + always Neon Med review     → ~$0.733 (~44 cr @ Stage 1)
  */
 export const TYPICAL_USD: Record<AITier, TierTypicalUsd> = {
-  balanced: { clip: 0.336, clipWithReference: 0.41, revise: 0.013, template: 0.081 },
-  pro: { clip: 0.495, clipWithReference: 0.643, revise: 0.025, template: 0.09 },
+  balanced: { clip: 0.5, clipWithReference: 0.6, revise: 0.015, template: 0.09 },
+  pro: { clip: 0.733, clipWithReference: 0.9, revise: 0.03, template: 0.11 },
 };
 
 /**
@@ -186,7 +186,7 @@ export const TYPICAL_USD: Record<AITier, TierTypicalUsd> = {
  */
 /** the free 15-second preview: which quality it uses, and where its AI bill stops */
 export const PREVIEW_TIER: AITier = "balanced";
-export const PREVIEW_MAX_USD = Number(process.env.PREVIEW_MAX_USD) > 0 ? Number(process.env.PREVIEW_MAX_USD) : 0.5;
+export const PREVIEW_MAX_USD = Number(process.env.PREVIEW_MAX_USD) > 0 ? Number(process.env.PREVIEW_MAX_USD) : 0.65;
 
 export function typicalCredits(opts?: { proPlan?: boolean }) {
   const forTier = (tier: AITier): TierTypicalCredits => {
