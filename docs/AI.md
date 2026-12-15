@@ -179,6 +179,9 @@ The review never changed a cut. Its four changes: one header split over two line
 - Captions step up out of the way of other text at their height.
 - `plan-check.ts`: the machine-testable half of the reviewer's checklist (validator errors, kept length, cuts inside a line, pauses the understanding said to keep, caption, music, sound and illustration choices, product header, disclosure wording, stacked texts, every rule about the user's pictures), plus the claims the creator should know about as warnings.
 - Pictures: layout, length, crop, position, size and de-overlap are worked out by code (below).
+- Framing (`framing.ts`): scenes carry `keepLeft` / `keepRight` (0 to 1000 of the source width: the face plus whatever is held up). On footage wider than the frame the crop window slides just far enough to keep that whole, exactly at cuts and only for misses over 3% inside a shot. 0 and 0, or no value, is the old centre crop.
+- Product cards (`cards.ts`): a card introduces the product for up to 8 s, steps off close-ups and comes back for the recap. It stays up for talks of 15 s or less (25 s with several products), or throughout when the user asks for it in words. The index ("01") is dropped when there is one product.
+- `plan-check.ts` also finds notes that all sound and look alike, facts shown without the speaker's own doubt, and a slow opening with a stronger moment later on. With `AI_REVIEW=auto` these can call the review on plans that used to skip it.
 
 **Prompts and schemas:** the style reader (v5 above); a new `PICTURES_SYSTEM` and schema with a tight `kind` enum; a pictures block in the plan and review input, and three optional fields in the plan schema (`pictureId`, `layout`, `skippedPictures`) that are offered only when pictures were handed over. The plan and review system prompts are otherwise untouched: the baseline had nothing wrong that a prompt could fix.
 

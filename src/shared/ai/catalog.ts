@@ -10,15 +10,16 @@ import { MUSIC_LIBRARY, sfxCatalogPromptJson } from "../library/catalog";
 
 /**
  * Named positions → y (fraction of the frame height), set for the strictest common case: a TikTok Shop
- * clip with the basket pinned. "top" sits below the status bar and the top-left floating widget, captions
- * and "lower" land 55–68% down where viewers read, and "bottom" stays above the basket and caption block.
+ * clip with the basket pinned. "top" sits below the status bar and the top-left floating widget, "lower"
+ * lands on the chest (at 62% notes sat on the neck and whatever was worn around it), and "bottom" is the
+ * last line above the basket and caption block.
  */
 export const POSITIONS = {
   top: 0.17,
   upper: 0.26,
   center: 0.5,
-  lower: 0.62,
-  bottom: 0.68,
+  lower: 0.67,
+  bottom: 0.7,
 } as const;
 
 /** where spoken captions sit (55–68% down the frame) */
@@ -157,6 +158,7 @@ export function toolCatalog(): string {
 
 ## 1) segments — ตัดต่อจังหวะคลิปบนแทร็กหลัก (Voice-First, ห้ามตัดจนหุ่นยนต์!)
 - ระบุช่วงที่ "เก็บไว้" เป็นวินาทีของไฟล์ต้นฉบับ {assetId, from, to} เรียงตามลำดับที่จะเล่น
+- เปิดด้วยช็อตเด่นได้: ใส่ช่วงสั้น 1.2–3 วิจากตรงกลางหรือท้ายคลิปเป็น segment แรก แล้วตามด้วยเนื้อเรื่องปกติที่ยังมีช่วงเดิมอยู่ครบ (ช่วงเดียวกันเล่นได้สองครั้งเฉพาะกรณีนี้)
 - ช่วงที่ไม่ได้ระบุ = ถูกตัดออก (ตัดเฉพาะเดดแอร์ยาว คำเติม เอ่อ/อ่า หรือเทคพูดผิด ตาม pacingTightnessPct)
 - **กฎเหล็กห้ามฝ่าฝืน:**
   * ห้ามตัดกลางประโยคหรือตัดหางคำขาดเด็ดขาด! ขอบ from/to ต้องอยู่นอกขอบประโยคใน transcript เผื่อลมหายใจ 0.07–0.14 วิ
@@ -170,10 +172,12 @@ export function toolCatalog(): string {
 - ฮุกต้นคลิปเป็นตัวขาวหรือสีพาสเทล ไร้กล่อง (\`title-tiktok\` หรือ \`editorial-title\`) — **สีเหลืองใช้เฉพาะคำเน้นสั้นหรือจังหวะมุก ไม่ใช่ฮุกทุกคลิป**
 - ตัวหนังสือนิ่ง เข้าแบบตัดตรง (none) หรือ fade สั้น 0.15–0.25 วิ · pop ใช้กับคำเน้นสั้น/คำตัดสินเท่านั้น · ไม่มีอะไรลอยโยกค้าง
 - ป้ายมุมจอค้างทั้งคลิปหรือทั้งช่วง เช่น \`"#No sponsor"\`, \`"[fav] [no sponsor]"\`, \`"#โฆษณา"\` ใช้ \`corner-tag\` วางมุมขวาบน (custom x≈78 y≈10) ตัวเล็ก ไม่เด้ง ไม่มีเสียง
-- ชื่อสินค้าขึ้นค้างด้านบนตลอดช่วงที่พูดถึงชิ้นนั้น 2–3 ชั้น: \`kol-card\` หรือ \`editorial-tag\`
+- ชื่อสินค้าขึ้นด้านบน 2–3 ชั้นตอนเปิดตัวชิ้นนั้น: \`kol-card\` หรือ \`editorial-tag\` · พูดถึงชิ้นละไม่เกิน ~15 วิ ค้างได้ตลอดช่วง · นานกว่านั้นขึ้น 5–8 วิตอนเปิดตัว แล้วขึ้นซ้ำ 3–4 วิตอนสรุป ไม่ค้างทั้งคลิป
+- **ข้อความเป็นเสียงเจ้าของคลิป ไม่ใช่สรุปสเปก:** แซวตัวเอง บ่น เล่นใหญ่ตามที่พูด เช่น \`"หมดเกลี้ยงจ้าา"\` \`"(จะหมดละ)"\` \`"#หมดแล้วซ้ำ"\` \`"*สืบมาให้แล้ว*"\`
+- **สีบอกหน้าที่:** โน้ตข้อมูลตัวขาว · \`#แฮชแท็ก\` ชมพูขอบขาว · \`*คำโปรย*\` กับ \`(วงเล็บแซว)\` เหลือง · \`kol-aside\` ลายมือเหลืองเอียงนิด ๆ (ระบบลงสีให้ตามรูปคำ ไม่ต้องใส่ color เอง)
 - รีแอ็กชันอีโมจิได้ประปรายตอนมุก เช่น \`"💀💀"\` \`"😭"\` \`"🥹"\` (1 คำต่อจังหวะ ไม่ประดับทุกข้อความ)
 ### ตระกูลสไตล์ (เลือก 1 แบบคุมโทนทั้งคลิป):
-- **kol-pro (รีวิว/ป้ายยาหลายตัว):** ฮุก \`title-tiktok\` วาง top · การ์ดสินค้า \`kol-card\` วาง top ใช้ \`\\n\` แยกชั้น เช่น \`"01 ชื่อแบรนด์\\n*บลัชออน*\\nชื่อรุ่น #เบอร์สี"\` (highlights=["01"]) · โน้ตสั้น \`kol-note\` วาง lower 2–5 คำ เช่น \`"*เนื้อบางเบา*"\` \`"#ไม่กวนเมคอัพ"\` ทุก 7–12 วิ · คำเน้น/มุก \`kol-hook-yellow\` หรือ \`keyword-pop\` 0.8–1.4 วิ
+- **kol-pro (รีวิว/ป้ายยาหลายตัว):** ฮุก \`title-tiktok\` วาง top · การ์ดสินค้า \`kol-card\` วาง top ใช้ \`\\n\` แยกชั้น เช่น \`"01 ชื่อแบรนด์\\n*บลัชออน*\\nชื่อรุ่น #เบอร์สี"\` (highlights=["01"] · ใส่เลขเฉพาะคลิปที่มีสินค้าหลายชิ้น) · โน้ตสั้น \`kol-note\` วาง lower 2–5 คำ เช่น \`"เนื้อบางเบา"\` \`"#ไม่กวนเมคอัพ"\` ทุก 7–12 วิ สลับกับ \`kol-aside\` ตอนแซวหรือบ่น · คำเน้น/มุก \`kol-hook-yellow\` หรือ \`keyword-pop\` 0.8–1.4 วิ
 - **editorial-clean (บิวตี้/น้ำหอม/สกินแคร์/Lemon8):** หัวเรื่อง \`editorial-title\` หรือ \`title-handwrite\` · ป้ายแบรนด์+รุ่น \`editorial-tag\` วาง top (หรือแบบนิตยสาร custom x=24 y=18 กับ x=76 y=18) · ปล่อยหน้าและสินค้าโล่ง >70% ของคลิป
 - **running-list (จัดอันดับ/รวมของ):** หัวเรื่อง \`title-tiktok\` หรือ \`editorial-title\` · \`kol-list\` วาง lower เพิ่มทีละข้อเมื่อพูดถึงชิ้นใหม่ (\`"1. ..."\` → \`"1. ...\\n2. ..."\`, highlights ข้อล่าสุด) + \`editorial-tag\` ตอนชูของ
 - **tiktok-shop (ขายของ):** ฮุก \`title-tiktok\` + \`kol-card\` + \`price-tag\` เฉพาะช่วงบอกราคา + \`cta-basket\` ท้ายคลิป 3–4 วิ (วาง bottom ซึ่งอยู่เหนือตะกร้าแล้ว)
@@ -186,7 +190,7 @@ ${Object.entries(TEXT_PRESETS)
 
 ### กฎกันงานดูเป็น AI:
 1. ตัวหนังสือไร้กล่องเป็นหลัก (kol-card, editorial-tag, kol-note, kol-list, title-tiktok, editorial-title, corner-tag) · label-chip / price-tag / cta-basket ใช้เมื่อจำเป็นจริง
-2. ข้อความนิ่ง \`motion="none"\` และตรง \`rotation=0\` (เอียง ±4–6° ได้เฉพาะคำมุกในโหมด lively-kinetic)
+2. ข้อความนิ่ง \`motion="none"\` และตรง \`rotation=0\` (คำมุกเอียง ±4–6° ได้ในโหมด lively-kinetic · \`kol-aside\` ระบบเอียงให้เอง)
 3. แอนิเมชันเข้า: minimal-clean = \`none\` \`fade\` \`rise-blur\` · balanced-kol = \`fade\` (การ์ด/ฮุก) \`pop\` (คำเน้นสั้น) · lively-kinetic = \`pop\` \`word-pop\` \`stamp\` (คำตัดสิน) · ไม่ใส่ animationIn ก็ได้ (ระบบเลือกให้ตามพรีเซ็ต)
 4. อีโมจิ: ความหมายเดียวคู่เลขข้อ (💧 🌤️ 💎 ❤️ ⭐) หรือรีแอ็กชันตอนมุก (💀 😭 🥹 😳) สูงสุด 1 ชนิดต่อข้อความ · ไม่ประดับทุกข้อความ
 5. ห้ามชื่อเรื่อง/ชื่อสินค้าซ้ำ 2 ชิ้นพร้อมกัน และห้ามทับ existingText
@@ -267,7 +271,7 @@ ${Object.entries(EFFECT_LABELS).map(([k, v]) => `- ${k}: ${v}`).join("\n")}
 ## เซฟโซน 9:16 (ปุ่มและชื่อของแอปทับตรงไหน)
 - position: top≈${Math.round(POSITIONS.top * 100)}%, upper≈${Math.round(POSITIONS.upper * 100)}%, center=50%, lower≈${Math.round(POSITIONS.lower * 100)}%, bottom≈${Math.round(POSITIONS.bottom * 100)}% ของความสูง (ทุกค่าอยู่ในเซฟโซน TikTok ที่ปักตะกร้าแล้ว)
 - ${safeZonePrompt("tiktok", "shop")}
-- ดู faceRegion เสมอ — ป้ายสินค้าวางเหนือหน้าผาก (y 15–22%) โน้ตสั้นวางใต้คาง (y 60–68%) หน้าคนและสินค้าที่ถือต้องไม่ถูกบัง
+- ดู faceRegion เสมอ — ป้ายสินค้าวางเหนือหน้าผาก (y 15–22%) โน้ตสั้นวางช่วงอก ไม่ใช่ลำคอ (y 66–70%) หน้าคนและสินค้าที่ถือต้องไม่ถูกบัง
 - ระบบจะขยับข้อความ/รูปที่ล้นเซฟโซนกลับเข้ามาเองตามแพลตฟอร์มในบรีฟ แต่ควรวางให้ถูกตั้งแต่แรก`);
   return lines.join("\n");
 }

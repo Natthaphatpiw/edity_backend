@@ -106,8 +106,8 @@ export const TEXT_PRESETS: Record<string, { label: string; role: "title" | "capt
   "kol-card": {
     label: "ป้ายชื่อสินค้า 3 ชั้น",
     role: "label",
-    desc: "ค้างด้านบนตลอดช่วงที่พูดถึงสินค้าชิ้นนั้น: แบรนด์ / *หมวด* / ชื่อรุ่นและเบอร์สี เช่น '02 ชื่อแบรนด์\\n*บลัชออน*\\nชื่อรุ่น #เบอร์สี'",
-    style: { ...BASE_TEXT, font: "prompt", size: 56, weight: 700, strokeColor: "rgba(0,0,0,0.7)", strokeWidth: 3, shadow: true, lineHeight: 1.18, secondLineScale: 0.66, thirdLineScale: 0.5, maxWidth: 0.74 },
+    desc: "ขึ้นด้านบนตอนเปิดตัวสินค้าแต่ละชิ้น: แบรนด์ / *หมวด* สีเหลือง / ชื่อรุ่นและเบอร์สี เช่น 'ชื่อแบรนด์\\n*บลัชออน*\\nชื่อรุ่น #เบอร์สี' ใส่เลขลำดับหน้าแบรนด์เฉพาะคลิปที่มีหลายชิ้น",
+    style: { ...BASE_TEXT, font: "prompt", size: 56, weight: 700, color: "#ffd9e6", strokeColor: "rgba(0,0,0,0.7)", strokeWidth: 3, shadow: true, lineHeight: 1.18, secondLineScale: 0.66, thirdLineScale: 0.5, maxWidth: 0.74 },
   },
   "editorial-tag": {
     label: "ป้ายชื่อสินค้ามินิมอล",
@@ -118,8 +118,14 @@ export const TEXT_PRESETS: Record<string, { label: string; role: "title" | "capt
   "kol-note": {
     label: "โน้ตสั้นล่างจอ",
     role: "label",
-    desc: "คำสรุปสั้น 2 ถึง 6 คำ ไม่มีกล่อง เช่น 'สัมผัสลื่น นุ่มละมุนมาก' '*ควรมี*' 'ขาดไม่ได้ (อีกแล้ว)'",
+    desc: "คำสรุปสั้น 2 ถึง 6 คำ ไม่มีกล่อง สีตามรูปคำ: ปกติขาว '#ไม่กวนเมคอัพ' ชมพู '*ควรมี*' '(จะหมดละ)' เหลือง",
     style: { ...BASE_TEXT, font: "prompt", size: 44, weight: 600, strokeColor: "rgba(0,0,0,0.7)", strokeWidth: 3, shadow: true, highlightColor: "#ff8ab8", lineHeight: 1.22, maxWidth: 0.7 },
+  },
+  "kol-aside": {
+    label: "โน้ตแซวลายมือ",
+    role: "label",
+    desc: "ลายมือเหลืองเอียงนิด ๆ เหมือนเจ้าของคลิปเขียนแซวเอง ใช้กับมุกหรือคำบ่นสั้น เช่น 'หมดเกลี้ยงจ้าา' '(ตุนไว้แล้วด้วย)'",
+    style: { ...BASE_TEXT, font: "sriracha", size: 58, weight: 400, color: "#ffe34d", strokeColor: "rgba(0,0,0,0.86)", strokeWidth: 3.5, shadow: true, highlightColor: "#ff9cc4", lineHeight: 1.24, maxWidth: 0.7 },
   },
   "kol-list": {
     label: "ลิสต์รันข้อสะสม",
