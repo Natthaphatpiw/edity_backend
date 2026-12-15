@@ -106,10 +106,11 @@ export function appliedEntrance(dna: StyleDNA, role: string): string {
   const rs = dna.textRoles?.find((r) => r.role === role);
   if (rs && rs.animationIn && rs.animationIn !== "none") return rs.animationIn;
   const preset = rs?.preset ?? "";
-  if (preset === "product-luxury") return "tracking-in";
-  if (preset === "keyword-pop") return "letter-pop";
-  if (role === "caption" && preset !== "caption-punchy") return "none";
-  return "pop";
+  // mirrors defaultAnimIn in the web compiler
+  if (preset === "corner-tag") return "none";
+  if (["kol-hook-yellow", "keyword-pop", "verdict-yes", "verdict-no", "caption-punchy"].includes(preset)) return "pop";
+  if (role === "caption") return "none";
+  return "fade";
 }
 
 export interface StyleScore {

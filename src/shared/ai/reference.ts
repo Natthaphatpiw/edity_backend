@@ -322,8 +322,8 @@ export function styleIllustrationPrefs(dna: StyleDNA): IllustrationPrefs | undef
 export function roleOfPreset(preset: string): TextRole {
   if (preset.startsWith("caption")) return "caption";
   if (preset === "keyword-pop" || preset.startsWith("verdict")) return "keyword";
-  if (preset.startsWith("product") || preset === "kol-card" || preset === "editorial-tag") return "product-header";
-  if (preset === "badge-note" || preset === "label-chip" || preset === "kol-note" || preset === "kol-list") return "badge";
+  if (preset === "kol-card" || preset === "editorial-tag") return "product-header";
+  if (preset === "label-chip" || preset === "kol-note" || preset === "kol-list" || preset === "corner-tag") return "badge";
   if (preset === "price-tag") return "price";
   if (preset.startsWith("cta")) return "cta";
   return "headline";

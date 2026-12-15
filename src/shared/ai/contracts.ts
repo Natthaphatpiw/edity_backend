@@ -224,7 +224,7 @@ export type PictureKind = (typeof PICTURE_KINDS)[number];
  *   side    = a card at the side, about a third of the width
  *   sticker = small, about a fifth of the width
  */
-export const PICTURE_LAYOUTS = ["full", "center", "pip", "side", "sticker"] as const;
+export const PICTURE_LAYOUTS = ["full", "center", "packshot", "pip", "side", "sticker"] as const;
 export type PictureLayout = (typeof PICTURE_LAYOUTS)[number];
 
 /** what Edity read from one picture (kept on the asset, so planning again reads nothing again) */
@@ -422,7 +422,7 @@ export const BRIEF_SCHEMA = obj({
     highlightKeywords: arr(str()),
     maxCharsPerLine: num(),
   }),
-  overlays: obj({ titlePreset: str(), productHeaderPreset: str("product-header | product-luxury | title-pastel"), showPrice: bool(), cta: str() }),
+  overlays: obj({ titlePreset: str(), productHeaderPreset: str("kol-card | editorial-tag"), showPrice: bool(), cta: str() }),
   audio: obj({ music: str("music id or 'none'"), musicVolume: num("0-1"), sfxDensity: en(["none", "low", "medium", "high"]) }),
   visual: obj({ filterPreset: str(), zoomFrequency: en(["none", "low", "medium", "high"]), transitions: en(["none", "subtle", "energetic"]) }),
   compliance: obj({ disclosure: bool(), riskyClaimsToAvoid: arr(str()) }),
@@ -527,7 +527,7 @@ const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
     ...(opts.pictures
       ? {
           pictureId: str("image: id ของรูปที่ผู้ใช้อัปโหลด (จาก userPictures เท่านั้น)"),
-          layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: full=ขึ้นเต็มจอชั่วครู่ center=การ์ดลอยกลางจอ ~54% (เหมาะรูปคน/มีม/Before-After/ตัวอย่าง) pip=กรอบมุมจอ ~40% side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
+          layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: packshot=รูปสินค้าขึ้นใหญ่แล้วย่อเกาะมุมขวาบนค้างทั้งช่วง full=ขึ้นเต็มจอชั่วครู่ center=การ์ดลอยกลางจอ ~54% (เหมาะรูปคน/มีม/Before-After/ตัวอย่าง) pip=กรอบมุมจอ ~40% side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
         }
       : {}),
     ...(opts.overlays

@@ -74,6 +74,21 @@ export const providersReady = () => ({ search: true, gemini: !!process.env.GEMIN
 
 const clean = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
+/**
+ * The words sent with a picture to change: the creator's instruction, plus a plain rule to keep
+ * everything they did not mention, so a "make the background pink" does not redraw the product.
+ */
+export function editPrompt(instruction: string, transparent: boolean) {
+  return [
+    `Edit the attached image. Change only this: ${instruction}.`,
+    "Keep everything else exactly as it is: the same subject, shape, colours, labels, text, framing and lighting.",
+    "Do not add text, logos or watermarks.",
+    transparent ? "Keep the background transparent." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function buildPrompt(subject: string, look: ImageLook, transparent: boolean, style?: ImageStudioStyle) {
   return [
     subject,
@@ -147,7 +162,13 @@ const GEMINI_ASPECTS = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
 /** models that honour imageConfig.background (others get a white background instead) */
 const TRANSPARENT_GEMINI = new Set(["gemini-nano-banana-3"]);
 
-async function geminiImage(prompt: string, aspect: string, transparent: boolean): Promise<Omit<ImageResult, "credit">> {
+/** a picture the creator already has, sent along to be changed rather than drawn again */
+export interface SourceImage {
+  data: string;
+  mimeType: string;
+}
+
+async function geminiImage(prompt: string, aspect: string, transparent: boolean, source?: SourceImage): Promise<Omit<ImageResult, "credit">> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
   const models = [process.env.GEMINI_IMAGE_MODEL?.split("#")[0].trim() || "gemini-nano-banana-3", "gemini-3.1-flash-lite-image"].filter(
@@ -162,7 +183,7 @@ async function geminiImage(prompt: string, aspect: string, transparent: boolean)
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ parts: [{ text }] }],
+          contents: [{ parts: source ? [{ inlineData: { mimeType: source.mimeType, data: source.data } }, { text }] : [{ text }] }],
           generationConfig: {
             responseModalities: ["IMAGE"],
             imageConfig: { aspectRatio: GEMINI_ASPECTS.has(aspect) ? aspect : "1:1", imageSize: "1K", ...(cutout ? { background: "TRANSPARENT" } : {}) },
@@ -194,27 +215,43 @@ async function geminiImage(prompt: string, aspect: string, transparent: boolean)
 
 const OPENAI_SIZES: Record<string, string> = { "1:1": "1024x1024", "2:3": "1024x1536", "3:4": "1024x1536", "4:5": "1024x1536", "9:16": "1024x1536", "3:2": "1536x1024", "4:3": "1536x1024", "16:9": "1536x1024" };
 
-async function openaiImage(prompt: string, aspect: string, transparent: boolean, userId?: string): Promise<Omit<ImageResult, "credit">> {
+async function openaiImage(prompt: string, aspect: string, transparent: boolean, userId?: string, source?: SourceImage): Promise<Omit<ImageResult, "credit">> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new AIError("ยังไม่ได้ตั้งค่า OPENAI_API_KEY บนเซิร์ฟเวอร์", 503);
   const model = process.env.OPENAI_IMAGE_MODEL?.split("#")[0].trim() || "gpt-image-2.6-flare";
-  const r = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      prompt,
-      size: OPENAI_SIZES[aspect] ?? "1024x1024",
-      quality: process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium",
-      background: transparent ? "transparent" : "auto",
-      output_format: "webp",
-      output_compression: 88,
-      moderation: "auto",
-      n: 1,
-      ...(userId ? { safety_identifier: createHash("sha256").update(`edity:${userId}`).digest("hex").slice(0, 40) } : {}),
-    }),
-    signal: AbortSignal.timeout(150_000),
-  });
+  const fields: Record<string, string> = {
+    model,
+    prompt,
+    size: OPENAI_SIZES[aspect] ?? "1024x1024",
+    quality: process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium",
+    background: transparent ? "transparent" : "auto",
+    output_format: "webp",
+    output_compression: "88",
+    moderation: "auto",
+    n: "1",
+    ...(userId ? { safety_identifier: createHash("sha256").update(`edity:${userId}`).digest("hex").slice(0, 40) } : {}),
+  };
+  let r: Response;
+  if (source) {
+    // changing a picture goes through the edits endpoint, which takes the picture as a file
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const ext = source.mimeType.split("/")[1] || "png";
+    form.append("image[]", new Blob([Buffer.from(source.data, "base64")], { type: source.mimeType }), `source.${ext}`);
+    r = await fetch("https://api.openai.com/v1/images/edits", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(150_000),
+    });
+  } else {
+    r = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ ...fields, output_compression: 88, n: 1 }),
+      signal: AbortSignal.timeout(150_000),
+    });
+  }
   const j = (await r.json().catch(() => ({}))) as { data?: { b64_json?: string }[]; error?: { code?: string; message?: string } };
   if (j.error?.code === "moderation_blocked") throw new AIError("ภาพนี้สร้างไม่ได้ ลองเปลี่ยนคำอธิบาย", 422);
   if (r.status === 401 || r.status === 403) throw new AIError("คีย์ OpenAI ใช้สร้างภาพไม่ได้", 503);
@@ -231,18 +268,22 @@ export async function generateImage(o: {
   style?: ImageStudioStyle;
   aspect: string;
   enhance?: boolean;
+  /** change this picture instead of drawing a new one */
+  source?: SourceImage;
   userId?: string;
   onUse?: OnUse;
 }): Promise<ImageResult> {
   const subject = clean(o.subject, 600);
-  if (!subject) throw new AIError("บอกก่อนว่าอยากได้ภาพอะไร", 400);
+  if (!subject) throw new AIError(o.source ? "บอกก่อนว่าอยากแก้ภาพตรงไหน" : "บอกก่อนว่าอยากได้ภาพอะไร", 400);
   const studioStyle = o.style && o.style in IMAGE_STUDIO_STYLES ? o.style : undefined;
   const look: ImageLook = studioStyle ? IMAGE_STUDIO_STYLES[studioStyle].look : o.look in IMAGE_LOOKS ? o.look : "realistic";
   const transparent = studioStyle ? IMAGE_STUDIO_STYLES[studioStyle].transparent : CUTOUT_LOOKS.includes(look);
-  const prompt = o.enhance !== false
-    ? await directCreatorPrompt(subject, look, transparent, studioStyle, o.aspect, o.onUse)
-    : buildPrompt(subject, look, transparent, studioStyle);
-  const out = o.provider === "openai" ? await openaiImage(prompt, o.aspect, transparent, o.userId) : await geminiImage(prompt, o.aspect, transparent);
+  const prompt = o.source
+    ? editPrompt(subject, transparent)
+    : o.enhance === true
+      ? await directCreatorPrompt(subject, look, transparent, studioStyle, o.aspect, o.onUse)
+      : buildPrompt(subject, look, transparent, studioStyle);
+  const out = o.provider === "openai" ? await openaiImage(prompt, o.aspect, transparent, o.userId, o.source) : await geminiImage(prompt, o.aspect, transparent, o.source);
   return {
     ...out,
     enhancedPrompt: prompt,

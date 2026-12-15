@@ -23,7 +23,7 @@ import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typic
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
-import { generateImage, providersReady, searchImage } from "../ai/images";
+import { generateImage, providersReady, searchImage, type SourceImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
 import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 
@@ -63,6 +63,16 @@ async function ownJob(c: Context<Env>) {
 }
 
 /** AI costs money per call: only signed-in users, and GET /status (what's switched on) for anyone */
+/** a picture sent to be changed: a png, jpeg or webp of at most about 4 MB */
+const SOURCE_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
+function sourceOf(raw: { data?: unknown; mimeType?: unknown } | undefined): SourceImage | undefined {
+  if (!raw) return undefined;
+  const { data, mimeType } = raw;
+  if (typeof data !== "string" || typeof mimeType !== "string" || !SOURCE_MIME.has(mimeType)) throw new AIError("ภาพที่จะแก้ต้องเป็น PNG JPEG หรือ WebP", 400);
+  if (data.length > 4_000_000 || !/^[A-Za-z0-9+/=]+$/.test(data.slice(0, 200))) throw new AIError("ภาพที่จะแก้ใหญ่เกินไป", 413);
+  return { data, mimeType };
+}
+
 const signedIn = async (c: Context<Env>, next: () => Promise<void>) => {
   if (c.req.method === "OPTIONS" || (c.req.method === "GET" && c.req.path.endsWith("/status"))) return next();
   if (!c.get("user")) return toResponse(new HttpError(401, "เข้าสู่ระบบก่อนใช้ AI", "signin"));
@@ -140,6 +150,7 @@ const routes = new Hono<Env>()
         style?: string;
         aspect?: string;
         enhance?: boolean;
+        source?: { data?: unknown; mimeType?: unknown };
       };
       const look = (b.look ?? "realistic") as ImageLook;
       const user = requireUser(c);
@@ -154,7 +165,8 @@ const routes = new Hono<Env>()
           look,
           style: b.style as ImageStudioStyle | undefined,
           aspect: b.aspect ?? "1:1",
-          enhance: b.enhance ?? true,
+          enhance: b.enhance === true,
+          source: sourceOf(b.source),
           userId: user.id,
           onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
         });
