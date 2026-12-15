@@ -26,141 +26,179 @@ export const FILTER_PRESETS: Record<string, { label: string; desc: string; value
 };
 
 export const BASE_TEXT: TextStyle = {
-  font: "kanit",
-  size: 72,
-  weight: 800,
+  font: "prompt",
+  size: 56,
+  weight: 600,
   color: "#ffffff",
-  strokeColor: "#000000",
-  strokeWidth: 8,
+  strokeColor: "rgba(0,0,0,0.78)",
+  strokeWidth: 4,
   background: null,
-  backgroundPadding: 18,
-  backgroundRadius: 18,
-  shadow: false,
+  backgroundPadding: 14,
+  backgroundRadius: 16,
+  shadow: true,
   align: "center",
-  lineHeight: 1.25,
-  maxWidth: 0.86,
-  highlightColor: "#ffe14d",
+  lineHeight: 1.24,
+  maxWidth: 0.84,
+  highlightColor: "#ffe34d",
   italic: false,
   letterSpacing: 0,
 };
 
-/** Text style presets — the AI planner picks one of these ids and may override fields. */
+/**
+ * Text style presets, modelled on the Thai beauty KOL clips in the reference set: clean white type
+ * with a thin outline or a soft shadow, no boxes, steady on screen. Sizes are px on a 1080-wide frame.
+ * Retired ids still resolve through LEGACY_PRESETS, so older templates and saved plans keep working.
+ */
 export const TEXT_PRESETS: Record<string, { label: string; role: "title" | "caption" | "cta" | "price" | "label"; desc: string; style: TextStyle }> = {
-  "caption-classic": {
-    label: "ซับขาวขอบดำ",
+  /* ---- captions ---- */
+  "caption-kol-clean": {
+    label: "ซับขาวขอบบาง",
     role: "caption",
-    desc: "ซับมาตรฐาน อ่านง่ายทุกพื้นหลัง",
-    style: { ...BASE_TEXT, font: "kanit", size: 62, weight: 600, strokeWidth: 9 },
-  },
-  "caption-punchy": {
-    label: "ซับสั้นสไตล์ KOL",
-    role: "caption",
-    desc: "ซับคำสั้นจังหวะเร็ว ตัวขาวขอบเข้ม มีเงานุ่ม สไตล์ TikTok บิวตี้/รีวิว",
-    style: { ...BASE_TEXT, font: "kanit", size: 66, weight: 700, strokeWidth: 7, shadow: true, highlightColor: "#ffe14d", maxWidth: 0.82 },
-  },
-  "caption-bold-yellow": {
-    label: "ซับตัวหนา เน้นเหลือง",
-    role: "caption",
-    desc: "ซับตัวใหญ่ วัยรุ่น เน้นคำสำคัญสีเหลือง",
-    style: { ...BASE_TEXT, font: "kanit", size: 74, weight: 800, strokeWidth: 11, highlightColor: "#ffe14d" },
-  },
-  "caption-box": {
-    label: "ซับกล่องดำ",
-    role: "caption",
-    desc: "ตัวขาวบนกล่องดำโปร่ง เรียบ อ่านง่าย",
-    style: { ...BASE_TEXT, font: "prompt", size: 54, weight: 600, strokeWidth: 0, background: "rgba(0,0,0,0.62)", backgroundPadding: 16, backgroundRadius: 14 },
+    desc: "ซับขาวขอบบาง มีเงานุ่ม อ่านง่าย ไม่รกจอ แบบมือตัดต่อ KOL ไทย",
+    style: { ...BASE_TEXT, font: "prompt", size: 46, weight: 500, strokeColor: "rgba(0,0,0,0.72)", strokeWidth: 3, shadow: true, maxWidth: 0.72 },
   },
   "caption-minimal": {
-    label: "ซับมินิมอล",
+    label: "ซับมินิมอลไร้ขอบ",
     role: "caption",
-    desc: "ตัวบาง ไม่มีขอบ มีเงาอ่อน Lemon8",
-    style: { ...BASE_TEXT, font: "prompt", size: 50, weight: 400, strokeWidth: 0, shadow: true },
+    desc: "ตัวขาวบาง ไม่มีขอบ มีแค่เงานุ่ม เหมาะคลิปบิวตี้คลีนและ Lemon8",
+    style: { ...BASE_TEXT, font: "prompt", size: 42, weight: 400, strokeWidth: 0, shadow: true, maxWidth: 0.72 },
   },
-  "title-pastel": {
-    label: "เฮดไลน์พาสเทล",
-    role: "title",
-    desc: "ป้ายพาสเทลชมพู ตัวดำหนา ฮุกต้นคลิป",
-    style: { ...BASE_TEXT, font: "kanit", size: 84, weight: 800, color: "#1a1a1a", strokeWidth: 0, background: "#ffd6e7", backgroundPadding: 22, backgroundRadius: 26 },
+  "caption-punchy": {
+    label: "ซับสั้นจังหวะเร็ว",
+    role: "caption",
+    desc: "ซับคำสั้น ตัวหนาขอบคม เน้นคำสำคัญสีเหลือง เหมาะคลิปสนุกและขายของ",
+    style: { ...BASE_TEXT, font: "kanit", size: 54, weight: 700, strokeColor: "rgba(0,0,0,0.85)", strokeWidth: 4.5, shadow: true, maxWidth: 0.72 },
   },
-  "title-lime": {
-    label: "เฮดไลน์ไลม์",
-    role: "title",
-    desc: "ป้ายเขียวมะนาว สดใส วัยรุ่น",
-    style: { ...BASE_TEXT, font: "kanit", size: 84, weight: 800, color: "#111111", strokeWidth: 0, background: "#c9f26b", backgroundPadding: 22, backgroundRadius: 26, highlightColor: "#d6125a" },
+  "caption-box": {
+    label: "ซับบนแถบโปร่ง",
+    role: "caption",
+    desc: "ตัวขาวบนแถบดำโปร่ง ใช้เมื่อฉากหลังสว่างหรือลายตาจนอ่านยาก",
+    style: { ...BASE_TEXT, font: "prompt", size: 42, weight: 500, strokeWidth: 0, shadow: false, background: "rgba(15,15,18,0.56)", backgroundPadding: 12, backgroundRadius: 12, maxWidth: 0.72 },
   },
+
+  /* ---- titles and hooks ---- */
   "title-tiktok": {
-    label: "TikTok คลาสสิก",
+    label: "หัวข้อขาวหนา",
     role: "title",
-    desc: "ตัวขาวขอบดำหนามาก ใหญ่ ปัง",
-    style: { ...BASE_TEXT, font: "kanit", size: 96, weight: 800, strokeWidth: 14, highlightColor: "#ff4d8d" },
+    desc: "ตัวขาวหนาขอบเข้มบาง ไม่มีกล่อง อ่านทันทีใน 3 วิแรก เช่น 'เปิดกรุคุชชั่น'",
+    style: { ...BASE_TEXT, font: "kanit", size: 72, weight: 700, strokeColor: "rgba(0,0,0,0.85)", strokeWidth: 5, shadow: true, lineHeight: 1.16, maxWidth: 0.74 },
+  },
+  "editorial-title": {
+    label: "หัวข้อมีเชิงคลีน",
+    role: "title",
+    desc: "ฟอนต์มีเชิงสีขาว เงานุ่ม ไม่มีกล่องและขอบ เหมาะบิวตี้ น้ำหอม และงานดูแพง เช่น 'Lip combo'",
+    style: { ...BASE_TEXT, font: "pridi", size: 68, weight: 600, strokeWidth: 0, shadow: true, letterSpacing: 1, lineHeight: 1.18, secondLineScale: 0.6, maxWidth: 0.74 },
+  },
+  "kol-hook-yellow": {
+    label: "คำเน้นสีเหลือง",
+    role: "title",
+    desc: "ตัวเหลืองอุ่นขอบดำบาง ใช้กับคำเน้นหรือมุกสั้น 1 ถึง 3 คำ เช่น 'นะคะ' 'โคตรแพง'",
+    style: { ...BASE_TEXT, font: "kanit", size: 66, weight: 700, color: "#ffe34d", strokeColor: "rgba(0,0,0,0.88)", strokeWidth: 4.5, shadow: true, highlightColor: "#ffffff", lineHeight: 1.16, maxWidth: 0.72 },
   },
   "title-handwrite": {
-    label: "ลายมือน่ารัก",
+    label: "ลายมือนุ่มนวล",
     role: "title",
-    desc: "ฟอนต์ลายมือ ขาว เงานุ่ม Lemon8",
-    style: { ...BASE_TEXT, font: "itim", size: 80, weight: 400, strokeWidth: 0, shadow: true, color: "#ffffff" },
+    desc: "ฟอนต์ลายมือสีครีม เงานุ่ม ไม่มีกล่อง เหมาะโน้ตน่ารักและ Lemon8",
+    style: { ...BASE_TEXT, font: "itim", size: 62, weight: 400, color: "#fffdf5", strokeColor: "rgba(0,0,0,0.55)", strokeWidth: 2, shadow: true, maxWidth: 0.72 },
   },
-  "title-luxury": {
-    label: "หรูหรา",
-    role: "title",
-    desc: "ฟอนต์มีเชิง สีทอง ดูพรีเมียม น้ำหอม/แบรนด์",
-    style: { ...BASE_TEXT, font: "pridi", size: 78, weight: 600, color: "#f5e6b8", strokeWidth: 0, shadow: true, letterSpacing: 2 },
-  },
-  "product-header": {
-    label: "หัวข้อสินค้า (มีเลข+ชื่อรุ่น)",
+
+  /* ---- product names, tags, notes and lists ---- */
+  "kol-card": {
+    label: "ป้ายชื่อสินค้า 3 ชั้น",
     role: "label",
-    desc: "ขึ้นชื่อแบรนด์บรรทัดบน + ชื่อรุ่นตัวเล็กลงบรรทัดล่าง เน้นเลขลำดับสีชมพู เช่น '1 Dior\\nAddict Rosy Glow'",
-    style: { ...BASE_TEXT, font: "kanit", size: 78, weight: 800, color: "#ffffff", strokeColor: "rgba(0,0,0,0.75)", strokeWidth: 5, shadow: true, highlightColor: "#ff5c93", lineHeight: 1.15, secondLineScale: 0.62 },
+    desc: "ค้างด้านบนตลอดช่วงที่พูดถึงสินค้าชิ้นนั้น: แบรนด์ / *หมวด* / ชื่อรุ่นและเบอร์สี เช่น '02 ชื่อแบรนด์\\n*บลัชออน*\\nชื่อรุ่น #เบอร์สี'",
+    style: { ...BASE_TEXT, font: "prompt", size: 56, weight: 700, strokeColor: "rgba(0,0,0,0.7)", strokeWidth: 3, shadow: true, lineHeight: 1.18, secondLineScale: 0.66, thirdLineScale: 0.5, maxWidth: 0.74 },
   },
-  "product-luxury": {
-    label: "ชื่อแบรนด์หรู (Serif)",
+  "editorial-tag": {
+    label: "ป้ายชื่อสินค้ามินิมอล",
     role: "label",
-    desc: "ฟอนต์มีหัวสีขาวสะอาด เรียบหรู เหมาะขึ้นชื่อน้ำหอม/แบรนด์คู่แอนิเมชัน tracking-in",
-    style: { ...BASE_TEXT, font: "pridi", size: 68, weight: 600, color: "#ffffff", strokeWidth: 0, shadow: true, letterSpacing: 1.5, lineHeight: 1.2, secondLineScale: 0.78 },
+    desc: "ชื่อแบรนด์และรุ่นตัวขาวบาง เงานุ่ม ไม่มีขอบและกล่อง วางมุมบนซ้ายหรือขวา หรือข้างสินค้า",
+    style: { ...BASE_TEXT, font: "prompt", size: 40, weight: 500, strokeWidth: 0, shadow: true, letterSpacing: 0.3, lineHeight: 1.24, secondLineScale: 0.82, maxWidth: 0.6 },
+  },
+  "kol-note": {
+    label: "โน้ตสั้นล่างจอ",
+    role: "label",
+    desc: "คำสรุปสั้น 2 ถึง 6 คำ ไม่มีกล่อง เช่น 'สัมผัสลื่น นุ่มละมุนมาก' '*ควรมี*' 'ขาดไม่ได้ (อีกแล้ว)'",
+    style: { ...BASE_TEXT, font: "prompt", size: 44, weight: 600, strokeColor: "rgba(0,0,0,0.7)", strokeWidth: 3, shadow: true, highlightColor: "#ff8ab8", lineHeight: 1.22, maxWidth: 0.7 },
+  },
+  "kol-list": {
+    label: "ลิสต์รันข้อสะสม",
+    role: "label",
+    desc: "รายการเลขข้อเรียงลงมา เพิ่มทีละข้อเมื่อพูดถึงชิ้นใหม่ เช่น '1.ดินสอลบขอบปาก\\n2.คอลเลคเตอร์สีสว่าง'",
+    style: { ...BASE_TEXT, font: "kanit", size: 44, weight: 500, strokeColor: "rgba(0,0,0,0.78)", strokeWidth: 3.5, shadow: true, align: "left", lineHeight: 1.28, maxWidth: 0.7 },
+  },
+  "corner-tag": {
+    label: "ป้ายเล็กค้างทั้งคลิป",
+    role: "label",
+    desc: "ข้อความเล็กค้างตลอดคลิป เช่น '#No sponsor' '[fav] [no sponsor]' หรือชื่อผู้พูดสองคน",
+    style: { ...BASE_TEXT, font: "prompt", size: 32, weight: 400, color: "rgba(255,255,255,0.94)", strokeWidth: 0, shadow: true, italic: true, maxWidth: 0.6 },
   },
   "keyword-pop": {
-    label: "คำเน้นเด้ง (Kinetic)",
+    label: "คำเน้นสั้นขาว",
     role: "label",
-    desc: "คำสั้นๆ ตัวหนาขอบดำ เด้งทีละตัว/เอียงมุมได้ เน้นจุดเด่นหรืออารมณ์กลิ่น เช่น แพง หอม สะอาด ลูกคุณ",
-    style: { ...BASE_TEXT, font: "kanit", size: 88, weight: 800, color: "#ffffff", strokeColor: "#000000", strokeWidth: 10, shadow: true, highlightColor: "#ffe14d" },
+    desc: "คำสั้น 1 ถึง 3 คำเน้นจังหวะ เช่น 'เริ่ด!!!' 'หอมสะอาด' ตัวขาวขอบบางคม ไม่มีกล่อง",
+    style: { ...BASE_TEXT, font: "kanit", size: 66, weight: 700, strokeColor: "rgba(0,0,0,0.84)", strokeWidth: 4.5, shadow: true, maxWidth: 0.7 },
   },
   "verdict-yes": {
-    label: "ป้ายตัดสิน: ซ้ำ/ปัง",
+    label: "คำตัดสิน: ซ้ำ/ผ่าน",
     role: "label",
-    desc: "คำตัดสินตัวใหญ่โทนชมพู-ขาวขอบเข้ม เช่น 'ซ้ำ!' 'ผ่าน!' 'จึ้ง!'",
-    style: { ...BASE_TEXT, font: "kanit", size: 96, weight: 800, color: "#fff0f6", strokeColor: "#c81e5a", strokeWidth: 11, shadow: true, highlightColor: "#ffe14d" },
+    desc: "คำตัดสินสั้นชัดโทนชมพู เช่น 'ซ้ำแน่นอน' 'ผ่าน!'",
+    style: { ...BASE_TEXT, font: "kanit", size: 72, weight: 700, color: "#fff5f9", strokeColor: "#b81d58", strokeWidth: 5, shadow: true, maxWidth: 0.7 },
   },
   "verdict-no": {
-    label: "ป้ายตัดสิน: ไม่ซ้ำ/เตือน",
+    label: "คำตัดสิน: ไม่ซ้ำ/เตือน",
     role: "label",
-    desc: "คำตัดสินตัวใหญ่สีครีมเหลืองขอบเข้ม เช่น 'ไม่ซ้ำ' 'ข้ามก่อน'",
-    style: { ...BASE_TEXT, font: "kanit", size: 96, weight: 800, color: "#fff3b0", strokeColor: "#222222", strokeWidth: 11, shadow: true },
+    desc: "คำตัดสินสั้นชัดสีเหลืองครีม เช่น 'ไม่ซ้ำ' 'ข้ามก่อน'",
+    style: { ...BASE_TEXT, font: "kanit", size: 72, weight: 700, color: "#fff3b8", strokeColor: "rgba(24,24,28,0.9)", strokeWidth: 5, shadow: true, maxWidth: 0.7 },
   },
-  "badge-note": {
-    label: "ป้ายโน้ต / แท็กเอียง",
+  "label-chip": {
+    label: "ป้ายเล็กสีขาว",
     role: "label",
-    desc: "ป้ายแคปซูลเล็ก ใช้ขึ้นโน้ตกลิ่น ('กุหลาบ · ราสป์เบอร์รี') หรือแท็กแซว ('แบบโนสปอน!!', 'พูดผิดๆ >,<')",
-    style: { ...BASE_TEXT, font: "prompt", size: 42, weight: 600, color: "#ffffff", strokeWidth: 0, background: "rgba(20,20,24,0.72)", backgroundPadding: 14, backgroundRadius: 24, shadow: true },
+    desc: "ป้ายเล็กพื้นขาว เช่น 'ก่อนใช้' 'หลังใช้'",
+    style: { ...BASE_TEXT, font: "prompt", size: 38, weight: 600, color: "#18181b", strokeWidth: 0, shadow: true, background: "rgba(255,255,255,0.92)", backgroundPadding: 11, backgroundRadius: 14 },
   },
   "price-tag": {
     label: "ป้ายราคา",
     role: "price",
-    desc: "ป้ายราคาแดง ตัวขาว ดึงสายตา",
-    style: { ...BASE_TEXT, font: "kanit", size: 80, weight: 800, color: "#ffffff", strokeWidth: 0, background: "#ff3b5c", backgroundPadding: 20, backgroundRadius: 20 },
+    desc: "ป้ายราคาแดง อ่านง่าย สำหรับคลิปขายของ TikTok Shop",
+    style: { ...BASE_TEXT, font: "kanit", size: 62, weight: 700, strokeWidth: 0, shadow: true, background: "#e63956", backgroundPadding: 16, backgroundRadius: 16 },
   },
   "cta-basket": {
-    label: "CTA กดตะกร้า",
+    label: "ปุ่มกดตะกร้า",
     role: "cta",
-    desc: "ปุ่ม CTA ส้มเหลือง ชวนกดตะกร้า",
-    style: { ...BASE_TEXT, font: "kanit", size: 60, weight: 800, color: "#1a1a1a", strokeWidth: 0, background: "#ffc83d", backgroundPadding: 18, backgroundRadius: 40 },
-  },
-  "label-chip": {
-    label: "ป้ายเล็ก",
-    role: "label",
-    desc: "ป้ายข้อความเล็ก เช่น ‘กลิ่นท็อป’ ‘ก่อน/หลัง’",
-    style: { ...BASE_TEXT, font: "prompt", size: 46, weight: 600, color: "#111111", strokeWidth: 0, background: "#ffffff", backgroundPadding: 14, backgroundRadius: 16 },
+    desc: "ปุ่มโทนเหลืองอุ่น ชวนกดตะกร้าท้ายคลิปขายของ",
+    style: { ...BASE_TEXT, font: "kanit", size: 50, weight: 700, color: "#18181b", strokeWidth: 0, shadow: true, background: "#ffd147", backgroundPadding: 14, backgroundRadius: 32 },
   },
 };
+
+/**
+ * Preset ids that were retired when the set was rebuilt on the reference clips, and the preset that
+ * replaced each. Templates in the database, saved plans and style reads may still name them.
+ */
+export const LEGACY_PRESETS: Record<string, string> = {
+  "caption-classic": "caption-kol-clean",
+  "caption-bold-yellow": "caption-punchy",
+  "title-luxury": "editorial-title",
+  "title-pastel": "title-tiktok",
+  "title-lime": "kol-hook-yellow",
+  "product-header": "kol-card",
+  "product-luxury": "editorial-tag",
+  "badge-note": "kol-note",
+};
+
+/** the current id for a preset id, following a retired id to its replacement; undefined when unknown */
+export const presetIdOf = (id: string | null | undefined): string | undefined => {
+  if (!id) return undefined;
+  if (TEXT_PRESETS[id]) return id;
+  const next = LEGACY_PRESETS[id];
+  return next && TEXT_PRESETS[next] ? next : undefined;
+};
+
+/** the preset for an id (retired ids included), or the fallback preset */
+export const textPreset = (id: string | null | undefined, fallback = "title-tiktok") => TEXT_PRESETS[presetIdOf(id) ?? fallback] ?? TEXT_PRESETS["title-tiktok"];
+
+/** preset ids that name a product: the 3-tier card and the minimal tag */
+export const PRODUCT_PRESET_IDS = ["kol-card", "editorial-tag"] as const;
 
 export const STICKER_SET = ["🔥", "✨", "💖", "😍", "😱", "👍", "👀", "💯", "🛒", "⭐", "🌸", "💸", "⚡", "🎉", "✅", "❌", "👉", "💬", "🧴", "🌿"];
 

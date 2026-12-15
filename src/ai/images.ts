@@ -11,8 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import { AIError, STAGES } from "./gemini";
-import { openaiKey, openaiTranslateQuery } from "./openai";
-import { IMAGE_LOOKS, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
+import { openaiDirectImagePrompt, openaiKey, openaiTranslateQuery } from "./openai";
+import { IMAGE_LOOKS, IMAGE_STUDIO_STYLES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 import type { ImageCredit } from "../shared/editor/types";
 
 export interface ImageResult {
@@ -26,6 +26,8 @@ export interface ImageResult {
   whiteBackground?: boolean;
   credit: ImageCredit;
   model?: string;
+  /** art-directed prompt actually sent to the image model (shown for easy iteration) */
+  enhancedPrompt?: string;
 }
 
 const UA = "Edity/1.0 (+https://edity-five.vercel.app)";
@@ -35,27 +37,122 @@ const MAX_DOWNLOAD = 8 * 1024 * 1024;
 export const CUTOUT_LOOKS: ImageLook[] = ["photo-cutout", "cartoon", "3d", "flat-icon"];
 
 const LOOK_STYLE: Record<ImageLook, string> = {
-  "photo-cutout": "a realistic studio product-style photo of the subject alone, sharp focus, soft natural light, no background, no shadow on the ground",
-  realistic: "a realistic photograph, natural light, shallow depth of field, rich but true colours",
-  cartoon: "a cute flat cartoon illustration with clean bold outlines and bright friendly colours, subject alone",
-  painting: "a soft watercolour painting with visible paper texture and gentle colours",
-  "3d": "a cute glossy 3D render like a small toy, soft studio lighting, subject alone",
-  "flat-icon": "a simple flat vector icon with two or three colours and no outline noise, subject alone",
+  "photo-cutout": "crisp studio commercial product photography of the single subject alone, clean sharp edges, soft diffused natural daylight, zero clutter, no ground shadow",
+  realistic: "editorial lifestyle photography, authentic natural daylight, 50mm lens shallow depth of field, refined true-to-life skin and material textures, tasteful Korean/Thai magazine aesthetic, not glossy or AI-plastic",
+  cartoon: "clean modern cute hand-drawn creator sticker illustration, gentle pastel palette, neat crisp linework, charming minimal detail, single centered subject",
+  painting: "delicate soft watercolour illustration on warm textured cold-press paper, airy gentle pastel tones, understated artisanal feel",
+  "3d": "clean minimalist matte-ceramic 3D render, soft studio rim light, tasteful subtle pastel colours, single centered subject",
+  "flat-icon": "clean minimal flat vector graphic with 2–3 harmonious colours, crisp geometry, single centered subject",
 };
+
+const STUDIO_STYLE_GUIDE: Record<ImageStudioStyle, string> = {
+  "editorial-photo":
+    "Tasteful minimalist editorial photograph (like Pinterest / Korean-Thai beauty & lifestyle magazine), soft natural window daylight, authentic textures, clean uncluttered framing, subtle warm-neutral grading, zero AI-plastic sheen.",
+  "mood-scene":
+    "Candid cinematic lifestyle portrait or atmospheric scene matching a Thai/East-Asian social creator's aesthetic, natural daylight, authentic clothing & environment, effortless real-camera 50mm photography feel, crisp focal subject that reads clearly even as a phone overlay card.",
+  "product-cutout":
+    "Single isolated hero object/ingredient/product shot in crisp soft studio lighting, clean silhouette with sharp focus, isolated on a transparent background, ready to float cleanly over a vertical video.",
+  "cute-sticker":
+    "Charming minimal hand-drawn creator sticker illustration with clean soft outlines, warm tasteful colours, isolated single subject on a transparent background, zero background clutter.",
+  "3d-clean":
+    "Clean modern minimalist 3D miniature object with soft matte-satin texture and gentle studio lighting, isolated single subject on a transparent background.",
+  watercolor:
+    "Delicate airy watercolour painting on fine textured paper, gentle soft tones, tasteful beauty/lifestyle editorial illustration.",
+};
+
+const CREATOR_ART_DIRECTOR_SYSTEM = `You are a senior visual art director for Thai TikTok, Reels, and Lemon8 creators.
+Your job: rewrite a creator's short Thai or English image idea into ONE concise, vivid, high-taste English image-generation prompt (35–70 words) that looks authentic, tasteful, and ready to place inside a vertical social video.
+
+Rules:
+- Respect the user's exact subject, vibe, clothing, gender, mood, or object — never invent unrelated extra props.
+- For people/lifestyle scenes described in Thai (e.g. "ผู้ชายสะอาดใส่เสื้อลินินสีขาว", "สาวผิวโกลว์"), default to natural authentic East/Southeast Asian aesthetic with realistic candid 50mm natural-light photography (avoid over-airbrushed plastic AI skin or cheesy fantasy neon).
+- Apply the requested style guide faithfully (if cutout/transparent is requested, explicitly specify single centered isolated subject on a transparent background with clean edges).
+- Always end with: "no text, no letters, no logos, no watermark, no border".
+- Output ONLY the final English prompt as plain text, with no quotes or preamble.`;
 
 export const providersReady = () => ({ search: true, gemini: !!process.env.GEMINI_API_KEY, openai: !!process.env.OPENAI_API_KEY });
 
 const clean = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
-export function buildPrompt(subject: string, look: ImageLook, transparent: boolean) {
+/**
+ * The words sent with a picture to change: the creator's instruction, plus a plain rule to keep
+ * everything they did not mention, so a "make the background pink" does not redraw the product.
+ */
+export function editPrompt(instruction: string, transparent: boolean) {
+  return [
+    `Edit the attached image. Change only this: ${instruction}.`,
+    "Keep everything else exactly as it is: the same subject, shape, colours, labels, text, framing and lighting.",
+    "Do not add text, logos or watermarks.",
+    transparent ? "Keep the background transparent." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function buildPrompt(subject: string, look: ImageLook, transparent: boolean, style?: ImageStudioStyle) {
   return [
     subject,
-    LOOK_STYLE[look] ?? LOOK_STYLE.realistic,
+    style && style in STUDIO_STYLE_GUIDE ? STUDIO_STYLE_GUIDE[style] : (LOOK_STYLE[look] ?? LOOK_STYLE.realistic),
     transparent ? "isolated on a transparent background" : "",
     "no text, no letters, no logos, no watermark, no frame",
   ]
     .filter(Boolean)
     .join(". ");
+}
+
+async function directCreatorPrompt(
+  subject: string,
+  look: ImageLook,
+  transparent: boolean,
+  style: ImageStudioStyle | undefined,
+  aspect: string,
+  onUse?: OnUse,
+): Promise<string> {
+  const styleDesc = style && style in STUDIO_STYLE_GUIDE ? STUDIO_STYLE_GUIDE[style] : (LOOK_STYLE[look] ?? LOOK_STYLE.realistic);
+  const input = `Creator's idea: ${subject}
+Style direction: ${styleDesc}
+Aspect ratio: ${aspect}
+Transparent cutout required: ${transparent ? "YES (must include 'isolated on a transparent background')" : "NO"}`;
+
+  const override = process.env.AI_MODEL_TRANSLATE?.split("#")[0].trim();
+  const tryOpenAI = openaiKey() && (!override || /^openai:|^(gpt-|o1|o3|o4)/i.test(override));
+  if (tryOpenAI) {
+    const model = override ? override.replace(/^openai:/i, "").split(":")[0] : "gpt-6-luna";
+    const oa = await openaiDirectImagePrompt(CREATOR_ART_DIRECTOR_SYSTEM, input, model);
+    if (oa) {
+      onUse?.({ provider: "openai", model: oa.model, usage: oa.usage });
+      const p = oa.prompt;
+      return transparent && !/transparent background/i.test(p) ? `${p}, isolated on a transparent background` : p;
+    }
+  }
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (key) {
+    const model =
+      process.env.GEMINI_MODEL_TRANSLATE?.split("#")[0].trim() ||
+      (override && !/^openai:|^(gpt-|o1|o3|o4)/i.test(override) ? override.replace(/^gemini:/i, "").split(":")[0] : "") ||
+      STAGES.pictures.model;
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `${CREATOR_ART_DIRECTOR_SYSTEM}\n\n${input}` }] }],
+          generationConfig: { maxOutputTokens: 280, temperature: 0.3, thinkingConfig: { thinkingLevel: "low" } },
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const j = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; usageMetadata?: ContentUsage };
+      if (r.ok) onUse?.({ provider: "gemini", model, usage: j.usageMetadata });
+      const text = j.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? "").join("") ?? "";
+      const out = text.replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 750);
+      if (out.length >= 12) {
+        return transparent && !/transparent background/i.test(out) ? `${out}, isolated on a transparent background` : out;
+      }
+    } catch {
+      /* fall through to deterministic buildPrompt */
+    }
+  }
+  return buildPrompt(subject, look, transparent, style);
 }
 
 /* ------------------------------- generate ------------------------------- */
@@ -65,7 +162,13 @@ const GEMINI_ASPECTS = new Set(["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
 /** models that honour imageConfig.background (others get a white background instead) */
 const TRANSPARENT_GEMINI = new Set(["gemini-nano-banana-3"]);
 
-async function geminiImage(prompt: string, aspect: string, transparent: boolean): Promise<Omit<ImageResult, "credit">> {
+/** a picture the creator already has, sent along to be changed rather than drawn again */
+export interface SourceImage {
+  data: string;
+  mimeType: string;
+}
+
+async function geminiImage(prompt: string, aspect: string, transparent: boolean, source?: SourceImage): Promise<Omit<ImageResult, "credit">> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
   const models = [process.env.GEMINI_IMAGE_MODEL?.split("#")[0].trim() || "gemini-nano-banana-3", "gemini-3.1-flash-lite-image"].filter(
@@ -80,7 +183,7 @@ async function geminiImage(prompt: string, aspect: string, transparent: boolean)
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ parts: [{ text }] }],
+          contents: [{ parts: source ? [{ inlineData: { mimeType: source.mimeType, data: source.data } }, { text }] : [{ text }] }],
           generationConfig: {
             responseModalities: ["IMAGE"],
             imageConfig: { aspectRatio: GEMINI_ASPECTS.has(aspect) ? aspect : "1:1", imageSize: "1K", ...(cutout ? { background: "TRANSPARENT" } : {}) },
@@ -112,27 +215,43 @@ async function geminiImage(prompt: string, aspect: string, transparent: boolean)
 
 const OPENAI_SIZES: Record<string, string> = { "1:1": "1024x1024", "2:3": "1024x1536", "3:4": "1024x1536", "4:5": "1024x1536", "9:16": "1024x1536", "3:2": "1536x1024", "4:3": "1536x1024", "16:9": "1536x1024" };
 
-async function openaiImage(prompt: string, aspect: string, transparent: boolean, userId?: string): Promise<Omit<ImageResult, "credit">> {
+async function openaiImage(prompt: string, aspect: string, transparent: boolean, userId?: string, source?: SourceImage): Promise<Omit<ImageResult, "credit">> {
   const key = process.env.OPENAI_API_KEY;
   if (!key) throw new AIError("ยังไม่ได้ตั้งค่า OPENAI_API_KEY บนเซิร์ฟเวอร์", 503);
   const model = process.env.OPENAI_IMAGE_MODEL?.split("#")[0].trim() || "gpt-image-2.6-flare";
-  const r = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      prompt,
-      size: OPENAI_SIZES[aspect] ?? "1024x1024",
-      quality: process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium",
-      background: transparent ? "transparent" : "auto",
-      output_format: "webp",
-      output_compression: 88,
-      moderation: "auto",
-      n: 1,
-      ...(userId ? { safety_identifier: createHash("sha256").update(`edity:${userId}`).digest("hex").slice(0, 40) } : {}),
-    }),
-    signal: AbortSignal.timeout(150_000),
-  });
+  const fields: Record<string, string> = {
+    model,
+    prompt,
+    size: OPENAI_SIZES[aspect] ?? "1024x1024",
+    quality: process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium",
+    background: transparent ? "transparent" : "auto",
+    output_format: "webp",
+    output_compression: "88",
+    moderation: "auto",
+    n: "1",
+    ...(userId ? { safety_identifier: createHash("sha256").update(`edity:${userId}`).digest("hex").slice(0, 40) } : {}),
+  };
+  let r: Response;
+  if (source) {
+    // changing a picture goes through the edits endpoint, which takes the picture as a file
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const ext = source.mimeType.split("/")[1] || "png";
+    form.append("image[]", new Blob([Buffer.from(source.data, "base64")], { type: source.mimeType }), `source.${ext}`);
+    r = await fetch("https://api.openai.com/v1/images/edits", {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body: form,
+      signal: AbortSignal.timeout(150_000),
+    });
+  } else {
+    r = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ ...fields, output_compression: 88, n: 1 }),
+      signal: AbortSignal.timeout(150_000),
+    });
+  }
   const j = (await r.json().catch(() => ({}))) as { data?: { b64_json?: string }[]; error?: { code?: string; message?: string } };
   if (j.error?.code === "moderation_blocked") throw new AIError("ภาพนี้สร้างไม่ได้ ลองเปลี่ยนคำอธิบาย", 422);
   if (r.status === 401 || r.status === 403) throw new AIError("คีย์ OpenAI ใช้สร้างภาพไม่ได้", 503);
@@ -146,17 +265,28 @@ export async function generateImage(o: {
   provider: ImageProvider;
   subject: string;
   look: ImageLook;
+  style?: ImageStudioStyle;
   aspect: string;
+  enhance?: boolean;
+  /** change this picture instead of drawing a new one */
+  source?: SourceImage;
   userId?: string;
+  onUse?: OnUse;
 }): Promise<ImageResult> {
   const subject = clean(o.subject, 600);
-  if (!subject) throw new AIError("บอกก่อนว่าอยากได้ภาพอะไร", 400);
-  const look: ImageLook = o.look in IMAGE_LOOKS ? o.look : "photo-cutout";
-  const transparent = CUTOUT_LOOKS.includes(look);
-  const prompt = buildPrompt(subject, look, transparent);
-  const out = o.provider === "openai" ? await openaiImage(prompt, o.aspect, transparent, o.userId) : await geminiImage(prompt, o.aspect, transparent);
+  if (!subject) throw new AIError(o.source ? "บอกก่อนว่าอยากแก้ภาพตรงไหน" : "บอกก่อนว่าอยากได้ภาพอะไร", 400);
+  const studioStyle = o.style && o.style in IMAGE_STUDIO_STYLES ? o.style : undefined;
+  const look: ImageLook = studioStyle ? IMAGE_STUDIO_STYLES[studioStyle].look : o.look in IMAGE_LOOKS ? o.look : "realistic";
+  const transparent = studioStyle ? IMAGE_STUDIO_STYLES[studioStyle].transparent : CUTOUT_LOOKS.includes(look);
+  const prompt = o.source
+    ? editPrompt(subject, transparent)
+    : o.enhance === true
+      ? await directCreatorPrompt(subject, look, transparent, studioStyle, o.aspect, o.onUse)
+      : buildPrompt(subject, look, transparent, studioStyle);
+  const out = o.provider === "openai" ? await openaiImage(prompt, o.aspect, transparent, o.userId, o.source) : await geminiImage(prompt, o.aspect, transparent, o.source);
   return {
     ...out,
+    enhancedPrompt: prompt,
     credit: { source: o.provider === "openai" ? "openai" : "gemini", title: subject.slice(0, 120), creator: o.provider === "openai" ? "OpenAI" : "Google Gemini", license: "AI-generated", query: subject, look },
   };
 }

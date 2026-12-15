@@ -44,8 +44,6 @@ import {
   BRIEF_SCHEMA,
   CHUNK_SCHEMA,
   CLARIFY_SCHEMA,
-  LIBRARY_LOOKS,
-  LOOK_NAMES,
   MAX_USER_PICTURES,
   OVERLAY_LAYOUTS,
   OVERLAY_SCHEMA,
@@ -54,17 +52,13 @@ import {
   REVISE_SCHEMA,
   SYNTHESIZE_SCHEMA,
   editScriptSchemaFor,
-  lookSample,
   type ChunkAnalysis,
   type ClarifyAnswers,
-  type ClarifyOption,
   type ClarifyPayload,
   type ClarifyQuestion,
   type ClarifySliderConfig,
   type CreativeBrief,
   type EditScript,
-  type ImageLook,
-  type ImageSource,
   type OverlayClipInfo,
   type OverlayLayout,
   type PictureInfo,
@@ -73,7 +67,6 @@ import {
   type ReviseResult,
   type UserPreferences,
 } from "../shared/ai/contracts";
-import { providersReady } from "./images";
 import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
 import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
 import { compactMemory } from "../routes/memory";
@@ -144,102 +137,10 @@ const videoPart = (
   },
 });
 
-/**
- * The fixed questions about illustrations (brief mode), each look shown as a small sample picture:
- *   q_illustrations        which look, or "none"            (option ids: ImageLook | "none")
- *   q_illustration_source  who makes them: library/gemini/openai (only when AI pictures are allowed)
- *   q_illustration_density how often: few / some / many
- * The look samples follow the source answer, so Gemini and OpenAI show their own drawings.
- */
-function illustrationQuestions(prompt: string, aiImages: boolean, provider: string): ClarifyQuestion[] {
-  const wants = /ภาพประกอบ|รูปประกอบ|ใส่ภาพ|ใส่รูป|มีภาพ|มีรูป/.test(prompt || "");
-  const ready = providersReady();
-  const sources: ImageSource[] = aiImages ? [...(ready.gemini ? ["gemini" as const] : []), ...(ready.openai ? ["openai" as const] : []), "library"] : ["library"];
-  const preferred: ImageSource = sources.includes(provider as ImageSource) && provider !== "library" ? (provider as ImageSource) : sources[0];
-  const withSource = sources.length > 1;
-
-  const LOOK_DESC: Record<ImageLook, string> = {
-    "photo-cutout": "ภาพจริงตัดขอบ ลอยข้างข้อความเหมือนสติกเกอร์",
-    realistic: "ภาพถ่ายเต็มกรอบ ใส่กรอบโพลารอยด์",
-    cartoon: "ลายเส้นสดใส น่ารัก เป็นกันเอง",
-    painting: "สีน้ำนุ่ม ๆ ดูมีงานคราฟต์",
-    "3d": "เหมือนของเล่น เงาวาว สะดุดตา",
-    "flat-icon": "เรียบ ๆ สีไม่กี่สี อ่านง่าย",
-  };
-  const looks: ImageLook[] = withSource ? ["photo-cutout", "realistic", "cartoon", "painting", "3d", "flat-icon"] : LIBRARY_LOOKS;
-  const recLook: ImageLook = withSource ? "photo-cutout" : "realistic";
-  const lookOptions: ClarifyOption[] = [
-    { id: "none", label: "ไม่ใส่", desc: "เน้นฟุตเทจล้วน คลิปดูสะอาด", recommended: !wants },
-    ...looks.map((look) => {
-      const previews = Object.fromEntries(sources.map((src) => [src, lookSample(src, look)]).filter(([, url]) => !!url)) as Record<string, string>;
-      return {
-        id: look,
-        label: LOOK_NAMES[look],
-        desc: LOOK_DESC[look],
-        recommended: wants && look === recLook,
-        preview: lookSample(preferred, look),
-        previews,
-        // the free library only has photos and drawings
-        ...(withSource && !LIBRARY_LOOKS.includes(look) ? { showWhen: { question: "q_illustration_source", notIn: ["library"] } } : {}),
-      };
-    }),
-  ];
-  const out: ClarifyQuestion[] = [
-    {
-      id: "q_illustrations",
-      topic: "illustrations",
-      question: "ใส่ภาพประกอบของสิ่งที่พูดถึงไหม แนวไหนดี",
-      hint: withSource
-        ? "เช่น พูดถึงสตรอว์เบอร์รี ก็ขึ้นภาพสตรอว์เบอร์รีข้างข้อความ ภาพตัวอย่างเปลี่ยนตามคนวาดที่เลือกในข้อถัดไป"
-        : "เช่น พูดถึงสตรอว์เบอร์รี ก็ขึ้นภาพสตรอว์เบอร์รีข้างข้อความ ภาพมาจากคลังภาพที่ใช้ได้ฟรี อยากได้แนวอื่น เปิดให้ AI วาดภาพได้ตอนเริ่มตัด",
-      inputType: "choice",
-      options: lookOptions,
-      ...(withSource ? { previewFrom: "q_illustration_source" } : {}),
-    },
-  ];
-  const visible = { question: "q_illustrations", notIn: ["none"] };
-  if (withSource) {
-    const NAMES: Record<ImageSource, [string, string]> = {
-      gemini: ["Gemini วาดให้", "วาดตามแนวที่เลือก ใช้โควตา AI ทุกภาพ"],
-      openai: ["OpenAI วาดให้", "วาดตามแนวที่เลือก ใช้โควตา AI ทุกภาพ"],
-      library: ["คลังภาพฟรี", "ภาพถ่ายและภาพวาดที่มีอยู่แล้ว ไม่ใช้โควตา ต้องใส่เครดิต"],
-    };
-    out.push({
-      id: "q_illustration_source",
-      topic: "illustrations",
-      question: "ให้ใครหาภาพ",
-      hint: "ภาพตัวอย่างคือสตรอว์เบอร์รีลูกเดียวกัน วาดโดยแต่ละแบบ",
-      inputType: "choice",
-      showWhen: visible,
-      options: sources.map((src) => ({
-        id: src,
-        label: NAMES[src][0],
-        desc: NAMES[src][1],
-        recommended: src === preferred,
-        preview: lookSample(src, src === "library" ? "realistic" : "photo-cutout"),
-      })),
-    });
-  }
-  out.push({
-    id: "q_illustration_density",
-    topic: "illustrations",
-    question: "ใส่ภาพบ่อยแค่ไหน",
-    hint: "เหมือนเสียงเอฟเฟกต์ บางคนชอบแปะเยอะ บางคนชอบนาน ๆ ที",
-    inputType: "choice",
-    showWhen: visible,
-    options: [
-      { id: "few", label: "นาน ๆ ที", desc: "2–3 ภาพต่อคลิป เฉพาะจุดสำคัญ เช่น ตัวสินค้า", recommended: false },
-      { id: "some", label: "พอดี ๆ", desc: "ราว 1 ภาพทุก 10 วินาที ตอนพูดถึงของใหม่", recommended: true },
-      { id: "many", label: "ทุกครั้งที่พูดถึง", desc: "ขึ้นภาพทุกครั้งที่พูดถึงสิ่งที่เห็นภาพได้ เช่น โน้ตกลิ่นทีละตัว", recommended: false },
-    ],
-  });
-  return out;
-}
-
 /** Guaranteed pacing tightness slider (0-100%) when LLM clarify didn't include one in brief mode. */
 function defaultPacingQuestion(understanding: unknown): ClarifyQuestion {
   const hasMusic = Array.isArray(understanding) && understanding.some((u) => !!(u as { hasExistingMusic?: boolean })?.hasExistingMusic);
-  const def = hasMusic ? 25 : 50;
+  const def = hasMusic ? 25 : 45;
   return {
     id: "q_pacing",
     topic: "pacing",
@@ -256,8 +157,8 @@ function defaultPacingQuestion(understanding: unknown): ClarifyQuestion {
       unit: "%",
       zones: [
         { min: 0, max: 10, label: "ปล่อยไหลธรรมชาติ", desc: "ไม่ตัดช่วงเงียบกลางคลิป เก็บจังหวะเล่าเรื่องและอารมณ์เต็มร้อย", recommended: false },
-        { min: 15, max: 35, label: "ตัดเฉพาะเดดแอร์ยาว", desc: "ตัดเฉพาะช่วงเงียบยาวเกิน 1.2 วิ หรือเทคพูดผิด คงความนุ่มนวล", recommended: hasMusic },
-        { min: 40, max: 65, label: "กระชับกำลังดี", desc: "ตัดช่วงเงียบและคำเติม เอ่อ อ่า โดยคงทุกประโยคสำคัญครบถ้วน", recommended: !hasMusic },
+        { min: 15, max: 35, label: "ตัดเฉพาะเดดแอร์ยาว", desc: "ตัดเฉพาะช่วงเงียบยาวเกิน 1.1 วิ หรือเทคพูดผิด คงความนุ่มนวล", recommended: hasMusic },
+        { min: 40, max: 65, label: "กระชับกำลังดี", desc: "ตัดช่วงเงียบและคำเติม เอ่อ อ่า โดยคงทุกประโยคและเสียงธรรมชาติครบ", recommended: !hasMusic },
         { min: 70, max: 85, label: "กระชับไวสไตล์ TikTok", desc: "ตัดช่วงเงียบชิด เดินเรื่องเร็วแต่ไม่ตัดกลางประโยค", recommended: false },
         { min: 90, max: 100, label: "เร็วสุดโต่ง", desc: "ตัดชิดที่สุดและเร่งจังหวะเบา ๆ สายป้ายยาไวรัลเร็วมาก", recommended: false },
       ],
@@ -273,7 +174,7 @@ const scriptSchema = (body: { userPictures?: unknown[]; userOverlays?: unknown[]
   });
 
 /** one picture as the browser sends it: already scaled down, base64 without the data: prefix */
-type PictureIn = { id: string; name?: string; width?: number; height?: number; data: string; mimeType: string };
+type PictureIn = { id: string; name?: string; width?: number; height?: number; data: string; mimeType: string; userPrompt?: string };
 type PictureRead = Partial<Omit<PictureInfo, "orientation">> & { index?: number };
 const PICTURE_MIME = /^image\/(jpeg|png|webp)$/;
 /** base64 for the whole batch (the browser sends about 0.2 MB a picture and stays under 3.6 MB) */
@@ -351,11 +252,9 @@ const stages = {
     const tier = normalizeTier(body.tier);
     const ctx = await personal(body);
     const assessed = await run<PlannerAssessment>({ stage: "assess", tier, system: ASSESS_SYSTEM, input: assessInput({ ...body, ...ctx }), schema: ASSESS_SCHEMA });
-    // brief mode: always ask about illustrations (a reference clip answers this itself)
-    const extra = body.askIllustrations && !body.styleReference ? illustrationQuestions(body.prompt, !!body.aiImages, body.imageProvider ?? "gemini") : [];
     const hasMedia = (Array.isArray(body.userPictures) && body.userPictures.length > 0) || (Array.isArray(body.userOverlays) && body.userOverlays.length > 0);
     if (!assessed.data.needs?.length) {
-      const qs = !body.styleReference && extra.length ? [defaultPacingQuestion(body.understanding), ...extra] : extra;
+      const qs = !body.styleReference ? [defaultPacingQuestion(body.understanding)] : [];
       return {
         assessment: assessed.data,
         clarify: { intro: qs.length ? "ปรับแต่งเพิ่มเติมอีกนิดก่อนเริ่มตัดได้เลย" : "", questions: qs },
@@ -376,7 +275,7 @@ const stages = {
       }),
       schema: CLARIFY_SCHEMA,
     });
-    const maxDesigned = hasMedia ? 6 : extra.length ? 4 : 5;
+    const maxDesigned = hasMedia ? 6 : 5;
     let questions = (designed.data.questions ?? [])
       .map(normalizeQuestion)
       .filter((q): q is ClarifyQuestion => !!q && q.topic !== "illustrations")
@@ -387,7 +286,7 @@ const stages = {
     }
     return {
       assessment: assessed.data,
-      clarify: { intro: designed.data.intro, questions: [...questions, ...extra] },
+      clarify: { intro: designed.data.intro, questions },
       models: { assess: assessed.model, clarify: designed.model },
     };
   },
@@ -556,6 +455,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
       const w = p.width && p.width > 0 ? p.width : 1,
         h = p.height && p.height > 0 ? p.height : 1;
       const kind: PictureKind = (PICTURE_KINDS as readonly string[]).includes(r?.kind ?? "") ? (r!.kind as PictureKind) : "other";
+      const userPrompt = oneLine(p.userPrompt, 300) || undefined;
       const info: PictureInfo = {
         // a picture the model skipped still gets a row: its file name, and nothing claimed about it
         description: oneLine(r?.description, 60) || oneLine(p.name, 60) || `รูปที่ ${i + 1}`,
@@ -567,6 +467,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
         readsSmall: r ? !!r.readsSmall && !["screenshot", "chart", "document", "promo", "before-after"].includes(kind) : false,
         focusX: share(r?.focusX),
         focusY: share(r?.focusY),
+        ...(userPrompt ? { userPrompt } : {}),
       };
       return { id: p.id, read: !!r, ...info };
     });
@@ -578,10 +479,11 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
    * and returns what it shows, its best visual span, and how/when it could be placed.
    */
   overlays: async (body, { run }) => {
-    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; width?: number; height?: number; about?: string; tier?: unknown };
+    const b = body as { file: { uri: string; mimeType: string }; name: string; duration: number; width?: number; height?: number; about?: string; userPrompt?: string; tier?: unknown };
     if (!b.file?.uri) throw new AIError("ไม่พบไฟล์คลิปฟุตเทจรอง", 400);
     const dur = Math.max(0.5, Number.isFinite(b.duration) ? b.duration : 10);
     const end = dur > 60 ? 60 : undefined;
+    const userPrompt = oneLine(b.userPrompt, 300) || undefined;
     const { data, model } = await run<Partial<Omit<OverlayClipInfo, "orientation">>>({
       stage: "overlays",
       tier: normalizeTier(b.tier),
@@ -591,7 +493,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
           type: "user_input",
           content: [
             videoPart(b.file, { start: end ? 0 : undefined, end, fps: 1, resolution: "low" }),
-            { type: "text", text: overlayAnalyzeInput({ name: b.name || "clip", duration: dur, width: b.width, height: b.height, about: b.about }) },
+            { type: "text", text: overlayAnalyzeInput({ name: b.name || "clip", duration: dur, width: b.width, height: b.height, about: b.about, userPrompt }) },
           ],
         },
       ],
@@ -613,6 +515,7 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
       orientation: w / h > 1.15 ? "landscape" : h / w > 1.15 ? "portrait" : "square",
       suggestedPlacement,
       suggestedMoment: oneLine(data.suggestedMoment, 120),
+      ...(userPrompt ? { userPrompt } : {}),
     };
     return { overlay, model };
   },

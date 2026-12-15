@@ -7,7 +7,7 @@
  * so the template stays valid when slot lengths are edited.
  * Shared by the frontend and the backend (backend keeps a synced copy in src/shared/ai).
  */
-import { ANIMATION_LABELS, FILTER_PRESETS, TEXT_PRESETS, TRANSITION_LABELS } from "../editor/presets";
+import { ANIMATION_LABELS, FILTER_PRESETS, TEXT_PRESETS, TRANSITION_LABELS, presetIdOf } from "../editor/presets";
 import { MUSIC_LIBRARY, SFX_LIBRARY } from "../library/catalog";
 
 const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
@@ -173,7 +173,7 @@ export function normalizeTemplateSpec(raw: TemplateSpec): TemplateSpec {
         ...t,
         duration: Math.max(0.4, Math.min(8, Number(t.duration) || 1.5)),
         text: t.text.slice(0, 80),
-        preset: TEXT_PRESETS[t.preset] ? t.preset : "caption-punchy",
+        preset: presetIdOf(t.preset) ?? "caption-punchy",
         position: (["top", "upper", "middle", "lower", "bottom"] as const).includes(t.position) ? t.position : "middle",
         animationIn: ANIMATION_LABELS[t.animationIn] ? t.animationIn : "pop",
         highlights: (t.highlights ?? []).filter((h) => h && t.text.includes(h)).slice(0, 4),
