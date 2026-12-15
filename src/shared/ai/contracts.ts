@@ -15,12 +15,12 @@ export type AITier = (typeof AI_TIERS)[number];
 export const DEFAULT_AI_TIER: AITier = "pro";
 
 export const STYLE_PRESETS = {
-  "kol-review": "ป้ายยา/รีวิวหลายตัวสไตล์ KOL — หัวข้อเลข+ชื่อรุ่น, คำเน้นเด้งทีละตัว/เอียงมุม, ซับสั้นจังหวะเร็ว, ป้ายโน้ต/แซว, เสียงพูดชัดนำเพลง",
-  "beauty-glam": "ป้ายยาบิวตี้/น้ำหอมหรู — ชื่อแบรนด์ฟอนต์มีหัว tracking-in คู่คำเน้นเด้งทีละตัวสลับตำแหน่ง, ป้ายโน้ตกลิ่น, ซูมโชว์ขวด, เสียงพูดคมชัด",
-  "teen-fast": "วัยรุ่น เร็ว ปัง — ตัดเงียบเข้ม ซับสั้นตัวใหญ่เน้นคำ SFX ถี่ ซูมบ่อย คำเด้งเอียงมุม จังหวะกระชับ",
-  "tiktok-shop": "ขายของ TikTok Shop — ฮุกปัญหา/ราคาใน 3 วิแรก ป้ายราคา CTA กดตะกร้า ตรวจคำเคลม",
-  "honest-review": "รีวิวจริงใจ — ตัดเฉพาะเงียบยาว เก็บจังหวะพูดธรรมชาติ ซับสะอาด ป้ายสรุปสั้น เพลงเบา SFX น้อย",
-  "lemon8-minimal": "มินิมอล Lemon8 — 3:4 ช็อตยาว 2–4 วิ ฟอนต์ลายมือ/บาง พาสเทล ไม่มี SFX เพลงชิล",
+  "kol-review": "รีวิว/ป้ายยาสไตล์ KOL มือโปร — การ์ดชื่อสินค้า 3 ชั้นด้านบน (เลข+แบรนด์+รุ่น), โน้ตสั้นไร้กล่องด้านล่าง (*เนื้อบางเบา* / #ซ้ำแน่นอน), ฮุกเหลืองอุ่น, เสียงพูดชัดนำ เอฟเฟกต์คมเฉพาะจังหวะสำคัญ",
+  "beauty-glam": "บิวตี้/น้ำหอมคลีน Editorial — ตัวหนังสือขาวบางสะอาด เงานุ่ม ไร้กล่อง ไร้ขอบหนา แค่หัวเรื่องและป้ายชื่อแบรนด์/สีแบบไม่บังหน้า เสียงจริงคมชัด ลื่นหู",
+  "teen-fast": "วัยรุ่นจังหวะสนุก — ตัดช่วงเงียบกระชับกำลังดี ฮุกเหลืองคม คำเน้นสั้นเด้งจังหวะมุก ซูมเน้นช็อตเด็ด เอฟเฟกต์พอสนุก",
+  "tiktok-shop": "ขายของ TikTok Shop — ฮุกชัดใน 3 วิแรก หัวข้อสินค้า ป้ายราคา ปุ่ม CTA กดตะกร้า ตรวจคำเคลม อย./TikTok Shop",
+  "honest-review": "รีวิวจริงใจ/ลิสต์รันข้อ — ตัดเฉพาะเดดแอร์ยาว เก็บจังหวะเล่าเรื่องธรรมชาติ ลิสต์รันข้อหรือโน้ตสะอาด ฟังสบายไม่ยัดเอฟเฟกต์",
+  "lemon8-minimal": "มินิมอล Lemon8 — 3:4 ฟอนต์สะอาดบางหรือลายมือ เงานุ่มไร้กล่อง ไม่มีเสียงเอฟเฟกต์รก โทนภาพนุ่มนวล",
   custom: "กำหนดเองตามคำสั่ง",
 } as const;
 export type StylePreset = keyof typeof STYLE_PRESETS;
@@ -129,6 +129,50 @@ export const IMAGE_SUBJECTS = ["product", "ingredient", "object", "food", "place
 /** where illustrations come from: the free library, or drawn by one of the AI providers */
 export type ImageSource = "library" | ImageProvider;
 
+/** Creator-tuned style presets for the standalone AI Image Studio */
+export const IMAGE_STUDIO_STYLES = {
+  "editorial-photo": {
+    label: "ภาพถ่าย Editorial คลีน",
+    desc: "ภาพถ่ายสมจริง แสงธรรมชาติ โทนมินิมอลเหมือนภาพ Pinterest / นิตยสาร",
+    look: "realistic" as ImageLook,
+    transparent: false,
+  },
+  "mood-scene": {
+    label: "ภาพบุคคล / ฟีลลิ่ง / ฉาก",
+    desc: "ภาพคน ฉาก หรือบรรยากาศตามที่เล่าในคลิป เช่น หนุ่มเสื้อลินินริมทะเล",
+    look: "realistic" as ImageLook,
+    transparent: false,
+  },
+  "product-cutout": {
+    label: "ไดคัทพื้นหลังโปร่ง",
+    desc: "วัตถุ ส่วนผสม หรือโน้ตกลิ่นถ่ายสตูดิโอชัด พื้นหลังโปร่งพร้อมแปะบนคลิป",
+    look: "photo-cutout" as ImageLook,
+    transparent: true,
+  },
+  "cute-sticker": {
+    label: "ภาพวาดน่ารัก (ไดคัท)",
+    desc: "ลายเส้นสะอาดน่ารัก สไตล์สติกเกอร์ครีเอเตอร์ พื้นหลังโปร่ง",
+    look: "cartoon" as ImageLook,
+    transparent: true,
+  },
+  "3d-clean": {
+    label: "3D คลีน (ไดคัท)",
+    desc: "โมเดล 3D เงาสวยสไตล์มินิมอล พื้นหลังโปร่ง",
+    look: "3d" as ImageLook,
+    transparent: true,
+  },
+  watercolor: {
+    label: "สีน้ำละมุน",
+    desc: "ภาพวาดสีน้ำโทนอุ่นนุ่มนวล เหมาะคลิปรีวิวบิวตี้/Lemon8",
+    look: "painting" as ImageLook,
+    transparent: false,
+  },
+} as const;
+export type ImageStudioStyle = keyof typeof IMAGE_STUDIO_STYLES;
+
+export const IMAGE_STUDIO_ASPECTS = ["1:1", "3:4", "9:16", "4:3"] as const;
+export type ImageStudioAspect = (typeof IMAGE_STUDIO_ASPECTS)[number];
+
 /** short Thai names for the looks (labels on cards and chips) */
 export const LOOK_NAMES: Record<ImageLook, string> = {
   "photo-cutout": "ภาพจริงไดคัท",
@@ -175,11 +219,12 @@ export type PictureKind = (typeof PICTURE_KINDS)[number];
 /**
  * How a picture sits in the frame:
  *   full    = takes the screen for a moment (a portrait picture fills it; a wide one spans the width)
+ *   center  = crisp floating card right in center/lower-center (~54% width, like KOL reference/meme/before-after pop-ups)
  *   pip     = picture-in-picture, about 40% of the width, clear of the face and the captions
  *   side    = a card at the side, about a third of the width
  *   sticker = small, about a fifth of the width
  */
-export const PICTURE_LAYOUTS = ["full", "pip", "side", "sticker"] as const;
+export const PICTURE_LAYOUTS = ["full", "center", "pip", "side", "sticker"] as const;
 export type PictureLayout = (typeof PICTURE_LAYOUTS)[number];
 
 /** what Edity read from one picture (kept on the asset, so planning again reads nothing again) */
@@ -198,6 +243,8 @@ export interface PictureInfo {
   /** where the subject is inside the picture, 0-100 from the left / from the top (crops keep it in view) */
   focusX: number;
   focusY: number;
+  /** optional placement/usage instruction typed by the user on upload (highest priority!) */
+  userPrompt?: string;
 }
 
 /** one picture as the planner sees it */
@@ -233,6 +280,8 @@ export interface OverlayClipInfo {
   suggestedPlacement: OverlayLayout;
   /** short Thai cue of when it could fit */
   suggestedMoment: string;
+  /** optional placement/usage instruction typed by the user on upload (highest priority!) */
+  userPrompt?: string;
 }
 
 /** one secondary video clip as the planner & clarify stages see it */
@@ -427,11 +476,17 @@ export const CHUNK_SCHEMA = obj({
 const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
   obj(
   {
-    tool: en(
-      opts.overlays
-        ? ["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image", "overlay"]
-        : ["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image"],
-    ),
+    tool: en([
+      "text",
+      "captions",
+      "sfx",
+      "music",
+      "zoom",
+      "sticker",
+      "effect",
+      ...(opts.pictures ? (["image"] as const) : []),
+      ...(opts.overlays ? (["overlay"] as const) : []),
+    ]),
     why: str("เหตุผลสั้น ๆ ภาษาไทย"),
     timeRef: en(["source", "timeline", "end"], "source = วินาทีในไฟล์ต้นฉบับ (ต้องใส่ assetId), timeline = วินาทีของคลิปที่ตัดเสร็จ, end = นับถอยหลังจากท้ายคลิป"),
     assetId: str(),
@@ -471,8 +526,8 @@ const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
     frame: en(IMAGE_FRAMES, "image/overlay: กรอบ rounded=มุมโค้งมน(PiP) outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
     ...(opts.pictures
       ? {
-          pictureId: str("image: id ของรูปที่ผู้ใช้อัปโหลด (จาก userPictures เท่านั้น) ใส่แล้วไม่ต้องมี imageQuery/imagePrompt"),
-          layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: full=ขึ้นเต็มจอชั่วครู่ pip=กรอบภาพซ้อน ~40% ของความกว้าง side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
+          pictureId: str("image: id ของรูปที่ผู้ใช้อัปโหลด (จาก userPictures เท่านั้น)"),
+          layout: en(PICTURE_LAYOUTS, "image ที่มี pictureId: full=ขึ้นเต็มจอชั่วครู่ center=การ์ดลอยกลางจอ ~54% (เหมาะรูปคน/มีม/Before-After/ตัวอย่าง) pip=กรอบมุมจอ ~40% side=การ์ดข้างจอ ~1/3 sticker=ชิ้นเล็ก ~1/5"),
         }
       : {}),
     ...(opts.overlays
@@ -643,7 +698,9 @@ export interface UserPreferences {
   summaryForUser: string;
   summaryForPlanner: string;
   captionMode: "selective-focus" | "full-punchy" | "full-clean" | "none";
-  /** text animation energy: minimal-clean (usecase4), balanced-kol, or lively-kinetic (usecase1-3) */
+  /** Thai KOL visual text archetype chosen by user */
+  textArchetype?: "kol-pro" | "editorial-clean" | "running-list" | "full-captions" | "none";
+  /** text animation energy: minimal-clean, balanced-kol, or lively-kinetic */
   textEnergy?: "minimal-clean" | "balanced-kol" | "lively-kinetic";
   sfxIntensityPct: number;
   sfxStyle: "none" | "subtle-smooth" | "balanced-kol" | "fun-energetic" | "extreme-viral";
@@ -731,9 +788,13 @@ export const CLARIFY_SCHEMA = obj({
 
 export const SYNTHESIZE_SCHEMA = obj({
   summaryForUser: str("สรุปคำตอบที่ผู้ใช้เลือก 1-2 ประโยคภาษาไทยที่เป็นธรรมชาติและสุภาพ (ห้ามใส่อีโมจิ)"),
-  summaryForPlanner: str("คำสั่งตัดต่อฉบับเข้มข้นสำหรับ LLM2 ที่รวมทุกคำตอบ ค่าเปอร์เซ็นต์ และคำตอบที่ผู้ใช้พิมพ์เองทั้งหมดเป็นข้อปฏิบัติชัดเจน"),
+  summaryForPlanner: str("คำสั่งตัดต่อฉบับเข้มข้นสำหรับ LLM2 ที่รวมทุกคำตอบ ค่าเปอร์เซ็นต์ และคำสั่งเฉพาะของแต่ละรูป/คลิปรองเป็นข้อปฏิบัติชัดเจน"),
   captionMode: en(["selective-focus", "full-punchy", "full-clean", "none"]),
-  textEnergy: en(["minimal-clean", "balanced-kol", "lively-kinetic"], "ระดับลูกเล่น/แอนิเมชันข้อความ: minimal-clean=เรียบหรูคลีน, balanced-kol=กำลังดีมีจังหวะ, lively-kinetic=เด้งสนุกมีลูกเล่นจัดเต็ม"),
+  textArchetype: en(
+    ["kol-pro", "editorial-clean", "running-list", "full-captions", "none"],
+    "สไตล์ตัวหนังสือ KOL ไทย: kol-pro=การ์ดสินค้า 3 ชั้น+โน้ตสั้นไร้กล่องล่างจอ, editorial-clean=มินิมอลขาวบางเฉพาะชื่อแบรนด์/รุ่น, running-list=ลิสต์รันข้อสะสม 1,2,3, full-captions=ซับอ่านง่ายตลอดคลิป, none=ไม่ใส่ข้อความเพิ่ม",
+  ),
+  textEnergy: en(["minimal-clean", "balanced-kol", "lively-kinetic"], "ระดับลูกเล่น/แอนิเมชันข้อความ: minimal-clean=เรียบคลีนนุ่มนวล, balanced-kol=คมชัดพอดีมือโปร, lively-kinetic=สนุกเด้งมีจังหวะมุก"),
   sfxIntensityPct: num("ตัวเลข 0 ถึง 100 ตรงตามที่ผู้ใช้เลือกจาก slider หรือตัวเลือก"),
   sfxStyle: en(["none", "subtle-smooth", "balanced-kol", "fun-energetic", "extreme-viral"]),
   textSfxSync: en(

@@ -242,3 +242,38 @@ export async function openaiTranslateQuery(
     return null;
   }
 }
+
+/**
+ * Turns a creator's Thai or English picture idea into a clean, art-directed image-generation prompt
+ * (optimized for Thai TikTok / Reels / Lemon8 overlays — natural lighting, tasteful editorial look, zero garbled text).
+ */
+export async function openaiDirectImagePrompt(
+  instructions: string,
+  input: string,
+  model = "gpt-6-luna",
+): Promise<{ prompt: string; model: string; usage?: OpenAIResponseBody["usage"] } | null> {
+  const key = openaiKey();
+  if (!key) return null;
+  try {
+    const r = await fetch(OPENAI_RESPONSES_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model,
+        instructions,
+        input,
+        max_output_tokens: 260,
+        store: false,
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as OpenAIResponseBody;
+    const { text } = openaiOutputText(j);
+    const out = text.replace(/^["'`]+|["'`]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 750);
+    if (out.length < 8) return null;
+    return { prompt: out, model, usage: j.usage };
+  } catch {
+    return null;
+  }
+}

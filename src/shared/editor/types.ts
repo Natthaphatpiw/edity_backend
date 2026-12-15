@@ -37,6 +37,8 @@ export interface MediaAsset {
   picture?: import("../ai/contracts").PictureInfo;
   /** a secondary overlay video clip the user gave Edity to place: what was read from it */
   overlay?: import("../ai/contracts").OverlayClipInfo;
+  /** optional placement/usage instruction typed by the user when uploading this picture or overlay video */
+  userPrompt?: string;
 }
 
 export interface ImageCredit {
@@ -251,8 +253,10 @@ export interface TextStyle {
   highlightColor: string; // color for highlighted words
   italic: boolean;
   letterSpacing: number;
-  /** optional scale multiplier for lines after line 0 (e.g. 0.62 for Brand\nModel product header cards) */
+  /** optional scale multiplier for line 1 (e.g. 0.68 for Brand\n*Category*\nModel product header cards) */
   secondLineScale?: number;
+  /** optional scale multiplier for line 2+ (e.g. 0.54 for 3-tier Thai KOL product cards: Brand / Category / Shade) */
+  thirdLineScale?: number;
   /** a line under the last line, drawn in as the text arrives */
   underline?: boolean;
   /** bend single-line text along an arc: degrees of arc, + arches up, - dips down (0 = straight) */

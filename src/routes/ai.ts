@@ -25,7 +25,7 @@ import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from 
 import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
-import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider } from "../shared/ai/contracts";
+import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
@@ -131,7 +131,16 @@ const routes = new Hono<Env>()
    */
   .post("/image", async (c) => {
     try {
-      const b = (await c.req.json()) as { mode?: string; query?: string; prompt?: string; provider?: string; look?: string; aspect?: string };
+      const b = (await c.req.json()) as {
+        mode?: string;
+        query?: string;
+        prompt?: string;
+        provider?: string;
+        look?: string;
+        style?: string;
+        aspect?: string;
+        enhance?: boolean;
+      };
       const look = (b.look ?? "realistic") as ImageLook;
       const user = requireUser(c);
       const runId = runOf(c);
@@ -139,7 +148,16 @@ const routes = new Hono<Env>()
       if (b.mode === "generate") {
         await allow(user, runId);
         const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
-        const image = await generateImage({ provider, subject: b.prompt ?? b.query ?? "", look, aspect: b.aspect ?? "1:1", userId: user.id });
+        const image = await generateImage({
+          provider,
+          subject: b.prompt ?? b.query ?? "",
+          look,
+          style: b.style as ImageStudioStyle | undefined,
+          aspect: b.aspect ?? "1:1",
+          enhance: b.enhance ?? true,
+          userId: user.id,
+          onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+        });
         meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
         await charge(user.id, { kind: "image", meter, runId });
         return c.json({ image });
