@@ -42,7 +42,7 @@ async function main() {
   const planCheck = (await import(join(FRONTEND, "src/lib/ai/plan-check.ts"))) as {
     checkPlan: (s: EditScript, o: { understanding: VideoUnderstanding | null; preferences?: UserPreferences | null; brief?: CreativeBrief | null; errors?: string[]; pictureIds?: string[] }) => { findings: string[]; warnings: string[] };
   };
-  const pictures = (await import(join(FRONTEND, "src/lib/ai/pictures.ts"))) as {
+  const pictures = (await import(join(FRONTEND, "src/lib/ai/settle.ts"))) as {
     settleUserPictures: (s: EditScript, p: { id: string; name: string; info?: PictureInfo }[], u: VideoUnderstanding | null) => { script: EditScript };
   };
   const editor = (await import(join(FRONTEND, "src/lib/editor/ops.ts"))) as { createProject: (name?: string, fixed?: boolean) => Project; appendToMain: (p: Project, a: MediaAsset) => Project };

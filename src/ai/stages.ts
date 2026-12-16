@@ -67,6 +67,7 @@ import {
   type ReviseResult,
   type UserPreferences,
 } from "../shared/ai/contracts";
+import { compact } from "../shared/ai/merge";
 import { STYLE_DNA_SCHEMA, type StyleDNA } from "../shared/ai/reference";
 import { TEMPLATE_SPEC_SCHEMA, normalizeTemplateSpec, type TemplateSpec } from "../shared/ai/template-spec";
 import { compactMemory } from "../routes/memory";
@@ -532,7 +533,9 @@ ${problems.map((p) => `- ${p}`).join("\n")}`,
 export type StageName = keyof typeof stages;
 export const STAGE_NAMES = Object.keys(stages) as StageName[];
 export const isStageName = (s: string): s is StageName => Object.hasOwn(stages, s);
-export const runStage = (name: StageName, body: Body, deps: StageDeps) => (stages[name] as Handler)(body, deps);
+/** The footage reading is rounded here, so a phone app may send it as /v1/edit/understanding answered it (the web rounds it itself). */
+export const runStage = (name: StageName, body: Body, deps: StageDeps) =>
+  (stages[name] as Handler)(body.understanding ? { ...body, understanding: compact(body.understanding) } : body, deps);
 
 /**
  * In a workflow: a step itself failed (database down, QStash unreachable). QStash retries the

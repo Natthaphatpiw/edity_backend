@@ -17,6 +17,7 @@ import { credits } from "./routes/credits";
 import { CREDITS_PER_USD, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS } from "./lib/pricing";
 import { configuredProviders } from "./ai/models";
 import { market } from "./routes/market";
+import { me } from "./routes/me";
 import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
 import { sounds } from "./routes/sounds";
@@ -35,6 +36,8 @@ import { referrals } from "./routes/referrals";
 import { reviews } from "./routes/review";
 import { mediakit } from "./routes/mediakit";
 import { aiTools } from "./routes/ai-tools";
+import { edit } from "./routes/edit";
+import { appInfo } from "./routes/app";
 import { stylePacks } from "./routes/style-packs";
 
 /** whether the sign-in and credit tables exist (GET /health) */
@@ -104,6 +107,7 @@ export const app = new Hono<Env>()
   .route("/v1/auth", auth)
   .route("/v1/credits", credits)
   .route("/v1/me/memory", memory)
+  .route("/v1/me", me)
   .route("/v1/templates", templates)
   .route("/v1/sounds", sounds)
   .route("/v1/market", market)
@@ -119,6 +123,8 @@ export const app = new Hono<Env>()
   .route("/v1/reviews", reviews)
   .route("/v1/mediakit", mediakit)
   .route("/v1/ai-tools", aiTools)
+  .route("/v1/edit", edit)
+  .route("/v1/app", appInfo)
   .route("/v1/style-packs", stylePacks)
   // once a day, by Vercel Cron (scripts/build-vercel.mjs), which sends CRON_SECRET: orders whose 72 hours
   // ran out while nobody had them open, checkouts nobody paid, and media kit visits older than 400 days

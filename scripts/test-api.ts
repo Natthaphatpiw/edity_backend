@@ -1,7 +1,8 @@
 /**
  * Runs the whole API in this process against a database on this machine and checks what it does:
  * payments, orders, deals, campaigns, packs, review rooms, media kit, finance, style packs,
- * templates, referrals, admin money, the daily sweep, and who may see what.
+ * templates, referrals, admin money, the daily sweep, the phone apps' calls, deleting an account, and
+ * who may see what.
  *
  *   docker run -d --name edity-pg -e POSTGRES_PASSWORD=local -p 54329:5432 postgres:17
  *   createdb, then run supabase/schema.sql and `npm run db:seed` on it
@@ -547,10 +548,11 @@ try {
   check("the preview opens", (await broke.post("/v1/ai/preview", {}, { "x-edity-run": "run_preview_1" })).status === 200);
   check("once a month", (await broke.post("/v1/ai/preview", {}, { "x-edity-run": "run_preview_2" })).status === 402);
   const { allow, charge, Meter } = await import("../src/lib/credits");
+  const { PREVIEW_MAX_USD } = await import("../src/lib/pricing");
   const brokeUser = { id: broke.id, credits: 0, status: "standard" } as never;
   const okRun = await allow(brokeUser, "run_preview_1").then(() => true, () => false);
   const meter = new Meter();
-  meter.addUsd(0.6, "gemini-test");
+  meter.addUsd(PREVIEW_MAX_USD, "gemini-test");
   await charge(broke.id, { kind: "plan", meter, runId: "run_preview_1" });
   check("its calls are free", okRun && (await credits(broke)) === 0 && (await sql`select free from credit_ledger where run_id = 'run_preview_1' and user_id = ${broke.id}`)[0].free === true);
   check("and end at the cost limit", await allow(brokeUser, "run_preview_1").then(() => false, () => true));
@@ -584,6 +586,122 @@ try {
     const r = await p.get(path);
     check(`GET ${path}`, r.status === 200, r);
   }
+
+  section("phone apps: settings and words");
+  openPayments("closed");
+  const conf = (await call(null, "GET", "/v1/app/config?platform=ios&version=1.0")).body;
+  check("settings with nothing set", conf.update === "none" && conf.features.payments === false && conf.features.digitalSales === true && conf.webOrigin === "https://www.edityaicreate.com" && !Object.keys(conf.google).length && conf.uploads.ready === true, conf);
+  openPayments("manual");
+  Object.assign(process.env, { APP_IOS_MIN: "1.9", APP_IOS_LATEST: "1.10.0", APP_DIGITAL_SALES: "0", APP_GOOGLE_IOS_CLIENT_ID: "ios-id" });
+  const versions = await Promise.all(["1.8.9", "1.9.0", "1.10"].map(async (v) => (await call(null, "GET", `/v1/app/config?platform=ios&version=${v}`)).body));
+  check("old versions must update, older ones may", versions.map((v) => v.update).join() === "required,offer,none", versions.map((v) => v.update));
+  check("buying follows the checkout, digital goods their own switch", versions[0].features.payments === true && versions[0].features.digitalSales === false && versions[0].google.iosClientId === "ios-id" && !("webClientId" in versions[0].google), versions[0]);
+  for (const k of ["APP_IOS_MIN", "APP_IOS_LATEST", "APP_DIGITAL_SALES", "APP_GOOGLE_IOS_CLIENT_ID"]) delete process.env[k];
+  const words = await app.request("/v1/app/catalog");
+  const wordList = (await words.json()) as any;
+  check("the words and presets", wordList.labels.ORDER_STATUS.in_progress === "กำลังทำงาน" && wordList.library.music.length > 0 && wordList.library.sfx.every((s: any) => /^https:/.test(s.url)) && Object.keys(wordList.editor.fonts).length > 0, Object.keys(wordList));
+  check("are not sent twice", (await app.request("/v1/app/catalog", { headers: { "if-none-match": words.headers.get("etag")! } })).status === 304);
+
+  section("phone apps: one file, one request");
+  const target = await creator.post("/v1/uploads", { kind: "video", name: "คลิป ของ ฉัน.mp4", contentType: "video/mp4", size: 9 });
+  const put = await fetch(target.body.url, { method: target.body.method, headers: target.body.headers, body: "APP CLIP!" });
+  const stored = ((await put.json()) as { url: string }).url;
+  check("the app sends the file where it is told", target.status === 200 && put.status === 200 && stored.includes(`/edity/videos/${creator.id}/`), { target: target.body, stored });
+  check("and the library takes it", (await creator.post("/v1/hub/videos", { url: stored, title: "จากแอป", duration: 3, width: 1080, height: 1920 })).body.video?.bytes === 9);
+  check("a wrong type is refused", (await creator.post("/v1/uploads", { kind: "video", name: "a.exe", contentType: "application/x-msdownload" })).status === 400);
+  check("a file over the plan's limit too", (await creator.post("/v1/uploads", { kind: "video", name: "a.mp4", contentType: "video/mp4", size: 9e12 })).status === 413);
+  check("and a visitor", (await call(null, "POST", "/v1/uploads", { kind: "video", name: "a.mp4", contentType: "video/mp4" })).status === 401);
+  const big = await file(`edity/videos/${creator.id}/big.mp4`, "video/mp4", "BIG");
+  const small = await file(`edity/videos/${creator.id}/small.mp4`, "video/mp4", "SMALL");
+  const tooLarge = await creator.post("/v1/hub/videos", { url: big, title: "โปรเจกต์ใหญ่", projectJson: { assets: [], tracks: [], clips: [], pad: "x".repeat(1_000_001) } });
+  const fits = await creator.post("/v1/hub/videos", { url: small, title: "โปรเจกต์เล็ก", projectJson: { assets: [], tracks: [], clips: [] } });
+  check("a project too large to keep is said so", tooLarge.body.projectSaved === false && tooLarge.body.video.hasProject !== true && fits.body.video.hasProject === true && !("projectSaved" in fits.body), tooLarge.body);
+
+  section("phone apps: the editor's work");
+  const footage = { id: "ast_a", kind: "video", name: "a.mp4", duration: 20, width: 1080, height: 1920 };
+  const plan = { segments: [{ assetId: "ast_a", from: 1, to: 5 }, { assetId: "ast_a", from: 8, to: 12 }], ops: [{ tool: "text", text: "ของมาแล้ว", start: 0, end: 2 }], title: "รีวิว", aspectRatio: "9:16" };
+  const edit = (path: string, body: unknown) => creator.post(`/v1/edit${path}`, body);
+  const cut = await edit("/compile", { project: { assets: [footage] }, script: plan, prompt: "รีวิวลิป" });
+  const cutClips = cut.body.project?.clips ?? [];
+  check("a plan becomes a project", cut.status === 200 && cutClips.filter((x: any) => x.type === "video").length === 2 && cutClips.some((x: any) => x.type === "text"), cut.body);
+  check("the same plan gives the same cut", JSON.stringify((await edit("/compile", { project: { assets: [footage] }, script: plan, prompt: "รีวิวลิป" })).body.stats) === JSON.stringify(cut.body.stats));
+  const vc = cutClips.find((x: any) => x.type === "video");
+  const patched = await edit("/apply", { project: cut.body.project, patches: [{ op: "update", why: "เบาลง", clipIds: [vc?.id], set: [{ field: "volume", value: "0.5" }] }] });
+  check("a change asked for in words is applied", patched.body.project?.clips.find((x: any) => x.id === vc?.id)?.volume === 0.5, patched.body);
+  check("the timeline as the AI reads it", (await edit("/timeline", { project: cut.body.project, playhead: 1 })).status === 200);
+  check("a plan is checked", Array.isArray((await edit("/check", { project: { assets: [footage] }, script: plan })).body.findings));
+  check("a cut without AI", (await edit("/local", { prompt: "รีวิว 10 วิ", project: { assets: [footage] } })).body.script?.segments.length > 0);
+  check("a plan with nothing in it", (await edit("/compile", { project: { assets: [footage] }, script: { segments: [] } })).status === 400);
+  check("half a request", (await edit("/compile", {})).status === 400 && (await edit("/lemon8", [])).status === 400);
+  check("over 4.4 MB", (await edit("/compile", { x: "a".repeat(4_500_000) })).status === 413);
+  check("signed out", (await call(null, "POST", "/v1/edit/compile", {})).status === 401);
+
+  section("phone apps: what waits for an answer");
+  for (const [who, p] of [["creator", creator], ["employer", brand]] as [string, Person][]) {
+    const [w, h, e] = await Promise.all(["/v1/me/waiting", "/v1/hub/overview", "/v1/employer/overview"].map(async (x) => (await p.get(x)).body));
+    check(`the ${who}'s badges say what the two overviews say`, w.hub === h.ordersToDo && w.employerOrders === e.ordersToDo && w.employerOffers === e.proposalsNew && w.employer === e.ordersToDo + e.proposalsNew && w.invites === h.invitesNew && w.inquiries === h.inquiriesNew, { w, h, e });
+  }
+  check("nobody's, signed out", (await call(null, "GET", "/v1/me/waiting")).status === 401);
+
+  section("deleting an account");
+  /** every row in the database that still holds this text */
+  const traces = async (text: string) => {
+    const out: string[] = [];
+    for (const t of await sql`select tablename from pg_tables where schemaname = 'public'`) {
+      const [{ n }] = await sql`select count(*)::int as n from ${sql(String(t.tablename))} t where position(${text} in t::text) > 0`;
+      if (n) out.push(`${t.tablename} ${n}`);
+    }
+    return out;
+  };
+  const blobs = async (folder: string) => ((await (await fetch(`http://localhost:${BLOB_PORT}/?prefix=${encodeURIComponent(folder)}`)).json()) as { blobs: { pathname: string }[] }).blobs.map((b) => b.pathname);
+  const bye = (p: Person, body: unknown = { confirm: "DELETE" }) => p.post("/v1/me/delete", body);
+  check("not without the word", (await bye(creator, {})).status === 400 && (await bye(creator, { confirm: "delete" })).status === 400);
+  check("not signed out", (await call(null, "POST", "/v1/me/delete", { confirm: "DELETE" })).status === 401);
+  const busy = [await bye(creator), await bye(brand)];
+  check("not with work under way, on either side", busy.every((r) => r.status === 400 && r.body.code === "orders"), busy.map((r) => r.body));
+  await sql`update orders set status = 'completed' where creator_id = ${creatorId} or buyer_id = ${brand.id}`;
+  const unpaid = await bye(creator);
+  check("not with money on the way", unpaid.status === 400 && unpaid.body.code === "money", unpaid.body);
+  await sql`update payouts set status = 'paid' where user_id in ${sql([creator.id, brand.id])}`;
+  await sql`update payment_orders set refunded_thb = refund_thb, status = case when status = 'review' then 'rejected' else status end where user_id in ${sql([creator.id, brand.id])}`;
+  const beforeBye = (await sql`select (select count(*) from orders)::int as orders, (select count(*) from payment_orders)::int as payments, (select count(*) from payouts)::int as payouts, (select count(*) from reviews)::int as reviews`)[0];
+  await sql`update users set name = ${`ชื่อจริง${run}`} where id = ${creator.id}`;
+  await sql`update creators set name = ${`ชื่อจริง${run}`}, contact = ${sql.json({ phone: `08${run}` })}, tax_info = ${sql.json({ taxId: `tax${run}` })} where id = ${creatorId}`;
+  await sql`update orders set creator_name = ${`ชื่อจริง${run}`} where creator_id = ${creatorId}`;
+  const ownClips = (await blobs(`edity/videos/${creator.id}/`)).length;
+  const roomsOfBuyers = await sql`select r.video_url from review_links r join orders o on o.id = r.order_id where r.owner_id = ${creator.id}`;
+  const gone = await bye(creator);
+  check("deleted", gone.status === 200 && gone.body.ok === true, gone.body);
+  check("signed out everywhere", (await creator.get("/v1/auth/me")).status === 401);
+  for (const text of [creator.email, `ชื่อจริง${run}`, `08${run}`, `tax${run}`]) {
+    const left = await traces(text);
+    check(`nothing left of ${text.replace(run, "…")}`, !left.length, left);
+  }
+  const afterBye = (await sql`select (select count(*) from orders)::int as orders, (select count(*) from payment_orders)::int as payments, (select count(*) from payouts)::int as payouts, (select count(*) from reviews)::int as reviews`)[0];
+  check("orders, payments, payouts and reviews stay", JSON.stringify(afterBye) === JSON.stringify(beforeBye), { beforeBye, afterBye });
+  const left = await blobs(`edity/videos/${creator.id}/`);
+  check("the clips are gone, but for those a buyer paid for", ownClips > 3 && left.length === new Set(roomsOfBuyers.map((r) => r.video_url)).size && roomsOfBuyers.length > 0, { ownClips, left });
+  check("and so are the pictures", (await blobs(`edity/images/${creator.id}/`)).length === 0);
+  const theirs = await brand.get(`/v1/market/orders/${o.id}`);
+  check("the buyer still opens the order", theirs.status === 200 && theirs.body.order.creatorName === "ผู้ใช้ที่ลบบัญชี", theirs.body);
+  check("the profile and its services are not for sale", (await brand.get(`/v1/market/creators/${creatorId}`)).status === 404 && (await brand.post("/v1/market/orders", { serviceId })).status === 404);
+  check("the buyer of the style keeps it", (await sql`select 1 from style_profiles where user_id = ${stranger.id} and pack_id = ${sp.id}`).length === 1);
+  check("the admin's pages still open", (await Promise.all(["/v1/admin/money", "/v1/admin/overview?days=30", "/v1/admin/revenue?days=30", "/v1/admin/users"].map((x) => admin.get(x)))).every((r) => r.status === 200));
+  // the same address signs up again
+  const comeback = await person("comeback", "creator");
+  await sql`update users set email = ${creator.email} where id = ${comeback.id}`;
+  const back = (await comeback.get("/v1/auth/me")).body;
+  check("the address signs up again, without a second welcome bonus", !!back.user?.creatorId && back.user.creatorId !== creatorId && back.user.credits === 0 && !("welcomeCredits" in back), back);
+  check("nor an inviter's", (await comeback.post("/v1/referrals/claim", { code: (await stranger.get("/v1/referrals/me")).body.code })).status === 400);
+  await sql`update employers set name = ${`ร้านจริง${run}`}, tax_id = ${`shop${run}`} where user_id = ${brand.id}`;
+  await sql`update orders set buyer_name = ${`ร้านจริง${run}`} where buyer_id = ${brand.id}`;
+  await sql`update campaigns set brand_name = ${`ร้านจริง${run}`} where employer_user_id = ${brand.id}`;
+  const gone2 = await bye(brand);
+  const left2 = [...(await traces(`ร้านจริง${run}`)), ...(await traces(`shop${run}`)), ...(await traces(brand.email))];
+  check("an employer too", gone2.status === 200 && !left2.length, { gone2, left2 });
+  check("their slips stay with the accounts", (await blobs(`edity/docs/${brand.id}/`)).length === new Set((await sql`select slip_url from payment_orders where user_id = ${brand.id} and slip_url is not null`).map((r) => r.slip_url)).size);
+  check("their jobs are off the board", (await sql`select 1 from jobs where owner_id = ${brand.id} and status = 'open'`).length === 0);
+  check("a second time", (await bye(brand)).status === 401);
 } catch (e) {
   failed.push("the script stopped");
   console.error(e);

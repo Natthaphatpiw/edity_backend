@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
 import { originAllowed } from "../env";
 import { requireUser, type Env } from "../lib/auth";
+import { formerAccounts } from "../lib/delete-account";
 import { bad, id, str, toResponse } from "../lib/http";
 import { underDailyLimit } from "../lib/limits";
 import type { ReferralSummary } from "../shared/api/types";
@@ -98,6 +99,7 @@ export const referrals = new Hono<Env>()
         if (me?.old) throw bad(`ใช้รหัสชวนเพื่อนได้ภายใน ${CLAIM_DAYS} วันหลังสมัคร`);
         const [referrer] = await sql`select id from users where referral_code = ${code}`;
         if (!referrer) throw bad("ไม่พบรหัสชวนเพื่อนนี้");
+        if ((await formerAccounts(sql, u.email)).length) throw bad("รหัสชวนเพื่อนใช้ได้กับคนที่สมัครครั้งแรกเท่านั้น");
         if (referrer.id === u.id) throw bad("ใช้รหัสของตัวเองไม่ได้");
         const [{ n }] = await sql`select count(*)::int as n from referrals where referrer_id = ${String(referrer.id)} and status = 'rewarded'`;
         if (n >= MAX_FRIENDS) throw bad("รหัสนี้ใช้ครบจำนวนแล้ว");

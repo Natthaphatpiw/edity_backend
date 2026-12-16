@@ -921,3 +921,33 @@ export const REVISE_SCHEMA = obj(
   },
   ["action", "reply", "patches"],
 );
+
+/* ---------------- between the stages ---------------- */
+
+/** a product the video reader named, shown to the creator to confirm or correct before the cut */
+export interface ConfirmProduct {
+  key: string;
+  brand: string;
+  name: string;
+  /** seconds into the source where it is first talked about */
+  at: number;
+}
+
+/** what the compiler put on the timeline */
+export interface CompileStats {
+  originalDuration: number;
+  finalDuration: number;
+  segments: number;
+  captions: number;
+  texts: number;
+  sfx: number;
+  music: number;
+  zooms: number;
+  stickers: number;
+  effects: number;
+  images?: number;
+  /** how many of those are the user's own pictures */
+  ownPictures?: number;
+  /** secondary overlay video clips placed (PiP / cutaway / split) */
+  overlays?: number;
+}

@@ -8,7 +8,7 @@
  * - order files get a signed read URL that expires (see `signedFileUrl`)
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { del, head, put } from "@vercel/blob";
+import { del, head, list, put } from "@vercel/blob";
 import { ENV } from "../env";
 import { HttpError } from "./http";
 
@@ -118,7 +118,7 @@ async function urlOf(pathname: string): Promise<string> {
 }
 
 /** development only: the store scripts/fake-blob.mjs runs (the Blob SDK reads the same variable for writes) */
-const localStore = process.env.VERCEL ? "" : (process.env.VERCEL_BLOB_API_URL ?? "").replace(/\/+$/, "");
+export const localStore = process.env.VERCEL ? "" : (process.env.VERCEL_BLOB_API_URL ?? "").replace(/\/+$/, "");
 
 /** reads a blob of this store (private stores need the token); forwards a Range header */
 export async function readBlob(pathname: string, range?: string | null): Promise<Response> {
@@ -190,5 +190,21 @@ export async function deleteBlob(url: string | undefined, folder: string) {
     await del(await urlOf(p), { token: ENV.blobToken });
   } catch (e) {
     console.warn("[blob] delete failed", p, e);
+  }
+}
+
+/** deletes every file under `folder` but those in `keep` (pathnames). Best effort, like deleteBlob */
+export async function deleteFolder(folder: string, keep: Set<string | null> = new Set()) {
+  if (!blobReady()) return;
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await list({ prefix: `${folder}/`, cursor, token: ENV.blobToken });
+      const urls = page.blobs.filter((b) => !keep.has(b.pathname)).map((b) => b.url);
+      if (urls.length) await del(urls, { token: ENV.blobToken });
+      cursor = page.hasMore ? page.cursor : undefined;
+    } while (cursor);
+  } catch (e) {
+    console.warn("[blob] delete failed", folder, e);
   }
 }

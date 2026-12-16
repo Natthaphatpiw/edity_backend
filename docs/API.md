@@ -55,6 +55,9 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | GET 🔒 | `/v1/credits` | `?run=<id>` optional → `{ credits, status, free, typical, runSpent? }`. `runSpent` is what that edit has used; on a trial account it is what the edit would have cost |
 | GET 🔒 | `/v1/credits/history` | → `{ entries: [{ id, at, what, credits, free, note? }] }`, newest first, one entry per edit. `what` is `clip`, `template`, `revise`, `image`, `style`, `match`, `grant` or `other` |
 
+| GET 🔒 | `/v1/me/waiting` | → `{ hub, employer, employerOrders, employerOffers, invites, inquiries }`: what needs an answer from this person, in one call. `employer` is the two after it together |
+| POST 🔒 | `/v1/me/delete` | `{ confirm: "DELETE" }` → `{ ok }`. Deletes the account for good (`src/lib/delete-account.ts`). 400 with code `orders` while an order is open on either side, `money` while a payout, a slip check or a refund is pending. The `users` and `creators` rows stay, emptied, because orders, reviews and payments hang on them; the address can sign up again, without a second welcome bonus, invite bonus or early free preview |
+
 ## Creator memory: `/v1/me/memory` 🔒
 
 | Method | Path | Notes |
@@ -143,7 +146,7 @@ side it started on.
 | PUT | `/services/:id` | Fields to change, `publish: true` (400, code `profile`, when the profile is a draft) or `status: "paused" \| "draft"` |
 | DELETE | `/services/:id` | Refused when the service has orders: pause it instead |
 | GET | `/videos` | `{ items: CreatorVideo[] }` |
-| POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity" }` → `{ video }`, after uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
+| POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity", projectJson?, aspectRatio?, parentVideoId?, variantLabel? }` → `{ video, projectSaved? }`. `projectSaved: false` = the clip is in, its project was too large to keep (over 1,000,000 characters). After uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
 | PATCH | `/videos/:id` | `{ title }` |
 | GET | `/videos/:id` | One clip |
 | DELETE | `/videos/:id` | Deletes the file and its poster, and a portfolio piece that played it keeps its title and link. Refused while a review link or a style pack uses it |
@@ -309,7 +312,32 @@ Files under `orders/`, `previews/` and `docs/` open only through signed links, a
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/status` | `{ ready, access, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set. Pass `access` (`public` or `private`) to `upload()`: it must match the store |
+| POST 🔒 | `/` | For the phone apps: `{ kind \| orderId, name, contentType, size? }` → `{ method, url, headers }`. The server makes the path; send the file with exactly that request within an hour, and use the `url` it answers. Same rules as below; 400 for a type that is not allowed, 413 over the limit. One request, so for files up to about 50 MB |
 | POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft`. With `{ kind: "ai" }`: pathname under `${prefix}/ai/`, video only, up to 500 MB, expires after 1 day |
+
+## Phone apps: `/v1/app`
+
+Both work signed out. Shapes, rules and the `APP_*` variables behind them: `docs/MOBILE_API.md` 4.19.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/config?platform=ios\|android&version=` | `AppSettings`: whether the app must be updated, a notice, the hosts, the Google client ids, what is switched on (`payments` follows the checkout, `digitalSales` is `APP_DIGITAL_SALES`), and the upload settings. Never cached |
+| GET | `/catalog` | `AppCatalog`: Thai labels, fees, the editor's presets and the built-in sounds. Sends an `ETag`; `If-None-Match` answers 304 |
+
+## The editor's own work: `/v1/edit` 🔒
+
+What the web app does in the browser between the AI stages, run here from the same files (`src/shared`, copied by `npm run sync:shared`), for the phone apps. All are POST, JSON in and out. No AI, no credits, nothing stored. 400 for a body that is no project or plan, 413 over 4.4 MB. Bodies and answers: the `Edit…` types in `src/shared/api/types.ts`, explained in `docs/MOBILE_API.md` 4.18.
+
+| Path | Does |
+| --- | --- |
+| `/understanding` | Joins the analysed windows of each file, gives the product names to confirm, puts the corrected ones in |
+| `/check` | What the editor cannot run in a plan, what a reviewer should look at, and whether to ask for `/v1/ai/review` |
+| `/compile` | Plan → project |
+| `/timeline`, `/apply` | What `/v1/ai/revise` is shown, and its answer put on the timeline |
+| `/context` | What the AI stages are told about the project |
+| `/local` | A brief and a plan without the AI |
+| `/template`, `/template/fill` | A template → project with empty slots, and clips put into them |
+| `/openings`, `/takes`, `/lemon8` | Other openings for a finished clip, openings filmed for it, the 3:4 version |
 
 ## Daily sweep: `GET /v1/cron/sweep`
 

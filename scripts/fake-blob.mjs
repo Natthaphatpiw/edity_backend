@@ -14,6 +14,16 @@ const parts = new Map();
 const urlOf = (pathname) => `https://local.private.blob.vercel-storage.com/${pathname.split("/").map(encodeURIComponent).join("/")}`;
 const pathOf = (u) => decodeURIComponent(new URL(u).pathname).slice(1);
 const suffixed = (p) => p.replace(/(\.[a-z0-9]+)?$/i, (ext) => `-${randomBytes(9).toString("hex")}${ext}`);
+/** like the real store: a client token says itself whether the name gets a suffix */
+const wantsSuffix = (req) => {
+  if (req.headers["x-add-random-suffix"] === "1") return true;
+  const token = /^Bearer vercel_blob_client_[^_]+_(.+)$/.exec(req.headers.authorization ?? "")?.[1];
+  try {
+    return !!JSON.parse(Buffer.from(Buffer.from(token, "base64").toString().split(".")[1], "base64").toString()).addRandomSuffix;
+  } catch {
+    return false;
+  }
+};
 const meta = (p) => {
   const f = files.get(p);
   return { url: urlOf(p), downloadUrl: urlOf(p), pathname: p, size: f.body.length, contentType: f.type, contentDisposition: "inline", cacheControl: "public, max-age=0", uploadedAt: f.at, etag: `"${f.body.length}"` };
@@ -52,7 +62,7 @@ const server = createServer(async (req, res) => {
   }
   const type = req.headers["x-content-type"] || req.headers["content-type"] || "application/octet-stream";
   const store = (pathname, body) => {
-    const p = req.headers["x-add-random-suffix"] === "1" ? suffixed(pathname) : pathname;
+    const p = wantsSuffix(req) ? suffixed(pathname) : pathname;
     files.set(p, { body, type: String(type), at: new Date().toISOString() });
     return meta(p);
   };
@@ -81,6 +91,8 @@ const server = createServer(async (req, res) => {
     const p = pathOf(u.searchParams.get("url"));
     return files.has(p) ? json(200, meta(p)) : json(404, { error: { code: "not_found", message: "The requested blob does not exist" } });
   }
+  if (req.method === "GET" && u.searchParams.has("prefix"))
+    return json(200, { hasMore: false, blobs: [...files.keys()].filter((p) => p.startsWith(u.searchParams.get("prefix"))).map(meta) });
   json(404, { error: { code: "not_found", message: "unknown request" } });
 });
 server.listen(PORT, () => console.log(`fake blob store on http://localhost:${PORT}`));

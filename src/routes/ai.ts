@@ -116,7 +116,7 @@ const routes = new Hono<Env>()
   .get("/preview", async (c) => {
     try {
       const u = requireUser(c);
-      const nextAt = await nextPreviewAt(u.id);
+      const nextAt = await nextPreviewAt(u);
       c.header("cache-control", "no-store");
       return c.json({ available: !nextAt && u.credits <= 0 && u.status === "standard" && u.emailVerified, nextAt });
     } catch (e) {

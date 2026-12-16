@@ -21,6 +21,7 @@ import { sql, tx } from "../db/sql";
 import type { AITier } from "../shared/ai/contracts";
 import type { CreditEntry, CreditSummary, User } from "../shared/api/types";
 import { HttpError } from "./http";
+import { formerAccounts } from "./delete-account";
 import { OVERDRAFT, PREVIEW_MAX_USD, PREVIEW_TIER, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
 
 /** the edit this call belongs to (one id per run in the web app), from the X-Edity-Run header */
@@ -148,8 +149,9 @@ export async function tierFor(userId: string, runId: string | undefined, asked: 
 }
 
 /** when the account may open its next free preview; null = now */
-export async function nextPreviewAt(userId: string): Promise<string | null> {
-  const [r] = await sql`select max(created_at) + make_interval(days => ${PREVIEW_EVERY_DAYS}) as at from preview_runs where user_id = ${userId}`;
+export async function nextPreviewAt(user: User): Promise<string | null> {
+  const ids = [user.id, ...(await formerAccounts(sql, user.email))];
+  const [r] = await sql`select max(created_at) + make_interval(days => ${PREVIEW_EVERY_DAYS}) as at from preview_runs where user_id in ${sql(ids)}`;
   return r?.at && new Date(r.at as string).getTime() > Date.now() ? new Date(r.at as string).toISOString() : null;
 }
 
@@ -160,7 +162,8 @@ export async function startPreview(user: User, runId: string | undefined): Promi
   if (user.credits > 0 || user.status === "trial") throw new HttpError(400, "ยังมีเครดิตอยู่ ตัดทั้งคลิปได้เลย");
   await tx(async (q) => {
     await q`select id from users where id = ${user.id} for update`;
-    const [used] = await q`select run_id from preview_runs where user_id = ${user.id} and created_at > now() - make_interval(days => ${PREVIEW_EVERY_DAYS}) limit 1`;
+    const ids = [user.id, ...(await formerAccounts(q, user.email))];
+    const [used] = await q`select run_id from preview_runs where user_id in ${q(ids)} and created_at > now() - make_interval(days => ${PREVIEW_EVERY_DAYS}) limit 1`;
     if (used && used.run_id !== runId) throw new HttpError(402, "ใช้ตัวอย่างฟรีของเดือนนี้ไปแล้ว เติมเครดิตเพื่อตัดทั้งคลิป", "credits");
     if (!used) await q`insert into preview_runs (run_id, user_id) values (${runId}, ${user.id}) on conflict do nothing`;
   });
@@ -218,8 +221,13 @@ export async function grantSignupBonus(userId: string): Promise<boolean> {
     const [u] = await q`
       update users set credits = credits + ${SIGNUP_BONUS}, signup_bonus_at = now()
       where id = ${userId} and signup_bonus_at is null and email_verified
-      returning credits`;
+      returning credits, email`;
     if (!u) return false;
+    // signed up again with the address of a deleted account: the bonus was given then
+    if ((await formerAccounts(q, String(u.email))).length) {
+      await q`update users set credits = credits - ${SIGNUP_BONUS} where id = ${userId}`;
+      return false;
+    }
     await q`insert into credit_ledger (user_id, kind, amount, charged, balance, note)
             values (${userId}, 'grant', ${SIGNUP_BONUS}, ${SIGNUP_BONUS}, ${u.credits}, 'เครดิตต้อนรับสมาชิกใหม่')`;
     return true;

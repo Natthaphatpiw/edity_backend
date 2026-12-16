@@ -2,8 +2,11 @@
  * API contract between the Edity frontend and edity_backend.
  * The frontend owns this file; the backend keeps a synced copy (npm run sync:shared).
  */
+import type { ChunkAnalysis, CompileStats, ConfirmProduct, CreativeBrief, EditScript, OverlayClipInfo, PictureInfo, RevisePatch, UserPreferences, VideoUnderstanding } from "../ai/contracts";
 import type { StyleDNA } from "../ai/reference";
 import type { TemplateCategory, TemplateSpec } from "../ai/template-spec";
+import type { AspectRatio, FilterSettings, MediaAsset, Project, TextStyle } from "../editor/types";
+import type { LibraryItem } from "../library/catalog";
 
 /* ---------------- users ---------------- */
 export type Role = "creator" | "brand";
@@ -434,6 +437,13 @@ export interface CreatorVideo {
   parentVideoId?: string;
   variantLabel?: string;
   createdAt: string;
+}
+
+/** POST /v1/hub/videos */
+export interface SavedVideo {
+  video: CreatorVideo;
+  /** only when false: the clip is in the library, but its project was too large to keep with it (over 1,000,000 characters) */
+  projectSaved?: false;
 }
 
 /* ---------------- Creator Hub: CRM, Scripts, Tax & Planner ---------------- */
@@ -1804,4 +1814,274 @@ export interface SmartBriefDraft {
   complianceWarnings: string[];
   hookSuggestions: string[];
   agreementText: string;
+}
+
+/* ------------------------------------------------------------------ phone apps */
+
+/** GET /v1/app/config?platform=ios&version=1.2.0: what the owner changes without a release */
+export interface AppSettings {
+  /** "offer" = a newer version is out, "required" = this one no longer works with the server */
+  update: "none" | "offer" | "required";
+  /** empty until the app is in the store */
+  storeUrl: string;
+  /** shown as a notice when not empty */
+  message: string;
+  webOrigin: string;
+  /** host of /api/auth */
+  authOrigin: string;
+  supportUrl: string;
+  /** Google OAuth client ids; one that is missing hides that platform's button */
+  google: { webClientId?: string; iosClientId?: string; androidClientId?: string };
+  features: {
+    /** anything can be paid for at all */
+    payments: boolean;
+    /** what the stores count as digital goods: credits, Pro, paid templates, style packs, boosts. Paying a creator is not */
+    digitalSales: boolean;
+    apple: boolean;
+    push: boolean;
+    styles: boolean;
+  };
+  uploads: UploadStatus;
+}
+/** GET /v1/uploads/status */
+export interface UploadStatus {
+  ready: boolean;
+  access: "private" | "public" | null;
+  prefix: string;
+  maxBytes: number;
+}
+
+/** GET /v1/app/catalog: words and presets, so new ones reach the apps without a release */
+export interface AppCatalog {
+  /** also the ETag: send it back as If-None-Match and an unchanged catalog answers 304 */
+  version: string;
+  /** value → Thai word, by the name of the list */
+  labels: Record<string, Record<string, string>>;
+  fees: Record<string, number>;
+  editor: {
+    aspects: Record<AspectRatio, { w: number; h: number; label: string }>;
+    animations: Record<string, string>;
+    transitions: Record<string, string>;
+    motions: Record<string, string>;
+    frames: Record<string, string>;
+    effects: Record<string, string>;
+    /** font key → family name on Google Fonts */
+    fonts: Record<string, string>;
+    filterPresets: Record<string, AppFilterPreset>;
+    textPresets: Record<string, AppTextPreset>;
+    /** retired preset id → the one that replaced it */
+    legacyPresets: Record<string, string>;
+  };
+  /** file addresses are absolute here */
+  library: { music: LibrarySound[]; sfx: LibrarySound[] };
+}
+export interface AppFilterPreset {
+  label: string;
+  desc: string;
+  values: Omit<FilterSettings, "preset">;
+}
+export interface AppTextPreset {
+  label: string;
+  role: "title" | "caption" | "cta" | "price" | "label";
+  desc: string;
+  style: TextStyle;
+}
+export type LibrarySound = Pick<LibraryItem, "id" | "kind" | "label" | "url" | "duration" | "use" | "tags" | "bpm" | "energy">;
+
+/** GET /v1/me/waiting: what needs an answer from this person */
+export interface WaitingCounts {
+  /** orders to work on as a creator */
+  hub: number;
+  /** as an employer: the two below together */
+  employer: number;
+  /** orders to pay, or a draft or post to check */
+  employerOrders: number;
+  /** offers on open jobs with no answer yet */
+  employerOffers: number;
+  /** open invites from employers */
+  invites: number;
+  /** new messages from the media kit */
+  inquiries: number;
+}
+
+/** POST /v1/uploads {kind | orderId, name, contentType, size?}: one request that stores the file. Send it as it is, with the file as the body */
+export interface UploadTarget {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
+/* POST /v1/edit/*: the steps between the AI stages, run on the server for the apps */
+
+export interface TimeSpan {
+  start: number;
+  end: number;
+}
+export interface SpokenLine {
+  from: number;
+  to: number;
+  text: string;
+}
+
+/** /understanding */
+export interface EditUnderstandingRequest {
+  assets: {
+    assetId: string;
+    assetName: string;
+    duration: number;
+    /** quiet stretches the app measured */
+    signalSilences: TimeSpan[];
+    /** one per analysed window; null = that window failed */
+    parts: { win: TimeSpan; analysis: ChunkAnalysis | null }[];
+  }[];
+  /** the products as the user corrected them, `key` unchanged */
+  productFixes?: ConfirmProduct[];
+}
+export interface EditUnderstandingAnswer {
+  understanding: VideoUnderstanding;
+  products: ConfirmProduct[];
+}
+
+/** a picture the user gave Edity to place, with what /v1/ai/pictures read from it */
+export interface EditPicture {
+  id: string;
+  name: string;
+  userPrompt?: string;
+  info?: PictureInfo;
+}
+/** an extra clip the user gave Edity to place, with what /v1/ai/overlays read from it */
+export interface EditOverlay {
+  id: string;
+  name: string;
+  duration: number;
+  userPrompt?: string;
+  info?: OverlayClipInfo;
+}
+
+/** /check */
+export interface EditCheckRequest {
+  project: Project;
+  script: EditScript;
+  understanding: VideoUnderstanding | null;
+  brief?: CreativeBrief;
+  preferences?: UserPreferences;
+  pictures?: EditPicture[];
+  overlays?: EditOverlay[];
+  tier?: "pro" | "balanced";
+}
+export interface EditCheckAnswer {
+  /** the plan without what the editor cannot run */
+  script: EditScript;
+  /** what was taken out */
+  errors: string[];
+  /** everything a reviewer should look at, `errors` included */
+  findings: string[];
+  /** for the user, when the review is skipped */
+  warnings: string[];
+  /** whether to send the plan to /v1/ai/review */
+  review: boolean;
+}
+
+/** /compile */
+export interface EditCompileRequest {
+  project: Project;
+  /** main clips in order, used when the main track is empty */
+  assetIds?: string[];
+  script: EditScript;
+  understanding: VideoUnderstanding | null;
+  brief: CreativeBrief;
+  style?: StyleDNA | null;
+  /** the user's own words, answers they typed included */
+  prompt?: string;
+  /** `holdCards` of the cut before this one */
+  holdCards?: boolean;
+  pictures?: EditPicture[];
+  overlays?: EditOverlay[];
+}
+export interface EditCompileAnswer {
+  project: Project;
+  /** what was really compiled */
+  script: EditScript;
+  stats: CompileStats;
+  errors: string[];
+  warnings: string[];
+  /** the product name stays up the whole clip: send it with the next cut */
+  holdCards: boolean;
+}
+
+/** /timeline: what /v1/ai/revise is shown */
+export interface EditTimelineAnswer {
+  timeline: unknown;
+}
+/** /apply */
+export interface EditApplyRequest {
+  project: Project;
+  patches: RevisePatch[];
+}
+export interface EditApplyAnswer {
+  project: Project;
+  /** 0 = nothing matched */
+  applied: number;
+  warnings: string[];
+}
+/** /context: what /v1/ai/refine, assess and plan are told about the project */
+export interface EditContextAnswer {
+  context: unknown;
+}
+/** /local: a cut without the AI */
+export interface EditLocalAnswer {
+  brief: CreativeBrief;
+  script: EditScript;
+}
+
+/** /template */
+export interface EditTemplateAnswer {
+  project: Project;
+  slots: EmptySlot[];
+}
+/** an empty place in a template */
+export interface EmptySlot {
+  clipId: string;
+  index: number;
+  label: string;
+  hint: string;
+  duration: number;
+}
+/** /template/fill */
+export interface EditFillRequest {
+  project: Project;
+  fills: { clipId: string; asset: MediaAsset }[];
+}
+/** /template/fill and /lemon8 */
+export interface EditProjectAnswer {
+  project: Project;
+}
+
+/** /openings */
+export interface EditOpeningsRequest {
+  clip: MediaAsset;
+  /** the editable project of the clip, for picks that only change the words */
+  project?: Project;
+  /** `to` ≤ `from`: no line of the clip is moved to the front */
+  picks: { headline: string; from: number; to: number; name: string }[];
+}
+export interface EditProjectsAnswer {
+  projects: Project[];
+}
+/** /takes: openings filmed in one file, each put before the body of a finished clip */
+export interface EditTakesRequest {
+  take: MediaAsset;
+  /** where the takes are in the file; left out = three takes, split at the longest pauses in `silences` */
+  ranges?: { from: number; to: number }[];
+  silences?: TimeSpan[];
+  /** what is said in `take`, for captions */
+  lines?: SpokenLine[];
+  headlines?: string[];
+  body: MediaAsset;
+  bodyFrom: number;
+  name: string;
+}
+export interface EditTakesAnswer {
+  ranges: { from: number; to: number }[];
+  projects: Project[];
 }

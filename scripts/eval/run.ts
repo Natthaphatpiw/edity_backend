@@ -102,7 +102,7 @@ async function main() {
     chunkWindows: (d: number) => { start: number; end: number }[];
     mergeChunks: (meta: { assetId: string; assetName: string; duration: number; signalSilences: { start: number; end: number }[] }, parts: { win: { start: number; end: number }; analysis: ChunkAnalysis | null }[]) => AssetUnderstanding;
   };
-  const pictures = (await import(join(FRONTEND, "src/lib/ai/pictures.ts"))) as {
+  const pictures = (await import(join(FRONTEND, "src/lib/ai/settle.ts"))) as {
     settleUserPictures: (s: EditScript, p: { id: string; name: string; info?: PictureInfo }[], u: VideoUnderstanding | null) => { script: EditScript; added: number; dropped: number };
   };
   const planCheck = (await import(join(FRONTEND, "src/lib/ai/plan-check.ts"))) as {

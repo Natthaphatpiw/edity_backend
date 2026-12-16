@@ -583,7 +583,9 @@ export const hub = new Hono<Env>()
           u.plan === "free" ? "plan" : "storage",
         );
       }
-      return c.json({ video: videoOut(row) });
+      // the clip is in, its project was too large to keep: the caller says so instead of promising "open to edit"
+      const lost = !!b.projectJson && !project;
+      return c.json({ video: videoOut(row), ...(lost ? { projectSaved: false } : {}) });
     } catch (e) {
       return toResponse(e);
     }
