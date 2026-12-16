@@ -53,6 +53,12 @@ Without `GEMINI_API_KEY`, every `/v1/ai/*` call returns 503 and the web app fall
 | `npm run test:api` | Every money, order and permission rule, against a local database made from `supabase/schema.sql` and `seed.sql`. Refuses any host but localhost; starts its own stand-ins for Blob and the slip service |
 | `npm run fake-blob` | A stand-in for Vercel Blob, for running the app locally without the production token |
 
+### Keeping local test uploads
+
+Set `FAKE_BLOB_DIR` to a private directory outside the repository before starting `npm run fake-blob`. Completed files and their metadata are kept there across restarts. Without the setting, the test service uses memory. Interrupted multipart uploads remain temporary. Use sample files only. The simulator has no production authentication and listens on loopback.
+
+Run `node --test scripts/local-blob-files.test.mjs` to check persistence, replacement and deletion.
+
 ## Layout
 
 ```
