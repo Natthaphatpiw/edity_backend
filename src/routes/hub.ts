@@ -59,7 +59,7 @@ const MAX_PORTFOLIO = 12;
 const MAX_VIDEOS = 300;
 const MAX_PLANNER_ITEMS = 1500;
 /** the project kept with a library clip (its media are separate files), and a planner item's script */
-const MAX_PROJECT_CHARS = 1_000_000;
+const MAX_PROJECT_BYTES = 3_500_000;
 const MAX_SCRIPT_CHARS = 40_000;
 const DAY = 86_400_000;
 /** YYYY-MM-DD in Thailand */
@@ -544,7 +544,12 @@ export const hub = new Hono<Env>()
         throw bad("ไฟล์นี้ไม่ใช่วิดีโอ");
       }
       const maxClips = info.maxVideos ?? MAX_VIDEOS;
-      const project = b.projectJson && typeof b.projectJson === "object" && JSON.stringify(b.projectJson).length <= MAX_PROJECT_CHARS ? b.projectJson : undefined;
+      const project = b.projectJson ?? undefined;
+      if (project !== undefined) {
+        if (typeof project !== "object" || Array.isArray(project)) throw bad("รูปแบบโปรเจกต์ไม่ถูกต้อง");
+        if (Buffer.byteLength(JSON.stringify(project), "utf8") > MAX_PROJECT_BYTES)
+          return c.json({ error: "โปรเจกต์ใหญ่เกิน 3.5 MB ลดจำนวนคลิปหรือแยกเป็นสองโปรเจกต์ก่อนบันทึก", projectSaved: false }, 413);
+      }
       const row = await tx(async (q) => {
         // one upload at a time per account, so two tabs cannot both slip under the limit
         await q`select 1 from users where id = ${u.id} for update`;
@@ -584,8 +589,7 @@ export const hub = new Hono<Env>()
         );
       }
       // the clip is in, its project was too large to keep: the caller says so instead of promising "open to edit"
-      const lost = !!b.projectJson && !project;
-      return c.json({ video: videoOut(row), ...(lost ? { projectSaved: false } : {}) });
+      return c.json({ video: videoOut(row) });
     } catch (e) {
       return toResponse(e);
     }

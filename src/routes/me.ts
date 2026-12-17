@@ -6,12 +6,25 @@
  */
 import { Hono } from "hono";
 import { sql } from "../db/sql";
-import { requireUser, type Env } from "../lib/auth";
+import { register, unregister, retire } from "../lib/push";
+import { requireUser, bearer, type Env } from "../lib/auth";
 import { deleteAccount } from "../lib/delete-account";
-import { bad, toResponse } from "../lib/http";
+import { bad, HttpError, toResponse } from "../lib/http";
 import type { WaitingCounts } from "../shared/api/types";
 
 export const me = new Hono<Env>()
+  .post("/devices/retire", async c => {
+    try { return c.json(await retire(await c.req.json().catch(() => null))); }
+    catch (e) { return toResponse(e instanceof HttpError ? e : new HttpError(503, "Device removal unavailable")); }
+  })
+  .put("/devices", async c => {
+    try { return c.json(await register(requireUser(c).id, bearer(c)!, await c.req.json().catch(() => null))); }
+    catch (e) { return toResponse(e instanceof HttpError ? e : new HttpError(503, "Device registration unavailable")); }
+  })
+  .delete("/devices", async c => {
+    try { return c.json(await unregister(requireUser(c).id, bearer(c)!, await c.req.json().catch(() => null))); }
+    catch (e) { return toResponse(e instanceof HttpError ? e : new HttpError(503, "Device removal unavailable")); }
+  })
   /** the same counts as the two overviews (/v1/hub/overview, /v1/employer/overview) */
   .get("/waiting", async (c) => {
     try {

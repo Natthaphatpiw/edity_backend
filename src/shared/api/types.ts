@@ -442,7 +442,7 @@ export interface CreatorVideo {
 /** POST /v1/hub/videos */
 export interface SavedVideo {
   video: CreatorVideo;
-  /** only when false: the clip is in the library, but its project was too large to keep with it (over 1,000,000 characters) */
+  /** Legacy servers may keep a video only. New servers reject snapshots over 3,500,000 UTF-8 bytes with 413. */
   projectSaved?: false;
 }
 
@@ -1830,7 +1830,7 @@ export interface AppSettings {
   /** host of /api/auth */
   authOrigin: string;
   supportUrl: string;
-  /** Google OAuth client ids; one that is missing hides that platform's button */
+  /** Native OAuth client IDs. Browser availability is advertised by the auth host separately. */
   google: { webClientId?: string; iosClientId?: string; androidClientId?: string };
   features: {
     /** anything can be paid for at all */

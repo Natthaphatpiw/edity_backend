@@ -30,6 +30,8 @@ import { admin } from "./routes/admin";
 import { adminMoney } from "./routes/admin-money";
 import { expirePayments } from "./lib/payments";
 import { sweepOrders } from "./lib/orders";
+import { drain } from "./lib/push";
+import { ready as pushConfigured } from "./lib/push-provider";
 import { sameText } from "./lib/secret";
 import { payments } from "./routes/payments";
 import { referrals } from "./routes/referrals";
@@ -128,6 +130,13 @@ export const app = new Hono<Env>()
   .route("/v1/style-packs", stylePacks)
   // once a day, by Vercel Cron (scripts/build-vercel.mjs), which sends CRON_SECRET: orders whose 72 hours
   // ran out while nobody had them open, checkouts nobody paid, and media kit visits older than 400 days
+  .get("/v1/cron/push", async (c) => {
+    const secret = process.env.CRON_SECRET?.trim();
+    if (!secret || !sameText(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "unauthorized" }, 401);
+    if (!pushConfigured("ios") && !pushConfigured("android")) return c.json({ error: "disabled" }, 503);
+    c.header("cache-control", "no-store");
+    return c.json(await drain());
+  })
   .get("/v1/cron/sweep", async (c) => {
     const secret = process.env.CRON_SECRET?.trim();
     if (!secret) return c.json({ error: "CRON_SECRET is not set" }, 503);

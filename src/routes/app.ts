@@ -1,7 +1,7 @@
 /** What the phone apps read before anything else: settings the owner can change, and the words and presets of the editor. No sign-in. */
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
-import { paymentConfig } from "../lib/promptpay";
+import { mobileDigitalSales, paymentConfig } from "../lib/promptpay";
 import { toResponse } from "../lib/http";
 import * as contracts from "../shared/ai/contracts";
 import { TEMPLATE_CATEGORIES } from "../shared/ai/template-spec";
@@ -14,6 +14,8 @@ import { MUSIC_LIBRARY, SFX_LIBRARY, type LibraryItem } from "../shared/library/
 import * as market from "../shared/market/labels";
 import * as words from "../shared/market/words";
 import { uploadStatus } from "./uploads";
+
+import { pushReady } from "../lib/push";
 
 const env = (name: string) => process.env[name]?.trim() || "";
 const site = (name: string, fallback: string) => (env(name) || fallback).replace(/\/+$/, "");
@@ -46,9 +48,9 @@ async function settings(platform: string | undefined, version: string): Promise<
     features: {
       // the switch of the checkout itself: no PromptPay account, nothing to buy
       payments: paymentConfig().mode !== "closed",
-      digitalSales: !["0", "false", "off"].includes(env("APP_DIGITAL_SALES").toLowerCase()),
+      digitalSales: mobileDigitalSales(),
       apple: ["1", "true", "on"].includes(env("APP_APPLE_SIGN_IN").toLowerCase()),
-      push: false,
+      push: await pushReady(platform ?? ""),
       styles: true,
     },
     uploads: await uploadStatus(),

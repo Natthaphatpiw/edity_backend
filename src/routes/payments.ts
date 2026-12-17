@@ -16,7 +16,7 @@ import { forbidden, str, toResponse } from "../lib/http";
 import { ADDONS, myPayment, openPayment, paymentView, settle, submitSlip } from "../lib/payments";
 import { EMPLOYER_PLANS, PLANS, UGC_PACKS } from "../lib/plans";
 import { CREDIT_PACKS } from "../lib/pricing";
-import { paymentConfig, taxInvoiceReady } from "../lib/promptpay";
+import { mobileDigitalSales, paymentConfig, taxInvoiceReady } from "../lib/promptpay";
 import type { PaymentCatalog, PaymentKind } from "../shared/api/types";
 
 /** the payment, plus what it may have changed on the account */
@@ -28,6 +28,15 @@ async function answer(userId: string, p: PaymentRow) {
     plan: String(u?.plan ?? "free"),
     ...(u?.plan_until ? { planUntil: new Date(u.plan_until as string).toISOString() } : {}),
   };
+}
+
+// An additional stale-config guard for native checkout. Platform identification
+// is only a channel hint. Ownership, price and fulfillment remain server-side.
+function checkChannel(headers: Headers, kind: PaymentKind) {
+  const native = ["ios", "android"].includes(headers.get("x-edity-platform") ?? "")
+    || /^Edity\/\S+ \((?:Android|iOS)\b/.test(headers.get("user-agent") ?? "");
+  if (native && !["order", "campaign", "ugc_pack"].includes(kind) && !mobileDigitalSales())
+    throw forbidden("ยังไม่เปิดขายสินค้าดิจิทัลในแอป");
 }
 
 export const payments = new Hono<Env>()
@@ -50,6 +59,7 @@ export const payments = new Hono<Env>()
     try {
       const u = requireUser(c);
       const b = (await c.req.json().catch(() => ({}))) as { kind?: PaymentKind; itemId?: string };
+      checkChannel(c.req.raw.headers, b.kind as PaymentKind);
       return c.json({ payment: await openPayment(u, b.kind as PaymentKind, str(b.itemId, 80)) });
     } catch (e) {
       return toResponse(e);
@@ -79,6 +89,7 @@ export const payments = new Hono<Env>()
     try {
       const u = requireUser(c);
       const b = (await c.req.json().catch(() => ({}))) as { slipUrl?: string };
+      checkChannel(c.req.raw.headers, (await myPayment(u, c.req.param("id"))).kind);
       return c.json(await answer(u.id, await submitSlip(u, c.req.param("id"), str(b.slipUrl, 800))));
     } catch (e) {
       return toResponse(e);
@@ -90,6 +101,7 @@ export const payments = new Hono<Env>()
       const u = requireUser(c);
       if (paymentConfig().mode !== "test") throw forbidden("ใช้ได้เฉพาะเครื่องทดสอบ");
       const p = await myPayment(u, c.req.param("id"));
+      checkChannel(c.req.raw.headers, p.kind);
       return c.json(await answer(u.id, await settle(p.id, { provider: "simulated" })));
     } catch (e) {
       return toResponse(e);

@@ -270,7 +270,7 @@ Paths on the left are the web routes. "Device" means work with no server call (s
 | App start | | `GET /v1/app/config`, `GET /v1/app/catalog`, `GET /v1/auth/me` |
 | Checkout sheet | everywhere | `GET /v1/payments/catalog`, `POST /checkout`, `GET /:id`, `POST /:id/slip` |
 
-**Badges.** No push and no notification list exist. `GET /v1/me/waiting` (4.20) answers all counts at once; ask when a screen opens, at most once a minute. (The web still reads the two overviews: `HubOverview.ordersToDo`, and `EmployerOverview.ordersToDo + proposalsNew`.)
+**Badges.** Remote delivery is optional (7.1). The app still refreshes badge counts independently. `GET /v1/me/waiting` (4.20) answers all counts at once; ask when a screen opens, at most once a minute. (The web still reads the two overviews: `HubOverview.ordersToDo`, and `EmployerOverview.ordersToDo + proposalsNew`.)
 
 **Reports.** There is no endpoint to report a user, a job or a template. A problem with an order is raised with the `dispute` action. See gap 4.
 
@@ -617,7 +617,7 @@ interface VideoInput {              // POST /v1/hub/videos, after the file is up
   title: string;                    // ≤100
   duration: number; width: number; height: number;
   source: "edity" | "upload";
-  projectJson?: Project;            // ≤1,000,000 characters of JSON. A larger one is left out and the answer says projectSaved: false (new)
+  projectJson?: Project;            // ≤3,500,000 bytes after JSON.stringify, UTF-8. A larger one returns HTTP 413 with projectSaved: false, without creating a video.
   aspectRatio?: AspectRatio;
   parentVideoId?: string; variantLabel?: string;   // ≤80, for the 3-hooks and Lemon8 versions
 }
@@ -821,7 +821,7 @@ What the browser does between the AI stages, run on the server from the same fil
   "authOrigin": "https://www.edityaicreate.com",
   "supportUrl": "",
   "google": { "webClientId": "…", "iosClientId": "…", "androidClientId": "…" },
-  "features": { "payments": false, "digitalSales": true, "apple": false, "push": false, "styles": true },
+  "features": { "payments": false, "digitalSales": false, "apple": false, "push": false, "styles": true },
   "uploads": { "ready": true, "access": "private", "prefix": "edity", "maxBytes": 524288000 } }
 ```
 
@@ -831,11 +831,11 @@ What the browser does between the AI stages, run on the server from the same fil
 | `storeUrl` | Empty until set | `APP_IOS_URL`, `APP_ANDROID_URL` |
 | `message`, `supportUrl` | Show when not empty | `APP_MESSAGE`, `APP_SUPPORT_URL` |
 | `webOrigin`, `authOrigin` | Default `https://www.edityaicreate.com`; `authOrigin` follows `webOrigin` | `APP_WEB_ORIGIN`, `APP_AUTH_ORIGIN` |
-| `google` | An id that is not set is **left out**: hide that platform's button | `APP_GOOGLE_WEB_CLIENT_ID`, `APP_GOOGLE_IOS_CLIENT_ID`, `APP_GOOGLE_ANDROID_CLIENT_ID` |
+| `google` | Native IDs are optional. Check `GET /api/auth/phone/providers` on the web origin for browser login | `APP_GOOGLE_WEB_CLIENT_ID`, `APP_GOOGLE_IOS_CLIENT_ID`, `APP_GOOGLE_ANDROID_CLIENT_ID` |
 | `features.payments` | The switch of the checkout itself: false while no PromptPay account is set. False hides every buy button | `PROMPTPAY_ID`, `PROMPTPAY_ACCOUNT_NAME` |
-| `features.digitalSales` | False hides what the stores count as digital goods: credits, Pro, paid templates, style packs, boosts. Paying a creator for an order stays. Default true. **It only hides**: the server still sells them | `APP_DIGITAL_SALES` (`0`, `false` or `off`) |
+| `features.digitalSales` | False hides what the stores count as digital goods: credits, Pro, paid templates, style packs, boosts. Paying a creator for an order stays. Default false. Requires payments plus explicit opt-in. The server checks the mobile channel at checkout, slip submission and simulated settlement | `APP_DIGITAL_SALES` (`1`, `true` or `on` to enable) |
 | `features.apple` | Show Sign in with Apple. Default false | `APP_APPLE_SIGN_IN` (`1`, `true` or `on`) |
-| `features.push`, `features.styles` | Fixed for now: false, true | |
+| `features.push`, `features.styles` | Push is per platform and off until server configuration and tables are present. Styles default to true | |
 
 A 404 from this call means the backend is older than the app: use the built-in defaults.
 
@@ -1190,22 +1190,24 @@ For client review (kind `preview`) and the free try-out: slanted rows of text dr
 Nothing syncs editor projects. `POST /v1/hub/videos` stores a snapshot without the footage (`assets[].url` empty for imported files). A clip cut on the phone opens on the web as the finished video, not as an editable project with sources, and the other way round. The only full handover is `handoff_project` in an order, where the files are uploaded with it.
 
 ---
-## 7. Still to build (none of these exist)
+## 7. Push and pending features
 
 What used to be proposed here and exists now: `/v1/edit/*` → 4.18, `/v1/app/*` → 4.19, `/v1/me/waiting` and `/v1/me/delete` → 4.20.
 
 ### 7.1 Push
 
-```ts
-// (auth) PUT /v1/me/devices        on sign-in, on token change, and once a week
-{ token: string; platform: "ios" | "android"; environment?: "sandbox" | "production"; appVersion: string; locale?: string } → { ok: true }
-// (auth) DELETE /v1/me/devices     before sign-out
-{ token: string } → { ok: true }
-```
+Run [the migration](../supabase/migrations/2026-12-16-mobile-push.sql) after the Creator OS schema, then [verify it](../supabase/checks/verify-mobile-push.sql). Run the API with the server database role. Clients have no SQL access to device or queue tables. Leave `PUSH_ENABLED=0` during setup.
 
-Message to the app: `{ "type": "order" | "invite" | "job" | "review" | "payment" | "ai", "path": "/orders/ord_…", "title", "body" }`. `path` is the web route, the app opens the matching screen.
+| Request | Contract |
+|---|---|
+| `PUT /v1/me/devices` | Bearer session required. Body has a random installation UUID, platform `ios` with `token` (APNs hex) or `android` with `fid` (Firebase installation ID), and nonempty `topics`. Returns `{device, topics}`. Repeat to rotate the target or change preferences. |
+| `DELETE /v1/me/devices` | Bearer session plus `{installation}`. Revokes that device for that session. Refuses to affect another user or a later sign-in. |
+| `POST /v1/me/devices/retire` | Offline logout recovery only. The pair `{installation,device}` authorizes deletion of exactly that retired registration. A successful response is the same whether it existed or not. No bearer secret is kept for this retry. |
+| `GET /v1/cron/push` | Scheduler only. `Authorization: Bearer <CRON_SECRET>`. Batches of 20, five concurrent deliveries, two-minute lease, at most five attempts. |
 
-First events: an order changes state or gets a message (`act`, messages in `src/lib/orders.ts`, `src/routes/market.ts`), an invite (`src/routes/employer.ts`), a proposal or an accepted one, a comment or approval in a review room, a payment confirmed (`src/lib/payments.ts`), an AI job done (`src/ai/queue.ts`).
+Topics are `messages`, `orders`, `reviews`, `payments`, `invites` and `ai`. Five triggers enqueue deliveries in the same transaction as changes. Every device has a distinct delivery ID. A unique event key prevents duplicate work for the same device. The worker rechecks session, environment and topics, purges expired sessions and targets inactive for 60 days, drops invalidated tokens, stops retrying after a day and removes history after seven days. The device ID travels with a safe path, event ID, topic and generic text. Actual delivery is at least once when retried, and acceptance by a provider is not a read receipt.
+
+Set the secrets listed in `.env.example` only in the appropriate server environment. Use independent projects, keys and databases for testing. Configure direct APNs on iOS and [FCM HTTP v1 with FIDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids) on Android. Use either an authenticated external scheduler or set `PUSH_CRON=1` at Vercel build time where minutely cron is supported. To stop dispatch set `PUSH_ENABLED=0` and stop the scheduler. Planner reminders are local. Test in a disposable DB with `EDITY_QA_PUSH=1 npm run test:api` after the migration. This uses local delivery stubs.
 
 ### 7.2 Reports and blocks
 
@@ -1245,7 +1247,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 |---|---|---|---|---|---|
 | 3 | **Buying digital goods.** Checkout is PromptPay + slip. Credits, Pro, Employer Pro, paid templates, style packs, boosts count as digital goods in the store rules and normally have to go through Apple's and Google's own billing. Paying a creator for work on an order is a service by a person and may stay outside | Selling anything in the app | large (medium to leave it out of version 1) | `src/lib/payments.ts`, `src/routes/payments.ts`, `src/lib/plans.ts`, new `src/lib/store-billing.ts` | **Yes, one line**: the check on `payment_orders.provider` allows only `promptpay_slip`, `manual`, `simulated`. `slip_ref` (unique) can hold the store's transaction id. Avoidable only by booking store sales as `manual`, which spoils the revenue report |
 | 4 | **No report or block** for users, jobs, templates, messages | App Store rule 1.2 and Google Play's user content policy ask for both | medium | New `src/routes/reports.ts`, admin list, filters in `src/routes/market.ts` | **Yes** (`reports`, `user_blocks`). A first version without it: mail the report to the team and hide blocked people on the device only |
-| 6 | **No push** and no device list; counts must be asked for | Orders answered in time (72-hour rule) | medium | New `src/routes/devices.ts`, `src/lib/push.ts`, hooks in `lib/orders.ts`, `routes/market.ts`, `routes/employer.ts`, `routes/review.ts`, `lib/payments.ts`, `ai/queue.ts` | **Yes, unavoidable** (`devices`: token, user, platform, seen_at) |
+| 6 | Push implemented, real delivery pending (7.1) | Confirm receipt on QA devices | external | `src/lib/push*.ts` and native settings | `2026-12-16-mobile-push.sql` |
 | 10 | **Lists have no paging**, templates come with the full spec (up to 500) | Speed on mobile data | medium | `src/routes/templates.ts`, `market.ts`, `hub.ts`: `?limit=&cursor=`, and `?view=card` without `spec` | **No** |
 | 13 | **Projects and footage do not sync** between devices (6.5) | Start on the phone, finish on the web | large | New routes and storage; not proposed for version 1 | Yes |
 
@@ -1253,7 +1255,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 
 **On gap 2.** How long invoices and payment records of a deleted account are kept, and whether a tax number has to stay with them, is a legal question for the owner. Today the records stay without a name and the tax details are cleared.
 
-**Suggested order.** Release what is done, then 6, 4, 3. Version 1 can leave buying out (`APP_DIGITAL_SALES=0`); whether it may then mention the website's prices is a store rule to check before submission.
+**Suggested order.** Verify delivery in QA, then tackle reports and store billing. Leave `APP_DIGITAL_SALES=0` on mobile during testing.
 
 ---
 
@@ -2796,7 +2798,7 @@ export interface SmartBriefDraft {
 /** POST /v1/hub/videos */
 export interface SavedVideo {
   video: CreatorVideo;
-  /** only when false: the clip is in the library, but its project was too large to keep with it (over 1,000,000 characters) */
+  /** Legacy video-only response. A new oversized project fails before inserting the row. */
   projectSaved?: false;
 }
 

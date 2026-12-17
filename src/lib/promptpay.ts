@@ -158,3 +158,9 @@ export async function checkSlip(image: { bytes: Buffer; contentType: string }, a
   if (number === true && name) return { result: "ok", ref };
   return { result: "unsure", ref, why: name ? "ชื่อบัญชีตรง แต่สลิปไม่แสดงเลขบัญชีให้เทียบ" : "ชื่อผู้รับในสลิปไม่ตรงกับที่ตั้งไว้" };
 }
+
+/** Separate from general checkout availability. The apps never assume opt-in. */
+export function mobileDigitalSales() {
+  return paymentConfig().mode !== "closed" &&
+    ["1", "true", "on"].includes((process.env.APP_DIGITAL_SALES ?? "").trim().toLowerCase());
+}

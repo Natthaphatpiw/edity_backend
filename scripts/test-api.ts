@@ -590,13 +590,25 @@ try {
   section("phone apps: settings and words");
   openPayments("closed");
   const conf = (await call(null, "GET", "/v1/app/config?platform=ios&version=1.0")).body;
-  check("settings with nothing set", conf.update === "none" && conf.features.payments === false && conf.features.digitalSales === true && conf.webOrigin === "https://www.edityaicreate.com" && !Object.keys(conf.google).length && conf.uploads.ready === true, conf);
+  check("settings with nothing set", conf.update === "none" && conf.features.payments === false && conf.features.digitalSales === false && conf.webOrigin === "https://www.edityaicreate.com" && !Object.keys(conf.google).length && conf.uploads.ready === true, conf);
   openPayments("manual");
   Object.assign(process.env, { APP_IOS_MIN: "1.9", APP_IOS_LATEST: "1.10.0", APP_DIGITAL_SALES: "0", APP_GOOGLE_IOS_CLIENT_ID: "ios-id" });
   const versions = await Promise.all(["1.8.9", "1.9.0", "1.10"].map(async (v) => (await call(null, "GET", `/v1/app/config?platform=ios&version=${v}`)).body));
   check("old versions must update, older ones may", versions.map((v) => v.update).join() === "required,offer,none", versions.map((v) => v.update));
   check("buying follows the checkout, digital goods their own switch", versions[0].features.payments === true && versions[0].features.digitalSales === false && versions[0].google.iosClientId === "ios-id" && !("webClientId" in versions[0].google), versions[0]);
   for (const k of ["APP_IOS_MIN", "APP_IOS_LATEST", "APP_DIGITAL_SALES", "APP_GOOGLE_IOS_CLIENT_ID"]) delete process.env[k];
+  openPayments("manual");
+  const mobileCheckout = (platform: string) => call(brand.token, "POST", "/v1/payments/checkout",
+    { kind: "credits", itemId: pack.id }, { "x-edity-platform": platform });
+  check("no digital checkout by default for app clients", (await mobileCheckout("ios")).status===403 && (await mobileCheckout("android")).status===403);
+  check("cannot submit a digital slip via stale config", (await call(brand.token, "POST", "/v1/payments/"+pay.id+"/slip", {}, {"user-agent": "Edity/1.0 (iOS)"})).status===403);
+  process.env.APP_DIGITAL_SALES = "1";
+  check("explicit opt-in opens digital checkout", (await mobileCheckout("android")).status===200);
+  const offers = async () => (await call(null,"GET","/v1/app/config?platform=android&version=1.0")).body.features.digitalSales;
+  check("digital requires explicit flag and payments", await offers());
+  openPayments("closed");
+  check("checkout off overrides digital", !(await offers()));
+  delete process.env.APP_DIGITAL_SALES;
   const words = await app.request("/v1/app/catalog");
   const wordList = (await words.json()) as any;
   check("the words and presets", wordList.labels.ORDER_STATUS.in_progress === "กำลังทำงาน" && wordList.library.music.length > 0 && wordList.library.sfx.every((s: any) => /^https:/.test(s.url)) && Object.keys(wordList.editor.fonts).length > 0, Object.keys(wordList));
@@ -613,9 +625,12 @@ try {
   check("and a visitor", (await call(null, "POST", "/v1/uploads", { kind: "video", name: "a.mp4", contentType: "video/mp4" })).status === 401);
   const big = await file(`edity/videos/${creator.id}/big.mp4`, "video/mp4", "BIG");
   const small = await file(`edity/videos/${creator.id}/small.mp4`, "video/mp4", "SMALL");
-  const tooLarge = await creator.post("/v1/hub/videos", { url: big, title: "โปรเจกต์ใหญ่", projectJson: { assets: [], tracks: [], clips: [], pad: "x".repeat(1_000_001) } });
+  const large = await creator.post("/v1/hub/videos", { url: big, title: "โปรเจกต์ใหญ่", projectJson: { assets: [], tracks: [], clips: [], pad: "x".repeat(1_000_001) } });
   const fits = await creator.post("/v1/hub/videos", { url: small, title: "โปรเจกต์เล็ก", projectJson: { assets: [], tracks: [], clips: [] } });
-  check("a project too large to keep is said so", tooLarge.body.projectSaved === false && tooLarge.body.video.hasProject !== true && fits.body.video.hasProject === true && !("projectSaved" in fits.body), tooLarge.body);
+  check("small snapshot", fits.body.video.hasProject && !("projectSaved" in fits.body));
+  check("reopen over a million characters", large.body.video.hasProject && (await creator.get(`/v1/hub/videos/${large.body.video.id}`)).body.video.projectJson.pad.length === 1_000_001);
+  const huge = await creator.post("/v1/hub/videos", { url: big, title: "ทดสอบ", projectJson: { pad: "ก".repeat(1_200_000) } });
+  check("oversize in UTF-8 is explicit", huge.status === 413 && huge.body.projectSaved === false && !huge.body.video);
 
   section("phone apps: the editor's work");
   const footage = { id: "ast_a", kind: "video", name: "a.mp4", duration: 20, width: 1080, height: 1920 };
@@ -624,6 +639,26 @@ try {
   const cut = await edit("/compile", { project: { assets: [footage] }, script: plan, prompt: "รีวิวลิป" });
   const cutClips = cut.body.project?.clips ?? [];
   check("a plan becomes a project", cut.status === 200 && cutClips.filter((x: any) => x.type === "video").length === 2 && cutClips.some((x: any) => x.type === "text"), cut.body);
+  // Keep a real two-track cut and vary only inert metadata. The original
+  // threshold counted JS code units. The new boundary counts encoded bytes.
+  const base = { ...cut.body.project, name: "ทดสอบ🎬", pad: "" };
+  for (const limit of [999_999,1_000_000,1_000_001,3_500_000,3_500_001]) {
+    const units = (p: unknown) => limit <= 1_000_001 ? JSON.stringify(p).length : Buffer.byteLength(JSON.stringify(p));
+    const projectJson = { ...base, pad: "x".repeat(limit-units(base)) };
+    const url = await file(`edity/videos/${creator.id}/size-${limit}.mp4`, "video/mp4", "TEST");
+    const saved = await creator.post("/v1/hub/videos",{url,title:"ทดสอบ",projectJson});
+    if(limit > 3_500_000) {
+      check("one byte too many is rejected before insertion",saved.status===413 && !saved.body.video && saved.body.projectSaved===false);
+      continue;
+    }
+    const uri = "/v1/hub/videos/"+saved.body.video?.id;
+    const restored = (await creator.get(uri)).body.video?.projectJson;
+    check("round trip "+limit, saved.body.video?.hasProject && restored && units(restored)===limit && restored.tracks.length>1 &&
+      restored.clips.length===cutClips.length && restored.clips.every((x:any,i:number)=>x.id===cutClips[i].id && x.start===cutClips[i].start && x.duration===cutClips[i].duration && x.trackId===cutClips[i].trackId) &&
+      restored.name===base.name && (await stranger.get(uri)).status===404,
+      {status:saved.status, error:saved.body.error, units:restored && units(restored), tracks: restored?.tracks?.length, other:(await stranger.get(uri)).status});
+    await call(creator.token,"DELETE",uri);
+  }
   check("the same plan gives the same cut", JSON.stringify((await edit("/compile", { project: { assets: [footage] }, script: plan, prompt: "รีวิวลิป" })).body.stats) === JSON.stringify(cut.body.stats));
   const vc = cutClips.find((x: any) => x.type === "video");
   const patched = await edit("/apply", { project: cut.body.project, patches: [{ op: "update", why: "เบาลง", clipIds: [vc?.id], set: [{ field: "volume", value: "0.5" }] }] });
@@ -642,6 +677,93 @@ try {
     check(`the ${who}'s badges say what the two overviews say`, w.hub === h.ordersToDo && w.employerOrders === e.ordersToDo && w.employerOffers === e.proposalsNew && w.employer === e.ordersToDo + e.proposalsNew && w.invites === h.invitesNew && w.inquiries === h.inquiriesNew, { w, h, e });
   }
   check("nobody's, signed out", (await call(null, "GET", "/v1/me/waiting")).status === 401);
+
+  if (process.env.EDITY_QA_PUSH === "1") {
+    section("phone push: no external providers");
+    const {drain} = await import("../src/lib/push");
+    const {classify} = await import("../src/lib/push-provider");
+    const {token: userToken} = creator;
+    const secret = randomBytes(32).toString("base64");
+    Object.assign(process.env, {PUSH_ENABLED:"1", PUSH_TOKEN_KEY:secret, PUSH_ENVIRONMENT:"sandbox",
+      FCM_PROJECT_ID:"fixture",FCM_CLIENT_EMAIL:"fixture@example.test",FCM_PRIVATE_KEY:"fixture",
+      APNS_KEY_ID:"fixture",APNS_TEAM_ID:"fixture",APNS_BUNDLE_ID:"com.edity.app",APNS_PRIVATE_KEY:"fixture"});
+    const d1 = { platform:"android", fid: randomBytes(16).toString("base64url"), installation:randomBytes(24).toString("hex"), topics:["orders","messages"] };
+    const d2 = { platform:"ios", token: randomBytes(32).toString("hex"), installation:randomBytes(24).toString("hex"), topics:["orders"] };
+    const endpoint="/v1/me/devices";
+    check("device registration requires login", (await call(null,"PUT",endpoint,d1)).status===401);
+    check("reject unknown topics", (await creator.put(endpoint,{...d1,topics:["unknown"]})).status===400);
+    const one = (await creator.put(endpoint,d1)).body.device;
+    const two = (await creator.put(endpoint,d2)).body.device;
+    check("each installation distinct",one && two && one!==two);
+    check("idempotent registration",(await creator.put(endpoint,d1)).body.device===one);
+    const deviceRows = await sql`select * from push_devices where user_id=${creator.id}`;
+    check("two devices, no plaintext token",deviceRows.length===2 && !JSON.stringify(deviceRows).includes(d1.fid));
+    const emit = (event:string, topic="orders") => sql`select public.edity_queue_push(${creator.id},${topic},${event},'/hub/deals')`;
+    await emit("one"); await emit("one"); await emit("chat","messages");
+    const sent:string[]=[];
+    const ok = async (p: {token:string}) => {sent.push(p.token); return "accepted" as const;};
+    await Promise.all([drain(ok),drain(ok)]);
+    check("concurrent consumers, preferences, deduplication",sent.length===3 && sent.filter(t=>t===d2.token).length===1);
+    await creator.put(endpoint,{...d1,topics:["messages"]});
+    await emit("removed");
+    await call(stranger.token,"DELETE",endpoint,d2);
+    check("other user cannot unregister",(await drain(ok)).accepted===1);
+    await emit("ios-only");
+    const iosKey = process.env.APNS_PRIVATE_KEY;
+    delete process.env.APNS_PRIVATE_KEY;
+    check("disabled provider leaves jobs unclaimed", (await drain(ok)).accepted === 0);
+    process.env.APNS_PRIVATE_KEY = iosKey;
+    check("provider can resume backlog", (await drain(ok)).accepted === 1);
+    await emit("switch","messages");
+    const moved=await stranger.put(endpoint,d1);
+    check("switch account clears pending jobs", moved.body.device!==one && (await drain(ok)).accepted===0);
+    const replacement={...d1,fid:randomBytes(16).toString("base64url")};
+    await creator.put(endpoint,d1); await creator.put(endpoint,replacement);
+    await call(userToken,"DELETE",endpoint,d2);
+    await emit("rotate");
+    check("token rotation and logout",(await drain(ok)).accepted===1 && sent.at(-1)===replacement.fid);
+    await emit("retry");
+    check("transient errors wait before retry",(await drain(async()=>"retry")).retry===1 && (await drain(ok)).accepted===0);
+    await sql`update push_outbox set due_at=now() where event_key='retry'`;
+    check("expired token removed", (await drain(async()=>"invalid")).invalid===1 && !(await sql`select id from push_devices where user_id=${creator.id}`).length);
+    const old = await person("revoked_push","brand");
+    await old.put(endpoint,d2);
+    await sql`delete from auth_sessions where user_id=${old.id}`;
+    check("revoked sessions remove device",!(await sql`select id from push_devices where user_id=${old.id}`).length);
+    check("FCM and APNs expiry",classify(404,"UNREGISTERED")==="invalid" && classify(410,"Unregistered")==="invalid" && classify(429,"")==="retry");
+    check("cron needs its own credential", (await creator.get("/v1/cron/push")).status===401);
+    await creator.put(endpoint,d1);
+    const order=await brand.post("/v1/market/orders",{serviceId});
+    const [job]=await sql`select o.* from push_outbox o join push_devices d on o.device_id=d.id where d.user_id=${creator.id} and o.outcome is null`;
+    check("real order enqueues a safe route",job?.path==="/orders/"+order.body.order?.id);
+    const allTopics = ["orders","messages","reviews","invites","payments","ai"];
+    await creator.put(endpoint,{...d1,topics:allTopics});
+    const ref = randomBytes(8).toString("hex");
+    const chat = await brand.post("/v1/market/orders/"+order.body.order.id+"/messages",{text:"ทดสอบข้อความ"});
+    await sql`insert into review_links(id,token,owner_id,title,video_url) values(${ref},${ref},${creator.id},'QA','https://example.test/qa')`;
+    await sql`insert into review_comments(id,review_id,author_name,text) values(${ref},${ref},'QA','QA')`;
+    await sql`insert into campaigns(id,employer_user_id,title) values(${ref},${brand.id},'QA')`;
+    await sql`insert into campaign_members(id,campaign_id,creator_id,status) values(${ref},${ref},${creatorId},'invited')`;
+    await sql`insert into payment_orders(id,user_id,kind,amount_thb) values(${ref},${creator.id},'credits',1)`;
+    await sql`update payment_orders set status='expired' where id=${ref}`;
+    await sql`insert into ai_jobs(id,user_id,kind) values(${ref},${creator.id},'qa')`;
+    await sql`update ai_jobs set status='done' where id=${ref}`;
+    const tasks = await sql`select o.topic,o.path from push_outbox o join push_devices d on d.id=o.device_id where d.user_id=${creator.id} and o.outcome is null`;
+    check("all six triggers enqueue exactly one, without message content",chat.status===200 && tasks.length===6 && allTopics.every(t=>tasks.some(row=>row.topic===t)) && !JSON.stringify(tasks).includes(ref),{chat:chat.status,tasks});
+    check("all six reach delivery stub", (await drain(ok)).accepted===6);
+    await emit("blocked"); await creator.put(endpoint,{...d1,topics:["messages"]});
+    check("deselect category cancels pending delivery", (await drain(ok)).accepted===0);
+    const retire = (device:string, installation:string) => call(null,"POST",endpoint+"/retire",{device,installation});
+    await retire(job.device_id,d2.installation);
+    await retire(one,d1.installation);
+    check("pending loss of network cannot remove another device or a new session",
+      (await sql`select id from push_devices where id=${job.device_id}`).length===1);
+    const retired = await retire(job.device_id,d1.installation);
+    check("logout while offline can retire only the previous delivery on reconnect",
+      retired.status===200 && !(await sql`select id from push_devices where id=${job.device_id}`).length);
+    await call(userToken,"DELETE",endpoint,d1);
+    delete process.env.PUSH_ENABLED;
+  }
 
   section("deleting an account");
   /** every row in the database that still holds this text */

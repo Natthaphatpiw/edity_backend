@@ -55,7 +55,10 @@ writeFileSync(
       version: 3,
       routes: [{ src: "/(.*)", dest: "/index" }],
       // once a day (every plan allows that): 02:00 in Thailand. Vercel adds "Authorization: Bearer $CRON_SECRET"
-      crons: [{ path: "/v1/cron/sweep", schedule: "0 19 * * *" }],
+      crons: [
+        { path: "/v1/cron/sweep", schedule: "0 19 * * *" },
+        ...(process.env.PUSH_CRON === "1" ? [{path:"/v1/cron/push", schedule:"* * * * *"}] : []),
+      ],
     },
     null,
     2,
