@@ -19,9 +19,10 @@
 import type { Context } from "hono";
 import { sql, tx } from "../db/sql";
 import type { AITier } from "../shared/ai/contracts";
-import type { CreditEntry, CreditSummary, User } from "../shared/api/types";
+import type { CreditEntry, CreditSummary, Paged, User } from "../shared/api/types";
 import { HttpError } from "./http";
 import { formerAccounts } from "./delete-account";
+import { page, type Asked } from "./page";
 import { OVERDRAFT, PREVIEW_MAX_USD, PREVIEW_TIER, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, creditsFor, textCostUsd, typicalCredits, type TokenUse } from "./pricing";
 
 /** the edit this call belongs to (one id per run in the web app), from the X-Edity-Run header */
@@ -270,13 +271,22 @@ function label(kinds: string[]): string {
 }
 
 /** newest first; the calls of one edit are folded into one line */
-export async function history(userId: string, limit = 40): Promise<CreditEntry[]> {
-  const rows = await sql`
-    select coalesce(run_id, 'e' || id::text) as key, min(created_at) as at, sum(charged) as charged, sum(amount) as amount,
-           bool_or(free) as free, array_agg(distinct kind) as kinds, max(note) as note
-    from credit_ledger where user_id = ${userId}
-    group by 1 order by 2 desc limit ${limit}`;
-  return rows.map((r) => ({
+export async function history(userId: string, ask: Asked = {}): Promise<Paged<CreditEntry>> {
+  const { rows, ...more } = await page(ask, {
+    name: "credits",
+    max: 40,
+    select: sql`*`,
+    from: sql`(
+      select coalesce(run_id, 'e' || id::text) as key, min(created_at) as at, sum(charged) as charged, sum(amount) as amount,
+             bool_or(free) as free, array_agg(distinct kind) as kinds, max(note) as note
+      from credit_ledger where user_id = ${userId}
+      group by 1) h`,
+    order: [
+      { by: sql`h.at`, type: "time", desc: true },
+      { by: sql`h.key`, type: "text" },
+    ],
+  });
+  const items = rows.map((r) => ({
     id: String(r.key),
     at: new Date(r.at as string).toISOString(),
     what: label(r.kinds as string[]),
@@ -284,4 +294,5 @@ export async function history(userId: string, limit = 40): Promise<CreditEntry[]
     free: !!r.free,
     ...(r.note ? { note: String(r.note) } : {}),
   }));
+  return { items, ...more };
 }

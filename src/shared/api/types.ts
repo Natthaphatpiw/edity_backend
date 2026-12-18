@@ -980,9 +980,44 @@ export const SOUND_CATEGORIES: Record<SoundKind, Record<string, string>> = {
   },
 };
 
-export interface Paged<T> {
-  items: T[];
+/**
+ * Where a list goes on. Ask for the next page with `?cursor=<nextCursor>` and the same filters,
+ * sort and `limit`. A list asked for without `limit` answers with as many rows as it always did.
+ */
+export interface PageInfo {
+  /** null when there is nothing after this page */
+  nextCursor: string | null;
+  /** how many there are in all, on every page */
   total: number;
+}
+
+export interface Paged<T> extends PageInfo {
+  items: T[];
+}
+
+/**
+ * GET /v1/market/orders. `side=buyer|creator` keeps the orders this person pays for or works on;
+ * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded),
+ * finished (completed or refunded) or drafting (a draft is expected). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
+ * the latest message or step first with what is over last, anything else the newest order first.
+ * `chats=1` is for a list of conversations: an order whose chat a block closed is left out of the
+ * rows and of `counts`, except paid work that still goes on, which comes after everything else.
+ * With `limit`, an order carries its newest 30 messages only.
+ */
+export interface OrdersPage extends Paged<Order> {
+  counts: OrderCounts;
+}
+
+/** this person's orders, whatever `state` was asked for; the first three follow `side`, the last two do not */
+export interface OrderCounts {
+  /** the next step is theirs */
+  waiting: number;
+  /** running, and the next step is the other side's or Edity's */
+  moving: number;
+  /** completed, cancelled or refunded, with nothing left to hand over */
+  done: number;
+  buying: number;
+  selling: number;
 }
 
 /* ---------------- report and block (/v1/safety/*) ---------------- */
@@ -1107,7 +1142,10 @@ export interface AdminReportChat {
   later: number;
 }
 
-export interface AdminReports extends Paged<AdminReport> {
+export interface AdminReports {
+  items: AdminReport[];
+  /** how many there are with this status */
+  total: number;
   /** open reports in all, whatever the filter */
   open: number;
 }
@@ -1706,7 +1744,11 @@ export interface BrandViewRadar {
   inquiries30d: number;
   recentEvents?: { id: string; at: string; action: string; company: string; category: string; targetId?: string }[];
   topTargets?: { targetId: string; label: string; clicks: number }[];
+  /** what waits for an answer first; the first page of GET /v1/mediakit/hub/inquiries */
   inquiries: MediaInquiry[];
+  inquiriesPage: PageInfo;
+  /** how many wait for an answer */
+  inquiriesNew: number;
 }
 
 /* ---------------- Thai Creator Finance & Tax Suite ---------------- */
@@ -1740,8 +1782,11 @@ export interface FinanceSummary {
   byMonth: { month: string; gross: number; wht: number; net: number }[];
   byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
   taxInfo: CreatorTaxInfo;
-  /** what Edity owes or has paid this account */
+  /** what Edity owes now and what it paid in `year`, newest first; the first page of GET /v1/hub/finance/payouts?year= */
   payouts: Payout[];
+  payoutsPage: PageInfo;
+  /** what Edity paid into the account in `year`, after tax */
+  fromEdityThb: number;
 }
 
 /* ---------------- B2B Employer Plans, Campaigns & UGC Packs ---------------- */

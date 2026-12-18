@@ -26,6 +26,7 @@ import { employerOf, employerProfile, ensureEmployer } from "../lib/employers";
 import { bad, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { underDailyLimit } from "../lib/limits";
 import { adDays, orderView } from "../lib/orders";
+import { asked, page } from "../lib/page";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "../lib/plans";
 import { payable, unblocked } from "../lib/safety";
 import { hiring, listed, madeFromRemoved, removedPost } from "../lib/takedown";
@@ -314,8 +315,23 @@ export const employer = new Hono<Env>()
   .get("/packs", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`select * from ugc_pack_orders where employer_user_id = ${u.id} order by created_at desc limit 50`;
-      return c.json({ packs: Object.values(UGC_PACKS), orders: fromRows(UGC_PACK_ORDERS, rows).map(plainPack) });
+      const { rows, ...more } = await page(asked(c), {
+        name: "packs",
+        max: 50,
+        select: sql`*`,
+        from: sql`ugc_pack_orders`,
+        // `open=1`: packs with clips left to hire with
+        where: sql`employer_user_id = ${u.id} ${c.req.query("open") === "1" ? sql`and clips_used < clips_total and status = 'active'` : sql``}`,
+        // paid for and still without a brief: the next thing to do
+        order: [
+          { by: sql`(campaign_id is null)`, type: "bool", desc: true },
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+      });
+      const items = fromRows(UGC_PACK_ORDERS, rows).map(plainPack);
+      // `orders`: the name from before there were pages
+      return c.json({ packs: Object.values(UGC_PACKS), items, orders: items, ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -325,14 +341,24 @@ export const employer = new Hono<Env>()
   .get("/campaigns", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`
-        select cp.*,
+      const { rows, ...more } = await page(asked(c), {
+        name: "campaigns",
+        max: 100,
+        select: sql`cp.*,
           (select count(*)::int from campaign_members cm join creators c on c.id = cm.creator_id
            where cm.campaign_id = cp.id and cm.status <> 'declined' and (cm.order_id is not null or ${unblocked(u, sql`c.user_id`)})) as member_count,
-          (select count(*)::int from orders o where o.campaign_id = cp.id and o.status not in ('cancelled', 'refunded')) as hired_count
-        from campaigns cp where cp.employer_user_id = ${u.id}
-        order by (cp.status = 'completed'), cp.created_at desc limit 100`;
-      return c.json({ items: rows.map((r) => ({ ...fromRow(CAMPAIGNS, r), memberCount: Number(r.member_count), hiredCount: Number(r.hired_count) })) });
+          (select count(*)::int from orders o where o.campaign_id = cp.id and o.status not in ('cancelled', 'refunded')) as hired_count`,
+        from: sql`campaigns cp`,
+        // `open=1`: only those that can still take people
+        where: sql`cp.employer_user_id = ${u.id} ${c.req.query("open") === "1" ? sql`and cp.status <> 'completed'` : sql``}`,
+        order: [
+          { by: sql`(cp.status = 'completed')`, type: "bool" },
+          { by: sql`cp.created_at`, type: "time", desc: true },
+          { by: sql`cp.id`, type: "text" },
+        ],
+      });
+      const [n] = await sql`select count(*)::int as running from campaigns where employer_user_id = ${u.id} and status <> 'completed'`;
+      return c.json({ items: rows.map((r) => ({ ...fromRow(CAMPAIGNS, r), memberCount: Number(r.member_count), hiredCount: Number(r.hired_count) })), ...more, running: n.running });
     } catch (e) {
       return toResponse(e);
     }

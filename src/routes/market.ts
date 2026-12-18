@@ -11,7 +11,7 @@
  *            accepts it at /deal/<token> and pays here, for FEES.byocPct
  */
 import { randomBytes } from "node:crypto";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { contains, sql, tx, type Q } from "../db/sql";
 import { byKey, CREATORS, DEAL_INVITES, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES, type CreatorRow, type DealInviteRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
@@ -21,10 +21,11 @@ import { creatorCard, creatorPublic, isBoosted } from "../lib/creators";
 import { employerOf, employerPublic, ensureEmployer } from "../lib/employers";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { underDailyLimit } from "../lib/limits";
-import { act, adDays, canActAs, loadCtx, newOrder, orderBrief, orderListColumns, orderView, partyOf, slipInReview, sweepOrders, systemMessage, withOrder, type ActionBody, type Ctx } from "../lib/orders";
+import { asked, limitOf, newest, page, type Asked, type Key } from "../lib/page";
+import { act, adDays, canActAs, loadCtx, newOrder, ordersOf, orderView, partyOf, slipInReview, sweepOrders, systemMessage, withOrder, type ActionBody, type Ctx } from "../lib/orders";
 import { activeEmployerPlan } from "../lib/plans";
 import { areBlocked, chatClosed, closedChat, unblocked } from "../lib/safety";
-import { hiring, listed, madeFromRemoved, removedPost, removedSource, reviewStands, sourceRemoved, withoutRemoved } from "../lib/takedown";
+import { hiring, listed, madeFromRemoved, messageStands, removedPost, removedSource, reviewStands } from "../lib/takedown";
 import {
   CAMPAIGN_GOALS,
   CONTENT_STYLES,
@@ -41,8 +42,10 @@ import {
   type MarketCategory,
   type OrderAction,
   type OrderParty,
+  type Paged,
   type Platform,
   type Proposal,
+  type Review,
   type Service,
   type ServiceCard,
   type User,
@@ -88,6 +91,35 @@ const dealPublic = ({ creatorId: _c, ...d }: DealInviteRow): DealInvite => ({
   status: d.status === "open" && Date.parse(d.expiresAt) < Date.now() ? "cancelled" : d.status,
 });
 
+/** reviews of a creator that the viewer may read, newest first */
+async function reviewsOf(creatorId: string, u: User | null, ask: Asked = {}): Promise<Paged<Review>> {
+  const { rows, ...more } = await page(ask, {
+    name: "reviews",
+    max: 50,
+    select: sql`r.*`,
+    from: sql`reviews r`,
+    where: sql`r.creator_id = ${creatorId} and ${reviewVisible(u)}`,
+    order: [
+      { by: sql`r.created_at`, type: "time", desc: true },
+      { by: sql`r.id`, type: "text" },
+    ],
+  });
+  return { items: fromRows(REVIEWS, rows), ...more };
+}
+
+/** the average of each side of the work over every review the viewer may read, so it does not depend on how many are on screen. One that was taken down counts for nobody, its writer included */
+async function reviewScores(creatorId: string, u: User | null): Promise<Review["scores"] | null> {
+  const [r] = await sql`
+    select count(*)::int as n,
+           avg((scores->>'response')::float8)::float8 as response, avg((scores->>'service')::float8)::float8 as service,
+           avg((scores->>'skill')::float8)::float8 as skill, avg((scores->>'value')::float8)::float8 as value
+    from reviews r where r.creator_id = ${creatorId} and r.removed_at is null and ${reviewVisible(u)}`;
+  return r.n ? { response: r.response, service: r.service, skill: r.skill, value: r.value } : null;
+}
+
+/** ?messages=40: the order comes with its newest 40 messages instead of all of them */
+const chatLimit = (c: Context) => (c.req.query("messages") ? limitOf(c.req.query("messages"), 100) : undefined);
+
 /** proposal with the public bits of its creator */
 const proposalWithCreator = (p: Proposal, cr: CreatorProfile | undefined): Proposal =>
   cr
@@ -107,32 +139,37 @@ export const market = new Hono<Env>()
       const maxPrice = int(c.req.query("maxPrice"));
       const verified = c.req.query("verified") === "1";
       const sort = c.req.query("sort") || "recommended";
-      const startingPrice = sql`(select min((p->>'price')::int) from jsonb_array_elements(s.packages) p)`;
+      const startingPrice = sql`coalesce((select min((p->>'price')::int) from jsonb_array_elements(s.packages) p), 0)`;
       const followers = sql`coalesce((select max((p->>'followers')::bigint) from jsonb_array_elements(c.platforms) p), 0)`;
-      const order =
-        sort === "rating"
-          ? sql`s.rating desc, s.review_count desc`
-          : sort === "orders"
-            ? sql`s.orders desc`
-            : sort === "price_asc"
-              ? sql`${startingPrice} asc`
-              : sort === "price_desc"
-                ? sql`${startingPrice} desc`
-                : sql`(coalesce(c.boost_until > now(), false)) desc, (s.rating * 20 + log(1 + s.orders) * 8 - c.response_hours) desc`;
-      const rows = await sql`
-        select s.*, to_jsonb(c.*) as creator_row
-        from services s join creators c on c.id = s.creator_id
-        where ${listed()} and c.status = 'published' and ${unblocked(c.get("user"), sql`c.user_id`)}
+      const orders: Record<string, Key[]> = {
+        rating: [
+          { by: sql`s.rating`, type: "number", desc: true },
+          { by: sql`s.review_count`, type: "number", desc: true },
+        ],
+        orders: [{ by: sql`s.orders`, type: "number", desc: true }],
+        price_asc: [{ by: startingPrice, type: "number" }],
+        price_desc: [{ by: startingPrice, type: "number", desc: true }],
+        recommended: [
+          { by: sql`coalesce(c.boost_until > now(), false)`, type: "bool", desc: true },
+          { by: sql`(s.rating * 20 + log(1 + s.orders) * 8 - c.response_hours)::float8`, type: "number", desc: true },
+        ],
+      };
+      const by = Object.hasOwn(orders, sort) ? sort : "recommended";
+      const { rows, ...more } = await page(asked(c), {
+        name: `services.${by}`,
+        max: 300,
+        select: sql`s.*, to_jsonb(c.*) as creator_row`,
+        from: sql`services s join creators c on c.id = s.creator_id`,
+        order: [...orders[by], { by: sql`s.id`, type: "text" }],
+        where: sql`${listed()} and c.status = 'published' and ${unblocked(c.get("user"), sql`c.user_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and (s.category = ${category} or c.categories @> jsonb_build_array(${category}::text))` : sql``}
         ${platform && platform in PLATFORMS ? sql`and s.platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${minF ? sql`and ${followers} >= ${minF}` : sql``}
         ${maxPrice ? sql`and ${startingPrice} <= ${maxPrice}` : sql``}
         ${verified ? sql`and c.verified` : sql``}
-        ${q ? sql`and concat_ws(' ', s.title, s.description, c.name, c.handle) ilike ${contains(q)}` : sql``}
-        order by ${order}, s.id
-        limit 300`;
-      const items = rows.map(card);
-      return c.json({ items, total: items.length });
+        ${q ? sql`and concat_ws(' ', s.title, s.description, c.name, c.handle) ilike ${contains(q)}` : sql``}`,
+      });
+      return c.json({ items: rows.map(card), ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -148,13 +185,14 @@ export const market = new Hono<Env>()
       const mine = !!cr.userId && cr.userId === u?.id;
       // drafts and paused services open only for their owner (a preview)
       if (!mine && (service.status !== "published" || service.removedAt || !canSee(cr, u) || (await areBlocked(sql, u?.id, cr.userId)))) throw notFound("บริการ");
-      const reviews = await sql`select r.* from reviews r where r.creator_id = ${cr.id} and ${reviewVisible(u)} order by r.created_at desc limit 50`;
+      const { items: reviews, ...reviewsPage } = await reviewsOf(cr.id, u);
+      const scores = await reviewScores(cr.id, u);
       const more = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} and s.id <> ${service.id} and ${listed()} order by s.created_at`;
       const similar = await sql`
         ${withCreator(sql)} where s.category = ${service.category} and s.creator_id <> ${cr.id} and ${listed()} and c.status = 'published'
           and ${unblocked(u, sql`c.user_id`)}
         order by s.created_at limit 4`;
-      return c.json({ service, creator: creatorPublic(cr), reviews: fromRows(REVIEWS, reviews), more: more.map(card), similar: similar.map(card), mine });
+      return c.json({ service, creator: creatorPublic(cr), reviews, reviewsPage, reviewScores: scores, more: more.map(card), similar: similar.map(card), mine });
     } catch (e) {
       return toResponse(e);
     }
@@ -175,23 +213,37 @@ export const market = new Hono<Env>()
       const followers = sql`coalesce((select max((p->>'followers')::bigint) from jsonb_array_elements(c.platforms) p), 0)`;
       // a creator's lowest price: what they stated, else the cheapest package they sell
       const price = sql`coalesce(nullif(c.rate_from, 0), (select min((p->>'price')::int) from services s, jsonb_array_elements(s.packages) p where s.creator_id = c.id and ${listed()}), 0)`;
-      const order =
-        sort === "followers"
-          ? sql`${followers} desc`
-          : sort === "rating"
-            ? sql`c.rating desc, c.review_count desc`
-            : sort === "new"
-              ? sql`c.joined_at desc`
-              : sort === "price_asc"
-                ? sql`nullif(${price}, 0) asc nulls last`
-                : // promoted profiles (labelled in the app), open for work, then track record; a new profile still gets a turn
-                  sql`(coalesce(c.boost_until > now(), false)) desc, (case c.availability when 'closed' then 0 else 1 end) desc, (c.rating * 20 + log(1 + c.completed_orders) * 8 + (case when c.completed_orders >= 3 then (c.on_time_pct - 90) * 0.3 else 0 end) + (case when c.verified then 6 else 0 end)) desc, c.joined_at desc`;
-      const rows = await sql`
-        select c.*, ${price} as price_from,
+      const orders: Record<string, Key[]> = {
+        followers: [{ by: followers, type: "number", desc: true }],
+        rating: [
+          { by: sql`c.rating`, type: "number", desc: true },
+          { by: sql`c.review_count`, type: "number", desc: true },
+        ],
+        new: [{ by: sql`c.joined_at`, type: "time", desc: true }],
+        // no price stated comes last
+        price_asc: [{ by: sql`coalesce(nullif(${price}, 0), 2147483647)`, type: "number" }],
+        // promoted profiles (labelled in the app), open for work, then track record; a new profile still gets a turn
+        recommended: [
+          { by: sql`coalesce(c.boost_until > now(), false)`, type: "bool", desc: true },
+          { by: sql`(c.availability <> 'closed')`, type: "bool", desc: true },
+          {
+            by: sql`(c.rating * 20 + log(1 + c.completed_orders) * 8 + (case when c.completed_orders >= 3 then (c.on_time_pct - 90) * 0.3 else 0 end) + (case when c.verified then 6 else 0 end))::float8`,
+            type: "number",
+            desc: true,
+          },
+          { by: sql`c.joined_at`, type: "time", desc: true },
+        ],
+      };
+      const by = Object.hasOwn(orders, sort) ? sort : "recommended";
+      const { rows, ...more } = await page(asked(c), {
+        name: `creators.${by}`,
+        max: 200,
+        select: sql`c.*, ${price} as price_from,
           (select count(*)::int from services s where s.creator_id = c.id and ${listed()}) as service_count,
-          ${u ? sql`exists (select 1 from saved_creators sc where sc.user_id = ${u.id} and sc.creator_id = c.id)` : sql`false`} as saved
-        from creators c
-        where c.status = 'published' and ${unblocked(u, sql`c.user_id`)}
+          ${u ? sql`exists (select 1 from saved_creators sc where sc.user_id = ${u.id} and sc.creator_id = c.id)` : sql`false`} as saved`,
+        from: sql`creators c`,
+        order: [...orders[by], { by: sql`c.id`, type: "text" }],
+        where: sql`c.status = 'published' and ${unblocked(u, sql`c.user_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and c.categories @> jsonb_build_array(${category}::text)` : sql``}
         ${platform && platform in PLATFORMS ? sql`and exists (select 1 from jsonb_array_elements(c.platforms) p where p->>'platform' = ${platform})` : sql``}
         ${style && style in CONTENT_STYLES ? sql`and c.styles @> jsonb_build_array(${style}::text)` : sql``}
@@ -200,14 +252,13 @@ export const market = new Hono<Env>()
         ${maxPrice ? sql`and ${price} between 1 and ${maxPrice}` : sql``}
         ${c.req.query("open") === "1" ? sql`and c.availability <> 'closed'` : sql``}
         ${c.req.query("verified") === "1" ? sql`and c.verified` : sql``}
-        ${q ? sql`and concat_ws(' ', c.name, c.handle, c.tagline, c.bio, c.city) ilike ${contains(q)}` : sql``}
-        order by ${order}, c.id
-        limit 200`;
+        ${q ? sql`and concat_ws(' ', c.name, c.handle, c.tagline, c.bio, c.city) ilike ${contains(q)}` : sql``}`,
+      });
       const items = rows.map((r) => {
         const cr = fromRow(CREATORS, r);
         return creatorCard({ ...cr, rateFrom: Number(r.price_from ?? 0) }, { serviceCount: Number(r.service_count), ...(u ? { saved: !!r.saved } : {}) });
       });
-      return c.json({ items, total: items.length });
+      return c.json({ items, ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -224,17 +275,32 @@ export const market = new Hono<Env>()
       const mine = !!cr.userId && cr.userId === u?.id;
       const [sv] = u && !mine ? await sql`select 1 from saved_creators where user_id = ${u.id} and creator_id = ${cr.id}` : [];
       const services = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} ${mine ? sql`` : sql`and ${listed()}`} order by s.created_at`;
-      const reviews = await sql`select r.* from reviews r where r.creator_id = ${cr.id} and ${reviewVisible(u)} order by r.created_at desc limit 50`;
+      const { items: reviews, ...reviewsPage } = await reviewsOf(cr.id, u);
       const authors = cr.userId ? [cr.id, cr.userId] : [cr.id];
       const templates = await sql`select * from templates where status = 'published' and author_id in ${sql(authors)} order by uses desc`;
       return c.json({
         creator: creatorPublic(cr),
         services: services.map(card),
-        reviews: fromRows(REVIEWS, reviews),
+        reviews,
+        reviewsPage,
         templates: fromRows(TEMPLATES, templates).map(templateOutline),
         mine,
         ...(u && !mine ? { saved: !!sv } : {}),
       });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** every review of a creator, newest first: the profile and their services open with the first page */
+  .get("/creators/:id/reviews", async (c) => {
+    try {
+      const key = c.req.param("id");
+      const u = c.get("user");
+      const [row] = await sql`select * from creators where id = ${key} or handle = ${key} limit 1`;
+      const cr = row ? fromRow(CREATORS, row) : undefined;
+      if (!cr || !canSee(cr, u) || (await areBlocked(sql, u?.id, cr.userId))) throw notFound("ครีเอเตอร์");
+      return c.json(await reviewsOf(cr.id, u, asked(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -265,7 +331,7 @@ export const market = new Hono<Env>()
         editableHandoff: !!b.editableHandoff,
         sparkAdsDays: int(b.sparkAdsDays, 0),
       });
-      return c.json(await orderView({ o, c: cr }, u));
+      return c.json(await orderView({ o, c: cr }, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -275,8 +341,18 @@ export const market = new Hono<Env>()
   .get("/deals", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = u.creatorId ? await sql`select * from deal_invites where creator_id = ${u.creatorId} order by created_at desc limit 50` : [];
-      return c.json({ items: fromRows(DEAL_INVITES, rows).map(dealPublic) });
+      const { rows, ...more } = await page(asked(c), {
+        name: "deals",
+        max: 50,
+        select: sql`*`,
+        from: sql`deal_invites`,
+        where: sql`creator_id = ${u.creatorId ?? ""}`,
+        order: [
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+      });
+      return c.json({ items: fromRows(DEAL_INVITES, rows).map(dealPublic), ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -395,7 +471,7 @@ export const market = new Hono<Env>()
         await save(q, DEAL_INVITES, d);
         return { o, c: cr };
       });
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -403,31 +479,7 @@ export const market = new Hono<Env>()
 
   .get("/orders", async (c) => {
     try {
-      const u = requireUser(c);
-      const mine = (q: Q) => q`
-        select ${q(orderListColumns.map((col) => `o.${col}`))}, (o.editable_project is not null) as has_project,
-          c.user_id as creator_user, coalesce(c.demo, false) as creator_demo, (o.status = 'awaiting_payment' and ${sourceRemoved("o")}) as source_removed,
-          not ${unblocked(u, sql`case when o.buyer_id = ${u.id} then c.user_id else o.buyer_id end`)} as chat_closed
-        from orders o left join creators c on c.id = o.creator_id
-        where o.buyer_id = ${u.id} or c.user_id = ${u.id}
-        order by o.created_at desc
-        limit 200`;
-      let rows = await mine(sql);
-      const due = rows.filter((r) => r.auto_at && new Date(r.auto_at as string).getTime() <= Date.now()).map((r) => String(r.id));
-      if (due.length && (await sweepOrders(due))) rows = await mine(sql);
-      const items = rows.map((r) => {
-        const o = fromRow(ORDERS, r);
-        // a sample creator's side is the buyer's to play, and so is what it wrote
-        const plays = (who: "buyer" | "creator") => (who === "buyer" ? o.buyerId === u.id : r.creator_user ? r.creator_user === u.id : !!r.creator_demo);
-        return {
-          ...orderBrief(o),
-          ...withoutRemoved(o, plays),
-          ...(r.has_project ? { hasProject: true } : {}),
-          ...(r.source_removed ? { sourceRemoved: true } : {}),
-          ...(r.chat_closed ? { messages: [], chatClosed: true } : {}),
-        };
-      });
-      return c.json({ items, total: items.length });
+      return c.json(await ordersOf(requireUser(c), { ...asked(c), side: c.req.query("side"), state: c.req.query("state"), sort: c.req.query("sort"), chats: c.req.query("chats") }));
     } catch (e) {
       return toResponse(e);
     }
@@ -440,7 +492,21 @@ export const market = new Hono<Env>()
       let ctx = await loadCtx(sql, oid);
       if (!ctx || !partyOf(ctx, u)) throw notFound("ออเดอร์");
       if (ctx.o.autoAt && Date.parse(ctx.o.autoAt) <= Date.now() && (await sweepOrders([oid]))) ctx = (await loadCtx(sql, oid))!;
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** the conversation, backwards from the newest message: `nextCursor` leads to older ones */
+  .get("/orders/:id/messages", async (c) => {
+    try {
+      const u = requireUser(c);
+      const ctx = await loadCtx(sql, c.req.param("id"));
+      if (!ctx || !partyOf(ctx, u)) throw notFound("ออเดอร์");
+      if (await chatClosed(sql, ctx)) throw closedChat();
+      const ask = asked(c);
+      return c.json(newest("messages", ctx.o.messages, limitOf(ask.limit, 100), ask.cursor, messageStands((who) => canActAs(ctx, u, who))));
     } catch (e) {
       return toResponse(e);
     }
@@ -457,7 +523,7 @@ export const market = new Hono<Env>()
         if (b.action === "pay" && (await madeFromRemoved(q, ctx.o))) throw removedSource();
         act(ctx, u, b.action, b);
       });
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -480,7 +546,7 @@ export const market = new Hono<Env>()
         const from: OrderParty = b.as === "creator" && canActAs(ctx, u, "creator") ? "creator" : (partyOf(ctx, u) ?? "buyer");
         o.messages.push({ id: id("msg"), at: now(), from, text });
       });
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -515,7 +581,7 @@ export const market = new Hono<Env>()
         },
         { buyerOnly: true },
       );
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -527,16 +593,22 @@ export const market = new Hono<Env>()
       const q = str(c.req.query("q"), 80);
       const category = c.req.query("category") as MarketCategory | undefined;
       const platform = c.req.query("platform") as Platform | undefined;
-      const rows = await sql`
-        select * from jobs j
-        where ${hiring()} and ${unblocked(c.get("user"), sql`owner_id`)}
+      const { rows, ...more } = await page(asked(c), {
+        name: "jobs",
+        max: 300,
+        select: sql`*`,
+        from: sql`jobs j`,
+        order: [
+          { by: sql`coalesce(featured_until > now(), false)`, type: "bool", desc: true },
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+        where: sql`${hiring()} and ${unblocked(c.get("user"), sql`owner_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${platform && platform in PLATFORMS ? sql`and platforms @> jsonb_build_array(${platform}::text)` : sql``}
-        ${q ? sql`and concat_ws(' ', title, body, brand_name) ilike ${contains(q)}` : sql``}
-        order by coalesce(featured_until > now(), false) desc, created_at desc, id
-        limit 300`;
-      const items = fromRows(JOBS, rows).map(jobView);
-      return c.json({ items, total: items.length });
+        ${q ? sql`and concat_ws(' ', title, body, brand_name) ilike ${contains(q)}` : sql``}`,
+      });
+      return c.json({ items: fromRows(JOBS, rows).map(jobView), ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -742,7 +814,7 @@ export const market = new Hono<Env>()
         });
         return { o, c: cr };
       });
-      return c.json(await orderView(ctx, u));
+      return c.json(await orderView(ctx, u, chatLimit(c)));
     } catch (e) {
       return toResponse(e);
     }

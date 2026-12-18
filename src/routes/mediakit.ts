@@ -21,11 +21,12 @@ import { employerOf } from "../lib/employers";
 import { bad, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { underDailyLimit } from "../lib/limits";
 import { isSample } from "../lib/orders";
+import { asked, page, type Asked } from "../lib/page";
 import { withPlan } from "../lib/plans";
 import { areBlocked } from "../lib/safety";
 import { listed } from "../lib/takedown";
 import { addressKey, visitorKey } from "../lib/secret";
-import { MARKET_CATEGORIES, type BrandViewRadar, type MediaInquiry, type MediaKitConfig, type PublicMediaKit, type ServiceCard, type User } from "../shared/api/types";
+import { MARKET_CATEGORIES, type BrandViewRadar, type MediaInquiry, type MediaKitConfig, type Paged, type PublicMediaKit, type ServiceCard, type User } from "../shared/api/types";
 
 const DEFAULT_KIT: MediaKitConfig = { theme: "clean", accent: "#1E7FC2", layout: "grid", headline: "", showRateCard: true, showStats: true, showInquiry: true, featuredIds: [] };
 /** letters a person typed or pasted: @name, Name, name */
@@ -49,23 +50,52 @@ async function note(q: Q, creatorId: string, viewer: User | null, key: string, a
     on conflict do nothing`;
 }
 
+/** messages left on a creator's media kit: unanswered ones first, then the newest */
+async function inquiriesOf(creatorId: string, ask: Asked = {}): Promise<Paged<MediaInquiry>> {
+  const { rows, ...more } = await page(ask, {
+    name: "inquiries",
+    max: 50,
+    select: sql`*`,
+    from: sql`media_inquiries`,
+    where: sql`creator_id = ${creatorId}`,
+    order: [
+      { by: sql`(status = 'new')`, type: "bool", desc: true },
+      { by: sql`created_at`, type: "time", desc: true },
+      { by: sql`id`, type: "text" },
+    ],
+  });
+  return { items: fromRows(MEDIA_INQUIRIES, rows), ...more };
+}
+
 export const mediakit = new Hono<Env>()
+  /** every inquiry; the radar opens with the first page */
+  .get("/hub/inquiries", async (c) => {
+    try {
+      const u = requireUser(c);
+      c.header("cache-control", "no-store");
+      return c.json(await inquiriesOf(u.creatorId ?? "", asked(c)));
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
   .get("/hub/radar", async (c) => {
     try {
       const u = requireUser(c);
       const isPro = u.plan === "pro";
       const cr = u.creatorId ? await byKey(sql, CREATORS, u.creatorId) : undefined;
-      const out: BrandViewRadar = { isPro, views7d: 0, views30d: 0, rateCardClicks30d: 0, clipClicks30d: 0, inquiries30d: 0, inquiries: [] };
+      const out: BrandViewRadar = { isPro, views7d: 0, views30d: 0, rateCardClicks30d: 0, clipClicks30d: 0, inquiries30d: 0, inquiriesNew: 0, inquiries: [], inquiriesPage: { nextCursor: null, total: 0 } };
       if (!cr) return c.json(out);
       const [n] = await sql`
         select count(*) filter (where action = 'view' and created_at >= now() - interval '7 days')::int as v7,
                count(*) filter (where action = 'view')::int as v30,
                count(*) filter (where action = 'ratecard')::int as rates,
                count(*) filter (where action = 'clip')::int as clips,
-               count(*) filter (where action = 'inquiry')::int as asks
+               count(*) filter (where action = 'inquiry')::int as asks,
+               (select count(*)::int from media_inquiries where creator_id = ${cr.id} and status = 'new') as fresh
         from profile_views where creator_id = ${cr.id} and created_at >= now() - interval '30 days'`;
-      Object.assign(out, { views7d: n.v7, views30d: n.v30, rateCardClicks30d: n.rates, clipClicks30d: n.clips, inquiries30d: n.asks });
-      out.inquiries = fromRows(MEDIA_INQUIRIES, await sql`select * from media_inquiries where creator_id = ${cr.id} order by (status = 'new') desc, created_at desc limit 50`);
+      Object.assign(out, { inquiriesNew: n.fresh, views7d: n.v7, views30d: n.v30, rateCardClicks30d: n.rates, clipClicks30d: n.clips, inquiries30d: n.asks });
+      const { items: inquiries, ...inquiriesPage } = await inquiriesOf(cr.id);
+      Object.assign(out, { inquiries, inquiriesPage });
       if (isPro) {
         const events = await sql`
           select id, created_at, action, viewer_company, viewer_category, target_id from profile_views

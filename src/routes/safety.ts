@@ -129,7 +129,7 @@ export const safety = new Hono<Env>()
       const me = requireUser(c);
       c.header("cache-control", "no-store");
       const items = await blockedBy(sql, me.id);
-      return c.json({ items, total: items.length });
+      return c.json({ items, nextCursor: null, total: items.length });
     } catch (e) {
       return toResponse(e);
     }

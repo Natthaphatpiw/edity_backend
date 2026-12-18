@@ -22,6 +22,7 @@ import { briefText } from "../lib/campaigns";
 import { createCreatorFor, freeHandle, missingFor } from "../lib/creators";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { creatorNet } from "../lib/orders";
+import { asked, page, type Asked } from "../lib/page";
 import { grantPlanCredits, planOf, planState, SELF_SERVE, switchPlan, withPlan } from "../lib/plans";
 import { areBlocked, unblocked } from "../lib/safety";
 import { hiring, madeFromRemoved, postRemoved, removedService } from "../lib/takedown";
@@ -44,6 +45,8 @@ import {
   type FinanceSummary,
   type HubOverview,
   type HubProfile,
+  type Paged,
+  type Payout,
   type PlannerData,
   type PlannerItem,
   type PlannerOrder,
@@ -255,6 +258,25 @@ const gb = (bytes: number) => `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
 
 /** what the account keeps beside its clips */
 const TAX_FIELDS = { fullName: 120, taxId: 20, address: 300, promptPayId: 30, bankName: 60, bankAccount: 40 } as const;
+
+/** transferred in that year, Thai time */
+const paidIn = (year: number) => sql`extract(year from paid_at at time zone 'Asia/Bangkok') = ${year}`;
+
+/** what Edity owes or has paid this person, newest first */
+async function payoutsOf(userId: string, year: number | undefined, ask: Asked = {}): Promise<Paged<Payout>> {
+  const { rows, ...more } = await page(ask, {
+    name: "payouts",
+    max: 100,
+    select: sql`*`,
+    from: sql`payouts`,
+    where: sql`user_id = ${userId} ${year ? sql`and (status = 'pending' or (status = 'paid' and ${paidIn(year)}))` : sql``}`,
+    order: [
+      { by: sql`created_at`, type: "time", desc: true },
+      { by: sql`id`, type: "text" },
+    ],
+  });
+  return { items: fromRows(PAYOUTS, rows).map(({ userId: _u, ...p }) => p), ...more };
+}
 
 export const hub = new Hono<Env>()
   /* ---- overview ---- */
@@ -514,8 +536,22 @@ export const hub = new Hono<Env>()
   .get("/videos", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`select ${videoList(sql)} from creator_videos where user_id = ${u.id} order by created_at desc, id limit ${MAX_VIDEOS}`;
-      return c.json({ items: rows.map((r) => ({ ...videoOut(fromRow(VIDEOS, r)), ...(r.has_project ? { hasProject: true } : {}) })) });
+      const family = str(c.req.query("family"), 60);
+      const { rows, ...more } = await page(asked(c), {
+        name: "videos",
+        max: MAX_VIDEOS,
+        select: videoList(sql),
+        from: sql`creator_videos`,
+        // `project=1`: only clips that still have the project they were made from
+        // `family=<id>`: that clip and the versions made from it
+        where: sql`user_id = ${u.id} ${c.req.query("project") === "1" ? sql`and project_json is not null` : sql``}
+          ${family ? sql`and (id = ${family} or parent_video_id = ${family})` : sql``}`,
+        order: [
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+      });
+      return c.json({ items: rows.map((r) => ({ ...videoOut(fromRow(VIDEOS, r)), ...(r.has_project ? { hasProject: true } : {}) })), ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -797,7 +833,8 @@ export const hub = new Hono<Env>()
         .map((it) => ({ it, days: Math.floor((Date.now() - Date.parse(it.postedAt ?? (it.date ? `${it.date}T00:00:00+07:00` : it.updatedAt))) / DAY) }));
       const [cr] = u.creatorId ? await sql`select tax_info from creators where id = ${u.creatorId}` : [];
       const tax = (cr?.tax_info ?? {}) as Partial<CreatorTaxInfo>;
-      const payouts = fromRows(PAYOUTS, await sql`select * from payouts where user_id = ${u.id} order by created_at desc limit 100`).map(({ userId: _u, ...p }) => p);
+      const { items: payouts, ...payoutsPage } = await payoutsOf(u.id, year);
+      const [edity] = await sql`select coalesce(sum(net_thb - wht_thb), 0)::int as thb from payouts where user_id = ${u.id} and status = 'paid' and ${paidIn(year)}`;
 
       const out: FinanceSummary = {
         year,
@@ -820,9 +857,22 @@ export const hub = new Hono<Env>()
           : [],
         taxInfo: { fullName: tax.fullName ?? "", taxId: tax.taxId ?? "", address: tax.address ?? "", promptPayId: tax.promptPayId ?? "", bankName: tax.bankName ?? "", bankAccount: tax.bankAccount ?? "" },
         payouts,
+        payoutsPage,
+        fromEdityThb: edity.thb,
       };
       c.header("cache-control", "no-store");
       return c.json(out);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** every payout, newest first: the summary opens with the first page */
+  .get("/finance/payouts", async (c) => {
+    try {
+      c.header("cache-control", "no-store");
+      const year = int(c.req.query("year"), 0);
+      return c.json(await payoutsOf(requireUser(c).id, year ? clamp(year, 2020, 2100) : undefined, asked(c)));
     } catch (e) {
       return toResponse(e);
     }
@@ -850,13 +900,25 @@ export const hub = new Hono<Env>()
   .get("/invites", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = u.creatorId
-        ? await sql`
-            select m.*, to_jsonb(cp.*) as campaign_row from campaign_members m join campaigns cp on cp.id = m.campaign_id
-            where m.creator_id = ${u.creatorId} and (cp.status <> 'completed' or m.order_id is not null)
-              and (m.order_id is not null or (not ${postRemoved()} and ${unblocked(u, sql`cp.employer_user_id`)}))
-            order by (m.status = 'invited') desc, m.updated_at desc limit 100`
-        : [];
+      const from = sql`campaign_members m join campaigns cp on cp.id = m.campaign_id`;
+      // `unhired=1`: without the ones that became an order, which are in the list of orders
+      const where = sql`m.creator_id = ${u.creatorId ?? ""} and ${c.req.query("unhired") === "1" ? sql`cp.status <> 'completed' and m.order_id is null` : sql`(cp.status <> 'completed' or m.order_id is not null)`}
+        and (m.order_id is not null or (not ${postRemoved()} and ${unblocked(u, sql`cp.employer_user_id`)}))`;
+      const [{ rows, ...more }, [n]] = await Promise.all([
+        page(asked(c), {
+          name: "invites",
+          max: 100,
+          select: sql`m.*, to_jsonb(cp.*) as campaign_row`,
+          from,
+          where,
+          order: [
+            { by: sql`(m.status = 'invited')`, type: "bool", desc: true },
+            { by: sql`m.updated_at`, type: "time", desc: true },
+            { by: sql`m.id`, type: "text" },
+          ],
+        }),
+        sql`select count(*)::int as waiting from ${from} where ${where} and m.status = 'invited'`,
+      ]);
       const items: CampaignInvite[] = rows.map((r) => {
         const m = fromRow(CAMPAIGN_MEMBERS, r);
         const { employerUserId: _e, brief, creatorsWanted: _n, status: _s, jobId: _j, packOrderId, createdAt: _c, ...campaign } = fromRow(CAMPAIGNS, r.campaign_row as Record<string, unknown>);
@@ -871,7 +933,7 @@ export const hub = new Hono<Env>()
           campaign: { ...campaign, brief, details: briefText(brief, 2000) },
         };
       });
-      return c.json({ items });
+      return c.json({ items, ...more, waiting: n.waiting });
     } catch (e) {
       return toResponse(e);
     }

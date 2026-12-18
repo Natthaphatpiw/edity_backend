@@ -18,15 +18,16 @@
  */
 import { blobPath, blobPathname, viewableUrl } from "./blob";
 import { sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, insert, ORDERS, save, USERS, type CreatorRow } from "../db/tables";
+import { byKey, CREATORS, fromRow, insert, ORDERS, save, USERS, type CreatorRow } from "../db/tables";
 import { creatorPublic } from "./creators";
 import { employerOf } from "./employers";
 import { bad, forbidden, HttpError, id, int, notFound, now, str } from "./http";
+import { newest, page, type Asked, type Key } from "./page";
 import { activeEmployerPlan, withPlan } from "./plans";
 import { paymentConfig } from "./promptpay";
-import { areBlocked, blockBetween } from "./safety";
-import { madeFromRemoved, removedPost, withoutRemoved } from "./takedown";
-import { AD_RIGHTS_DAYS, FEES, orderNet, orderTotal, type CreatorContact, type CreatorProfile, type Order, type OrderAction, type OrderParty, type OrderStatus, type User } from "../shared/api/types";
+import { areBlocked, blockBetween, unblocked } from "./safety";
+import { madeFromRemoved, messageStands, removedPost, sourceRemoved, withoutRemoved } from "./takedown";
+import { AD_RIGHTS_DAYS, FEES, orderNet, orderTotal, type CreatorContact, type CreatorProfile, type Order, type OrderAction, type OrderMessage, type OrderParty, type OrderStatus, type OrdersPage, type PageInfo, type User } from "../shared/api/types";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -191,7 +192,101 @@ export function orderBrief(o: Order): Order {
 }
 
 /** every column of an order except the project file, for lists */
-export const orderListColumns = ORDERS.cols.map(([, col]) => col).filter((col) => col !== "editable_project");
+const orderListColumns = ORDERS.cols.map(([, col]) => col).filter((col) => col !== "editable_project");
+
+/* whose move it is, in SQL. The screens say the same in words: `nextOf` on the web, `employerNext` and
+   `creatorNext` in the apps. A change there has to come here too, or the counts stop matching the rows */
+const overSql = sql`o.status in ('completed', 'cancelled', 'refunded')`;
+/** an order that a block or a takedown stopped before payment waits for nobody (`isStuck` on the web, `stuck` in the apps) */
+const buyerMoves = (u: User) => sql`((o.status = 'awaiting_payment' and ${unblocked(u, sql`c.user_id`)} and not ${sourceRemoved("o")})
+  or o.status in ('draft_submitted', 'posted')
+  or (o.status in ('in_progress', 'revision_requested') and o.sends_product and o.product_received_at is null and o.tracking_no = ''))`;
+const adCodeMissing = sql`(o.spark_ads_days > 0 and o.needs_post and o.spark_code = '')`;
+const creatorMoves = sql`(case o.status
+  when 'in_progress' then (o.terms_text <> '' and o.creator_agreed_at is null) or not o.sends_product or o.product_received_at is not null or o.tracking_no <> ''
+  when 'revision_requested' then true
+  when 'draft_approved' then true
+  when 'posted' then ${adCodeMissing}
+  when 'completed' then ${adCodeMissing} or (o.editable_handoff and o.editable_project is null)
+  else false end)`;
+
+/** messages that come along with an order in a list: enough for the last line and the unread count */
+const LIST_MESSAGES = 30;
+
+/** one page of the orders a person buys or works on: what the parameters mean is at `OrdersPage` in the API types */
+export async function ordersOf(u: User, ask: Asked & { side?: string; state?: string; sort?: string; chats?: string }): Promise<OrdersPage> {
+  const buying = sql`o.buyer_id = ${u.id}`;
+  const selling = sql`(c.user_id = ${u.id} and o.buyer_id <> ${u.id})`;
+  const from = sql`orders o left join creators c on c.id = o.creator_id`;
+  const closed = sql`(not ${unblocked(u, sql`case when o.buyer_id = ${u.id} then c.user_id else o.buyer_id end`)})`;
+  // `chats=1`: a closed chat is no conversation, but paid work in it goes on and must not be missed
+  const chats = ask.chats === "1";
+  const mine = sql`((o.buyer_id = ${u.id} or c.user_id = ${u.id}) ${chats ? sql`and not (${closed} and (o.status = 'awaiting_payment' or ${overSql}))` : sql``})`;
+  const waiting = sql`(case when ${buying} then ${buyerMoves(u)} else ${creatorMoves} end)`;
+  const done = sql`(${overSql} and not ${waiting})`;
+
+  // the 72 hours of some may have run out since anyone looked: their next step comes first, then the list
+  const due = await sql`select o.id from ${from} where ${mine} and o.auto_at <= now() order by o.auto_at limit 200`;
+  if (due.length) await sweepOrders(due.map((r) => String(r.id)));
+
+  const side = ask.side === "buyer" ? buying : ask.side === "creator" ? selling : sql`true`;
+  const states: Record<string, typeof side> = {
+    waiting,
+    moving: sql`(not ${waiting} and not ${overSql})`,
+    done,
+    open: sql`not ${overSql}`,
+    drafting: sql`o.status in ('in_progress', 'revision_requested')`,
+    finished: sql`o.status in ('completed', 'refunded')`,
+  };
+  const state = ask.state && Object.hasOwn(states, ask.state) ? states[ask.state] : sql`true`;
+  const newestFirst: Key = { by: sql`o.created_at`, type: "time", desc: true };
+  const sorts: Record<string, Key[]> = {
+    created: [newestFirst],
+    turn: [{ by: sql`(case when ${waiting} then 0 when ${overSql} then 2 else 1 end)`, type: "number" }, newestFirst],
+    activity: [
+      { by: done, type: "bool" },
+      { by: sql`greatest(o.created_at, (o.events->-1->>'at')::timestamptz, (o.messages->-1->>'at')::timestamptz)`, type: "time", desc: true },
+    ],
+  };
+  const sort = ask.sort && Object.hasOwn(sorts, ask.sort) ? ask.sort : "created";
+
+  const [{ rows, ...more }, [n]] = await Promise.all([
+    page(ask, {
+      name: `orders.${sort}${chats ? ".chats" : ""}`,
+      max: 200,
+      select: sql`${sql(orderListColumns.map((col) => `o.${col}`))}, (o.editable_project is not null) as has_project,
+        c.user_id as creator_user, coalesce(c.demo, false) as creator_demo,
+        (o.status = 'awaiting_payment' and ${sourceRemoved("o")}) as source_removed, ${closed} as chat_closed`,
+      from,
+      where: sql`${mine} and ${side} and ${state}`,
+      // closed chats last, in one piece while the list grows
+      order: [...(chats ? [{ by: closed, type: "bool" } satisfies Key] : []), ...sorts[sort], { by: sql`o.id`, type: "text" }],
+    }),
+    sql`
+      select count(*) filter (where ${side} and ${waiting})::int as waiting,
+             count(*) filter (where ${side} and not ${waiting} and not ${overSql})::int as moving,
+             count(*) filter (where ${side} and ${done})::int as done,
+             count(*) filter (where ${buying})::int as buying,
+             count(*) filter (where ${selling})::int as selling
+      from ${from} where ${mine}`,
+  ]);
+  const items = rows.map((r) => {
+    const o = fromRow(ORDERS, r);
+    // a sample creator's side is the buyer's to play, and so is what it wrote
+    const wrote = (who: "buyer" | "creator") => (who === "buyer" ? o.buyerId === u.id : r.creator_user ? r.creator_user === u.id : !!r.creator_demo);
+    const { messages, review } = withoutRemoved(o, wrote);
+    return {
+      ...orderBrief(o),
+      review,
+      // a closed chat stays empty, whatever was asked for
+      messages: r.chat_closed ? [] : ask.limit ? messages.slice(-LIST_MESSAGES) : messages,
+      ...(r.has_project ? { hasProject: true } : {}),
+      ...(r.source_removed ? { sourceRemoved: true } : {}),
+      ...(r.chat_closed ? { chatClosed: true } : {}),
+    };
+  });
+  return { items, ...more, counts: { waiting: n.waiting, moving: n.moving, done: n.done, buying: n.buying, selling: n.selling } };
+}
 
 /** the brief behind an order: the job post or campaign it came from */
 async function briefOf(o: Order) {
@@ -210,11 +305,16 @@ function signedProject(project: Record<string, unknown>, folder: string) {
   return { ...project, assets: assets.map((a) => (typeof a.url === "string" ? { ...a, url: viewableUrl(a.url, folder) } : a)) };
 }
 
-export async function orderView(ctx: Ctx, u: User) {
+/** `chat` = how many of the newest messages come along; without it all of them, as before there were pages */
+export async function orderView(ctx: Ctx, u: User, chat?: number) {
   const { o, c } = ctx;
   const party = partyOf(ctx, u);
   // an admin who settles a dispute is no party, and sees the chat as it is
   const block = await blockBetween(sql, party ? u.id : undefined, party === "buyer" ? c?.userId : o.buyerId);
+  const wrote = (who: "buyer" | "creator") => !party || canActAs(ctx, u, who);
+  const { review } = withoutRemoved(o, wrote);
+  // a closed chat has no page at all, so there is no cursor into it either
+  const { items: messages, ...messagesPage }: { items: OrderMessage[] } & PageInfo = newest("messages", block.closed ? [] : o.messages, chat ?? Infinity, undefined, messageStands(wrote));
   // what the creator chose to share with paying buyers (Creator Hub → profile)
   let reach: Partial<CreatorContact> = {};
   if (o.contactUnlocked && c && party === "buyer" && !block.closed) {
@@ -227,7 +327,17 @@ export async function orderView(ctx: Ctx, u: User) {
   const projectOpen = !!o.editableProject && (canActAs(ctx, u, "creator") || isApproved(o));
   const stopped = o.status === "awaiting_payment" && (await madeFromRemoved(sql, o));
   return {
-    order: { ...orderBrief(o), ...withoutRemoved(o, (who) => !party || canActAs(ctx, u, who)), ...(stopped ? { sourceRemoved: true } : {}), ...(block.closed ? { messages: [], chatClosed: true, ...(block.mine ? { blockId: block.mine } : {}) } : {}), deliveries, ...(projectOpen ? { editableProject: signedProject(o.editableProject!, folder) } : {}) },
+    order: {
+      ...orderBrief(o),
+      review,
+      messages,
+      ...(stopped ? { sourceRemoved: true } : {}),
+      ...(block.closed ? { chatClosed: true, ...(block.mine ? { blockId: block.mine } : {}) } : {}),
+      deliveries,
+      ...(projectOpen ? { editableProject: signedProject(o.editableProject!, folder) } : {}),
+    },
+    /** GET /v1/market/orders/:id/messages?cursor= goes on from here, towards older ones */
+    messagesPage,
     party,
     actingAsDemoCreator: isSample(c) && o.buyerId === u.id,
     /** "pay" is a button (a rehearsal); otherwise checkout takes real money */

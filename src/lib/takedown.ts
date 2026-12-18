@@ -14,7 +14,7 @@
 import { sql, type Q } from "../db/sql";
 import { byKey, CREATORS, ORDERS, REVIEWS, save } from "../db/tables";
 import { HttpError, now } from "./http";
-import type { Order, RemovableTarget, User } from "../shared/api/types";
+import type { Order, OrderMessage, RemovableTarget, User } from "../shared/api/types";
 
 type Fragment = ReturnType<typeof sql>;
 
@@ -43,10 +43,13 @@ export async function madeFromRemoved(q: Q, o: { serviceId?: string; jobId?: str
   return !!r?.removed;
 }
 
+/** a message the reader gets: one an admin took down is left only to whoever wrote it */
+export const messageStands = (wrote: (who: "buyer" | "creator") => boolean) => (m: OrderMessage) => !m.removedAt || (m.from !== "system" && wrote(m.from));
+
 /** the chat and review of an order as one side gets them: what an admin took down is left only to whoever wrote it */
 export function withoutRemoved(o: Order, wrote: (who: "buyer" | "creator") => boolean): Pick<Order, "messages" | "review"> {
   return {
-    messages: o.messages.filter((m) => !m.removedAt || (m.from !== "system" && wrote(m.from))),
+    messages: o.messages.filter(messageStands(wrote)),
     review: o.review?.removedAt && !wrote("buyer") ? undefined : o.review,
   };
 }

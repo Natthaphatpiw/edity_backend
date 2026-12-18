@@ -9,6 +9,7 @@ import { byKey, fromRow, fromRows, insert, save, TEMPLATES, USERS } from "../db/
 import { blobPath, blobPathname, blobReady, deleteBlob, putDataUrl } from "../lib/blob";
 import { requireUser, type Env } from "../lib/auth";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { asked, page, type Key } from "../lib/page";
 import { withPlan } from "../lib/plans";
 import { templateOutline } from "../lib/template-view";
 import type { Template, TemplateSort } from "../shared/api/types";
@@ -56,6 +57,12 @@ async function viewer(q: Q, userId?: string) {
   };
 }
 
+/** ?usable=1, for an app that may not sell: the templates this person can use as they are (the rule of `viewer`) */
+function usable(userId?: string, pro?: boolean) {
+  if (!userId) return sql`price = 0`;
+  return pro ? sql`true` : sql`(price = 0 or author_id = ${userId} or exists (select 1 from template_purchases p where p.user_id = ${userId} and p.template_id = templates.id))`;
+}
+
 async function owns(q: Q, t: Template, userId?: string) {
   if (!userId) return false;
   if (t.price === 0 || t.author.id === userId) return true;
@@ -75,26 +82,36 @@ export const templates = new Hono<Env>()
       const q = str(c.req.query("q"), 80);
       const category = c.req.query("category") as TemplateCategory | undefined;
       const sort = (c.req.query("sort") as TemplateSort) || "recommended";
-      const rows = await sql`
-        select * from templates
-        where status = 'published'
+      const recent: Key = { by: sql`created_at`, type: "time", desc: true };
+      const used: Key = { by: sql`uses`, type: "number", desc: true };
+      const filmed: Key = { by: sql`(coalesce(preview_video, '') <> '')`, type: "bool", desc: true };
+      const by = sort === "new" || sort === "recommended" ? sort : "popular";
+      const noBuying = c.req.query("usable") === "1";
+      const pro = noBuying && uid ? withPlan(await byKey(sql, USERS, uid))?.plan === "pro" : false;
+      const { rows, ...more } = await page(asked(c), {
+        name: `templates.${by}`,
+        max: 500,
+        select: sql`*`,
+        from: sql`templates`,
+        order: [
+          ...{
+            new: [recent],
+            // Edity's own templates lead; within each group the ones with a preview video come first,
+            // then the most used, then the newest, so a template shown on real footage leads one
+            // that only has a cover
+            recommended: [{ by: sql`(source = 'edity')`, type: "bool", desc: true } satisfies Key, filmed, used, recent],
+            popular: [used, filmed, recent],
+          }[by],
+          { by: sql`id`, type: "text" },
+        ],
+        where: sql`status = 'published'
         ${category && category in TEMPLATE_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${q ? sql`and concat_ws(' ', title, description, tags::text, author_name) ilike ${contains(q)}` : sql``}
         ${sort === "free" ? sql`and price = 0` : sort === "paid" ? sql`and price > 0` : sql``}
-        order by ${
-          sort === "new"
-            ? sql`created_at desc`
-            : sort === "recommended"
-              ? // Edity's own templates lead; within each group the ones with a preview video come first,
-                // then the most used, then the newest, so a template shown on real footage leads one
-                // that only has a cover
-                sql`(source = 'edity') desc, (coalesce(preview_video, '') <> '') desc, uses desc, created_at desc`
-              : sql`uses desc, (coalesce(preview_video, '') <> '') desc, created_at desc`
-        }, id
-        limit 500`;
+        ${noBuying ? sql`and ${usable(uid, pro)}` : sql``}`,
+      });
       const view = await viewer(sql, uid);
-      const items = fromRows(TEMPLATES, rows).map(view);
-      return c.json({ items, total: items.length });
+      return c.json({ items: fromRows(TEMPLATES, rows).map(view), ...more });
     } catch (e) {
       return toResponse(e);
     }

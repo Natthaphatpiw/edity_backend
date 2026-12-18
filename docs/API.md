@@ -8,6 +8,8 @@ Base URL: `http://localhost:8787` in development.
 
 **Credits.** A successful AI call is priced from the tokens it used and taken from `users.credits` (`src/lib/credits.ts`, prices in `src/lib/pricing.ts`, reasoning in `docs/CREDITS.md`). Failed calls cost nothing. An account with `status = 'trial'` is never charged; `status = 'suspended'` cannot use the AI. With no credits left a route answers 402 `code: "credits"`, except that an edit already under way may finish (see `CREDITS_OVERDRAFT`). The web app sends `X-Edity-Run: <id>` on every call of one edit, so they are one line in the history.
 
+**Lists.** Every list that can grow answers `{ items, nextCursor, total }` and takes `?limit=` and `?cursor=<nextCursor>` (`src/lib/page.ts`). `total` is how many rows match, not how many were sent; `nextCursor` is null on the last page. Without `limit` a list sends as many rows as it did before there were pages: 300 jobs, services and videos, 200 creators, orders and review links, 100 campaigns, invitations, payouts and style packs, 50 reviews, deal links, inquiries and packs, 500 templates, 400 sounds, 40 credit lines. A cursor of another list or sort order is a 400 with `code: "cursor"`. Details: `docs/MOBILE_API.md` 1.6.
+
 ## Health
 
 | Method | Path | Notes |
@@ -53,7 +55,7 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | GET 🔒 | `/v1/auth/me` | → `{ user, creator?, welcomeCredits? }`. `user` has `status` (`standard` \| `trial` \| `suspended`), `credits`, and `plan` (`free` \| `pro`, with `planUntil`). A paid plan's monthly credits are added here when they fall due. The first call after the email is verified grants the sign-up credits and returns `welcomeCredits` that one time. A creator gets a profile on first call |
 | PATCH 🔒 | `/v1/auth/me` | `{ name?, role?, creator?: { bio, city, categories, platforms } }` → `{ user, creator? }`. The web app now sends only `name`; the creator profile is edited through `/v1/hub/profile` |
 | GET 🔒 | `/v1/credits` | `?run=<id>` optional → `{ credits, status, free, typical, runSpent? }`. `runSpent` is what that edit has used; on a trial account it is what the edit would have cost |
-| GET 🔒 | `/v1/credits/history` | → `{ entries: [{ id, at, what, credits, free, note? }] }`, newest first, one entry per edit. `what` is `clip`, `template`, `revise`, `image`, `style`, `match`, `grant` or `other` |
+| GET 🔒 | `/v1/credits/history` | → `{ items: [{ id, at, what, credits, free, note? }], nextCursor, total }`, newest first, one entry per edit (`entries` holds the same rows, for apps from before pages). `what` is `clip`, `template`, `revise`, `image`, `style`, `match`, `grant` or `other` |
 
 | GET 🔒 | `/v1/me/waiting` | → `{ hub, employer, employerOrders, employerOffers, invites, inquiries }`: what needs an answer from this person, in one call. `employer` is the two after it together |
 | POST 🔒 | `/v1/me/delete` | `{ confirm: "DELETE" }` → `{ ok }`. Deletes the account for good (`src/lib/delete-account.ts`). 400 with code `orders` while an order is open on either side, `money` while a payout, a slip check or a refund is pending. The `users` and `creators` rows stay, emptied, because orders, reviews and payments hang on them; the address can sign up again, without a second welcome bonus, invite bonus or early free preview |
@@ -117,18 +119,20 @@ the list, and `npm run db:sounds` (see `scripts/sounds.ts`) stores the files and
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/meta` | Categories, platforms, fees |
-| GET | `/services?q&category&platform&minFollowers&maxPrice&verified=1&sort=recommended\|rating\|orders\|price_asc\|price_desc` | `ServiceCard[]`: published services of published profiles |
-| GET | `/services/:id` | `{ service, creator, reviews, more, similar, mine }`; a draft or paused service is returned to its owner only |
+| GET | `/services?q&category&platform&minFollowers&maxPrice&verified=1&sort=recommended\|rating\|orders\|price_asc\|price_desc` | `Paged<ServiceCard>`: published services of published profiles |
+| GET | `/services/:id` | `{ service, creator, reviews, reviewsPage, more, similar, mine }`; a draft or paused service is returned to its owner only |
 | GET | `/creators?q&category&platform&style&deal&minFollowers&maxPrice&open=1&verified=1&sort=recommended\|followers\|rating\|new\|price_asc` | `{ items: CreatorCard[], total }`, published profiles only. `saved` is set on each card when signed in; `rateFrom` falls back to the cheapest package |
-| GET | `/creators/:idOrHandle` | `{ creator, services, reviews, templates, mine, saved? }`. A draft profile is returned to its owner only. Contact details are never part of `creator` |
+| GET | `/creators/:idOrHandle` | `{ creator, services, reviews, reviewsPage, templates, mine, saved? }`. A draft profile is returned to its owner only. Contact details are never part of `creator` |
+| GET | `/creators/:idOrHandle/reviews` | `Paged<Review>`, newest first; goes on from `reviewsPage.nextCursor` |
 | POST 🔒 | `/orders` | `{ serviceId, tier, note?, editableHandoff? }`; the order starts at `awaiting_payment` |
 | GET 🔒 | `/deals` | The creator's own deal links (a client they brought) |
 | POST 🔒 | `/deals` | Makes one: title, price, days, deliverables, rights. The client opens `/deal/<token>` |
 | POST 🔒 | `/deals/:id/cancel` | |
 | GET | `/deals/:token` | What the client reads before saying yes; no account ids |
 | POST 🔒 | `/deals/:token/accept` | The client agrees → an order with `isByoc`: 0% from the buyer, 2% from the creator |
-| GET 🔒 | `/orders` | Orders where you are the buyer or the creator |
-| GET 🔒 | `/orders/:id` | `{ order, party, actingAsDemoCreator, creator, contact? }`. Once the order is paid, the buyer's `contact` also carries the creator's `line`, `phone` and `email` from Creator Hub |
+| GET 🔒 | `/orders?side=buyer\|creator&state=waiting\|moving\|done\|open\|finished\|drafting&sort=turn\|activity` | `OrdersPage`: orders where you are the buyer or the creator, with `counts` over all of them. `waiting` means the next step is yours (`buyerMoves`, `creatorMoves` in `src/lib/orders.ts`) |
+| GET 🔒 | `/orders/:id/messages` | `Paged<OrderMessage>`, backwards from the newest; the messages of a page come oldest first |
+| GET 🔒 | `/orders/:id?messages=40` | `{ order, messagesPage, party, actingAsDemoCreator, creator, contact? }`. Once the order is paid, the buyer's `contact` also carries the creator's `line`, `phone` and `email` from Creator Hub |
 | POST 🔒 | `/orders/:id/actions` | `{ action, note?, link? }`, where `action` is one of `pay` (sample creators and test mode only; real orders are paid through `/v1/payments`), `accept_terms`, `set_tracking` (`trackingNo`, `carrier`), `confirm_received`, `submit_draft`, `request_revision`, `approve_draft`, `submit_post`, `confirm_post`, `submit_spark_code` (`sparkCode`), `handoff_project` (`editableProject`), `cancel`, `dispute` |
 | POST 🔒 | `/orders/:id/messages` | `{ text, as?: "creator" }` |
 | POST 🔒 | `/orders/:id/review` | `{ scores: {response, service, skill, value}, text }`; buyer only, after completion |
@@ -156,7 +160,7 @@ side it started on.
 | POST | `/services` | Service fields + `publish?` → `{ service }`. Up to 12; title ≥ 8 characters, description ≥ 30, 1–3 packages (price 100–1,000,000, 1–90 days, 0–10 revisions, at least one deliverable). Published only when the profile is published |
 | PUT | `/services/:id` | Fields to change, `publish: true` (400, code `profile`, when the profile is a draft) or `status: "paused" \| "draft"` |
 | DELETE | `/services/:id` | Refused when the service has orders: pause it instead |
-| GET | `/videos` | `{ items: CreatorVideo[] }` |
+| GET | `/videos?project=1&family=` | `Paged<CreatorVideo>`; `project=1`: only clips that still have their project |
 | POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity", projectJson?, aspectRatio?, parentVideoId?, variantLabel? }` → `{ video, projectSaved? }`. `projectSaved: false` = the clip is in, its project was too large to keep (over 1,000,000 characters). After uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
 | PATCH | `/videos/:id` | `{ title }` |
 | GET | `/videos/:id` | One clip |
@@ -168,8 +172,9 @@ side it started on.
 | PATCH | `/planner/items/:id` | Only the keys sent change; `null` clears `date`, `time`, `dealType`, `draftUrl`, `postUrl` or `views` → `{ item }`. Clearing the date clears the time, and an item of kind `content` holds no amount (money is tracked on `job` and `income` items) |
 | DELETE | `/planner/items/:id` | |
 | GET | `/finance/summary?year=` | Income of the year: gross, withheld tax, net, what is unpaid and what is late, by brand, with the tax papers. Orders on Edity and jobs on the planner together |
+| GET | `/finance/payouts?year=` | `Paged<Payout>`, newest first |
 | PUT | `/finance/tax-info` | Name, tax id, address and receiving account → kept on the owner's account, read by an admin when a payout is made |
-| GET | `/invites` | `{ items: CampaignInvite[] }`: campaigns that want this creator, with the whole brief |
+| GET | `/invites?unhired=1` | `Paged<CampaignInvite> & { waiting }`: campaigns that want this creator, with the whole brief |
 | POST | `/invites/:id` | `{ accept, price?, message? }`. A price is ignored on a pack campaign |
 
 ## Employers: `/v1/employer` 🔒
@@ -183,8 +188,8 @@ side it started on.
 | PUT / DELETE | `/saved/:creatorId` | `{ saved }` |
 | POST | `/match` | `{ brief (20+ characters), category?, platform?, budgetMax?, followerMin?, dealType? }` → `{ results: [{ creator, score, reasons, caution? }] (≤ 5), considered, by: "ai" \| "rules", summary?, fallback? }`. Every published creator gets a rule score first (category, platform, followers, budget, deal type, record, availability; with no `category` the one the brief names first is used); the best 24 go to Gemini (stage `match`), which returns the five with reasons. Costs credits (kind `match`, about 2 per brief). With no key, no credits (`fallback: "credits"`) or an error (`fallback: "unavailable"`) the rule ranking is returned and nothing is charged. 40 briefs a day per account; the free plan has 2 AI matches a month |
 | GET | `/plan` | `{ plan, until?, plans, matchesThisMonth, monthlySpendThb, proSavingsThb }`. Bought through `/v1/payments` |
-| GET | `/packs` | `{ packs, orders }`: the clip packs on sale and the ones bought, with clips left |
-| GET | `/campaigns` | `{ items: Campaign[] }` |
+| GET | `/packs?open=1` | `Paged<UgcPackOrder> & { packs }`: the clip packs on sale and the ones bought, with clips left |
+| GET | `/campaigns?open=1` | `Paged<Campaign> & { running }` |
 | POST | `/campaigns` | Campaign fields + `publish?` (also makes a public job post) + `packOrderId?` (the pack then sets price, rights and number of clips). `brandName` needs the Agency plan |
 | GET | `/campaigns/:id` | `{ campaign, members, pack? }`; a hired member's status comes from its order |
 | PATCH | `/campaigns/:id` | Fields, `publish`, `status` → `{ campaign, askedAgain }`. When the price, deadline, rights or agreement change, creators who had said yes and are not hired go back to `invited`; `askedAgain` says how many |
@@ -210,7 +215,7 @@ A link where a client watches a watermarked copy, comments on a moment and appro
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET 🔒 | `/mine` | The account's links |
+| GET 🔒 | `/mine?video=&order=&open=1` | The account's links, or those of one clip or order, or those that can take another round |
 | POST 🔒 | `/` | `{ videoId, previewUrl, orderId?, title?, accessMode: "public" \| "password" \| "emails", password?, allowedEmails?, expiresDays?, unprotected? }`. `previewUrl` is the watermarked copy; `unprotected: true` shows the real clip instead. Free: 1 a month |
 | PATCH, DELETE 🔒 | `/:id` | Who may open it, title, end date. A new password ends the old passes |
 | POST 🔒 | `/:id/version` | The next round at the same address; old comments stay |
@@ -229,6 +234,7 @@ A link where a client watches a watermarked copy, comments on a moment and appro
 | POST | `/:handle/event` | `{ action, targetId? }`; a visitor counts once a day per action |
 | POST | `/:handle/inquire` | `{ brandName, contact, budget?, message }` → a new deal on the creator's planner |
 | GET 🔒 | `/hub/radar` | Who looked. Free: the numbers; Pro: shops by name and the clips |
+| GET 🔒 | `/hub/inquiries` | `Paged<MediaInquiry>`, unanswered first |
 | PUT 🔒 | `/hub/config` | How the page looks |
 | PATCH 🔒 | `/hub/inquiries/:id` | `{ status }` |
 
@@ -250,7 +256,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/` | `{ items, total }`; the style itself goes only to people who have the pack |
+| GET | `/?others=1&usable=1`, `/:id` | `Paged<StylePack>`, or `{ pack }`; the style itself goes only to people who have the pack |
 | GET 🔒 | `/mine` | `{ made, bought, earningsNetThb }` |
 | POST, PATCH 🔒 | `/`, `/:id` | `{ styleProfileId, title, description?, price, sampleBefore?, sampleAfter? }`. Price 0 or 99 to 299 THB; a paid pack must show a sample |
 | POST 🔒 | `/:id/claim` | A free pack. Paid ones go through `/v1/payments` |

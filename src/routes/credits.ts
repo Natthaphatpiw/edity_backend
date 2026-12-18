@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { requireUser, type Env } from "../lib/auth";
 import { history, runOf, summary } from "../lib/credits";
 import { toResponse } from "../lib/http";
+import { asked } from "../lib/page";
 
 export const credits = new Hono<Env>()
   /** `?run=<id>` (or the X-Edity-Run header) adds `runSpent`: what that edit has used so far */
@@ -18,7 +19,9 @@ export const credits = new Hono<Env>()
   .get("/history", async (c) => {
     try {
       c.header("cache-control", "no-store");
-      return c.json({ entries: await history(requireUser(c).id) });
+      const { items, ...more } = await history(requireUser(c).id, asked(c));
+      // `entries` is what this list was called before it had pages: the apps already out there read it
+      return c.json({ items, entries: items, ...more });
     } catch (e) {
       return toResponse(e);
     }
