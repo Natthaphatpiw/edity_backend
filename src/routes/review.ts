@@ -200,13 +200,15 @@ export const reviews = new Hono<Env>()
       const u = requireUser(c);
       const video = str(c.req.query("video"), 60);
       const order = str(c.req.query("order"), 60);
+      // `open=1`: links that can take another round of a clip, so not an order's and not handed over yet
+      const open = c.req.query("open") === "1";
       const { rows, ...more } = await page(asked(c), {
         name: "review-links",
         max: 200,
         select: sql`r.*, o.status as order_status,
           (select count(*)::int from review_comments rc where rc.review_id = r.id and not rc.resolved and rc.author_role = 'client') as comment_count`,
         from: sql`review_links r left join orders o on o.id = r.order_id`,
-        where: sql`r.owner_id = ${u.id} ${video ? sql`and r.video_id = ${video}` : sql``} ${order ? sql`and r.order_id = ${order}` : sql``}`,
+        where: sql`r.owner_id = ${u.id} ${video ? sql`and r.video_id = ${video}` : sql``} ${order ? sql`and r.order_id = ${order}` : sql``} ${open ? sql`and r.order_id is null and not r.released` : sql``}`,
         order: [
           { by: sql`r.created_at`, type: "time", desc: true },
           { by: sql`r.id`, type: "text" },

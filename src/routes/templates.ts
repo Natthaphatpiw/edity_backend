@@ -57,6 +57,12 @@ async function viewer(q: Q, userId?: string) {
   };
 }
 
+/** ?usable=1, for an app that may not sell: the templates this person can use as they are (the rule of `viewer`) */
+function usable(userId?: string, pro?: boolean) {
+  if (!userId) return sql`price = 0`;
+  return pro ? sql`true` : sql`(price = 0 or author_id = ${userId} or exists (select 1 from template_purchases p where p.user_id = ${userId} and p.template_id = templates.id))`;
+}
+
 async function owns(q: Q, t: Template, userId?: string) {
   if (!userId) return false;
   if (t.price === 0 || t.author.id === userId) return true;
@@ -80,6 +86,8 @@ export const templates = new Hono<Env>()
       const used: Key = { by: sql`uses`, type: "number", desc: true };
       const filmed: Key = { by: sql`(coalesce(preview_video, '') <> '')`, type: "bool", desc: true };
       const by = sort === "new" || sort === "recommended" ? sort : "popular";
+      const noBuying = c.req.query("usable") === "1";
+      const pro = noBuying && uid ? withPlan(await byKey(sql, USERS, uid))?.plan === "pro" : false;
       const { rows, ...more } = await page(asked(c), {
         name: `templates.${by}`,
         max: 500,
@@ -99,7 +107,8 @@ export const templates = new Hono<Env>()
         where: sql`status = 'published'
         ${category && category in TEMPLATE_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${q ? sql`and concat_ws(' ', title, description, tags::text, author_name) ilike ${contains(q)}` : sql``}
-        ${sort === "free" ? sql`and price = 0` : sort === "paid" ? sql`and price > 0` : sql``}`,
+        ${sort === "free" ? sql`and price = 0` : sort === "paid" ? sql`and price > 0` : sql``}
+        ${noBuying ? sql`and ${usable(uid, pro)}` : sql``}`,
       });
       const view = await viewer(sql, uid);
       return c.json({ items: fromRows(TEMPLATES, rows).map(view), ...more });

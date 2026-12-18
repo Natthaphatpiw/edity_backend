@@ -228,6 +228,7 @@ export async function ordersOf(u: User, ask: Asked & { side?: string; state?: st
     moving: sql`(not ${waiting} and not ${overSql})`,
     done,
     open: sql`not ${overSql}`,
+    drafting: sql`o.status in ('in_progress', 'revision_requested')`,
     finished: sql`o.status in ('completed', 'refunded')`,
   };
   const state = ask.state && Object.hasOwn(states, ask.state) ? states[ask.state] : sql`true`;

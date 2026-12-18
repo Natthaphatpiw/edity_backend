@@ -257,14 +257,17 @@ const gb = (bytes: number) => `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
 /** what the account keeps beside its clips */
 const TAX_FIELDS = { fullName: 120, taxId: 20, address: 300, promptPayId: 30, bankName: 60, bankAccount: 40 } as const;
 
+/** transferred in that year, Thai time */
+const paidIn = (year: number) => sql`extract(year from paid_at at time zone 'Asia/Bangkok') = ${year}`;
+
 /** what Edity owes or has paid this person, newest first */
-async function payoutsOf(userId: string, ask: Asked = {}): Promise<Paged<Payout>> {
+async function payoutsOf(userId: string, year: number | undefined, ask: Asked = {}): Promise<Paged<Payout>> {
   const { rows, ...more } = await page(ask, {
     name: "payouts",
     max: 100,
     select: sql`*`,
     from: sql`payouts`,
-    where: sql`user_id = ${userId}`,
+    where: sql`user_id = ${userId} ${year ? sql`and (status = 'pending' or (status = 'paid' and ${paidIn(year)}))` : sql``}`,
     order: [
       { by: sql`created_at`, type: "time", desc: true },
       { by: sql`id`, type: "text" },
@@ -530,13 +533,16 @@ export const hub = new Hono<Env>()
   .get("/videos", async (c) => {
     try {
       const u = requireUser(c);
+      const family = str(c.req.query("family"), 60);
       const { rows, ...more } = await page(asked(c), {
         name: "videos",
         max: MAX_VIDEOS,
         select: videoList(sql),
         from: sql`creator_videos`,
         // `project=1`: only clips that still have the project they were made from
-        where: sql`user_id = ${u.id} ${c.req.query("project") === "1" ? sql`and project_json is not null` : sql``}`,
+        // `family=<id>`: that clip and the versions made from it
+        where: sql`user_id = ${u.id} ${c.req.query("project") === "1" ? sql`and project_json is not null` : sql``}
+          ${family ? sql`and (id = ${family} or parent_video_id = ${family})` : sql``}`,
         order: [
           { by: sql`created_at`, type: "time", desc: true },
           { by: sql`id`, type: "text" },
@@ -824,7 +830,8 @@ export const hub = new Hono<Env>()
         .map((it) => ({ it, days: Math.floor((Date.now() - Date.parse(it.postedAt ?? (it.date ? `${it.date}T00:00:00+07:00` : it.updatedAt))) / DAY) }));
       const [cr] = u.creatorId ? await sql`select tax_info from creators where id = ${u.creatorId}` : [];
       const tax = (cr?.tax_info ?? {}) as Partial<CreatorTaxInfo>;
-      const { items: payouts, ...payoutsPage } = await payoutsOf(u.id);
+      const { items: payouts, ...payoutsPage } = await payoutsOf(u.id, year);
+      const [edity] = await sql`select coalesce(sum(net_thb - wht_thb), 0)::int as thb from payouts where user_id = ${u.id} and status = 'paid' and ${paidIn(year)}`;
 
       const out: FinanceSummary = {
         year,
@@ -848,6 +855,7 @@ export const hub = new Hono<Env>()
         taxInfo: { fullName: tax.fullName ?? "", taxId: tax.taxId ?? "", address: tax.address ?? "", promptPayId: tax.promptPayId ?? "", bankName: tax.bankName ?? "", bankAccount: tax.bankAccount ?? "" },
         payouts,
         payoutsPage,
+        fromEdityThb: edity.thb,
       };
       c.header("cache-control", "no-store");
       return c.json(out);
@@ -860,7 +868,8 @@ export const hub = new Hono<Env>()
   .get("/finance/payouts", async (c) => {
     try {
       c.header("cache-control", "no-store");
-      return c.json(await payoutsOf(requireUser(c).id, asked(c)));
+      const year = int(c.req.query("year"), 0);
+      return c.json(await payoutsOf(requireUser(c).id, year ? clamp(year, 2020, 2100) : undefined, asked(c)));
     } catch (e) {
       return toResponse(e);
     }

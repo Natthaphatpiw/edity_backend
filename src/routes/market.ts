@@ -99,6 +99,16 @@ async function reviewsOf(creatorId: string, ask: Asked = {}): Promise<Paged<Revi
   return { items: fromRows(REVIEWS, rows), ...more };
 }
 
+/** the average of each side of the work over every review, so it does not depend on how many are on screen */
+async function reviewScores(creatorId: string): Promise<Review["scores"] | null> {
+  const [r] = await sql`
+    select count(*)::int as n,
+           avg((scores->>'response')::float8)::float8 as response, avg((scores->>'service')::float8)::float8 as service,
+           avg((scores->>'skill')::float8)::float8 as skill, avg((scores->>'value')::float8)::float8 as value
+    from reviews where creator_id = ${creatorId}`;
+  return r.n ? { response: r.response, service: r.service, skill: r.skill, value: r.value } : null;
+}
+
 /** ?messages=40: the order comes with its newest 40 messages instead of all of them */
 const chatLimit = (c: Context) => (c.req.query("messages") ? limitOf(c.req.query("messages"), 100) : undefined);
 
@@ -168,11 +178,12 @@ export const market = new Hono<Env>()
       // drafts and paused services open only for their owner (a preview)
       if (!mine && (service.status !== "published" || !canSee(cr, u))) throw notFound("บริการ");
       const { items: reviews, ...reviewsPage } = await reviewsOf(cr.id);
+      const scores = await reviewScores(cr.id);
       const more = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} and s.id <> ${service.id} and s.status = 'published' order by s.created_at`;
       const similar = await sql`
         ${withCreator(sql)} where s.category = ${service.category} and s.creator_id <> ${cr.id} and s.status = 'published' and c.status = 'published'
         order by s.created_at limit 4`;
-      return c.json({ service, creator: creatorPublic(cr), reviews, reviewsPage, more: more.map(card), similar: similar.map(card), mine });
+      return c.json({ service, creator: creatorPublic(cr), reviews, reviewsPage, reviewScores: scores, more: more.map(card), similar: similar.map(card), mine });
     } catch (e) {
       return toResponse(e);
     }

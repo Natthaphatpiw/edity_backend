@@ -982,8 +982,8 @@ export interface Paged<T> extends PageInfo {
 
 /**
  * GET /v1/market/orders. `side=buyer|creator` keeps the orders this person pays for or works on;
- * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded) or
- * finished (completed or refunded). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
+ * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded),
+ * finished (completed or refunded) or drafting (a draft is expected). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
  * the latest message or step first with what is over last, anything else the newest order first.
  * With `limit`, an order carries its newest 30 messages only.
  */
@@ -1600,6 +1600,8 @@ export interface BrandViewRadar {
   /** what waits for an answer first; the first page of GET /v1/mediakit/hub/inquiries */
   inquiries: MediaInquiry[];
   inquiriesPage: PageInfo;
+  /** how many wait for an answer */
+  inquiriesNew: number;
 }
 
 /* ---------------- Thai Creator Finance & Tax Suite ---------------- */
@@ -1633,10 +1635,11 @@ export interface FinanceSummary {
   byMonth: { month: string; gross: number; wht: number; net: number }[];
   byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
   taxInfo: CreatorTaxInfo;
-  /** what Edity owes or has paid this account */
-  /** the newest; the first page of GET /v1/hub/finance/payouts */
+  /** what Edity owes now and what it paid in `year`, newest first; the first page of GET /v1/hub/finance/payouts?year= */
   payouts: Payout[];
   payoutsPage: PageInfo;
+  /** what Edity paid into the account in `year`, after tax */
+  fromEdityThb: number;
 }
 
 /* ---------------- B2B Employer Plans, Campaigns & UGC Packs ---------------- */

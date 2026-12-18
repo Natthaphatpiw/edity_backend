@@ -119,7 +119,7 @@ the list, and `npm run db:sounds` (see `scripts/sounds.ts`) stores the files and
 | POST 🔒 | `/deals/:id/cancel` | |
 | GET | `/deals/:token` | What the client reads before saying yes; no account ids |
 | POST 🔒 | `/deals/:token/accept` | The client agrees → an order with `isByoc`: 0% from the buyer, 2% from the creator |
-| GET 🔒 | `/orders?side=buyer\|creator&state=waiting\|moving\|done\|open\|finished&sort=turn\|activity` | `OrdersPage`: orders where you are the buyer or the creator, with `counts` over all of them. `waiting` means the next step is yours (`buyerMoves`, `creatorMoves` in `src/lib/orders.ts`) |
+| GET 🔒 | `/orders?side=buyer\|creator&state=waiting\|moving\|done\|open\|finished\|drafting&sort=turn\|activity` | `OrdersPage`: orders where you are the buyer or the creator, with `counts` over all of them. `waiting` means the next step is yours (`buyerMoves`, `creatorMoves` in `src/lib/orders.ts`) |
 | GET 🔒 | `/orders/:id/messages` | `Paged<OrderMessage>`, backwards from the newest; the messages of a page come oldest first |
 | GET 🔒 | `/orders/:id?messages=40` | `{ order, messagesPage, party, actingAsDemoCreator, creator, contact? }`. Once the order is paid, the buyer's `contact` also carries the creator's `line`, `phone` and `email` from Creator Hub |
 | POST 🔒 | `/orders/:id/actions` | `{ action, note?, link? }`, where `action` is one of `pay` (sample creators and test mode only; real orders are paid through `/v1/payments`), `accept_terms`, `set_tracking` (`trackingNo`, `carrier`), `confirm_received`, `submit_draft`, `request_revision`, `approve_draft`, `submit_post`, `confirm_post`, `submit_spark_code` (`sparkCode`), `handoff_project` (`editableProject`), `cancel`, `dispute` |
@@ -149,7 +149,7 @@ side it started on.
 | POST | `/services` | Service fields + `publish?` → `{ service }`. Up to 12; title ≥ 8 characters, description ≥ 30, 1–3 packages (price 100–1,000,000, 1–90 days, 0–10 revisions, at least one deliverable). Published only when the profile is published |
 | PUT | `/services/:id` | Fields to change, `publish: true` (400, code `profile`, when the profile is a draft) or `status: "paused" \| "draft"` |
 | DELETE | `/services/:id` | Refused when the service has orders: pause it instead |
-| GET | `/videos?project=1` | `Paged<CreatorVideo>`; `project=1`: only clips that still have their project |
+| GET | `/videos?project=1&family=` | `Paged<CreatorVideo>`; `project=1`: only clips that still have their project |
 | POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity", projectJson?, aspectRatio?, parentVideoId?, variantLabel? }` → `{ video, projectSaved? }`. `projectSaved: false` = the clip is in, its project was too large to keep (over 1,000,000 characters). After uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
 | PATCH | `/videos/:id` | `{ title }` |
 | GET | `/videos/:id` | One clip |
@@ -161,7 +161,7 @@ side it started on.
 | PATCH | `/planner/items/:id` | Only the keys sent change; `null` clears `date`, `time`, `dealType`, `draftUrl`, `postUrl` or `views` → `{ item }`. Clearing the date clears the time, and an item of kind `content` holds no amount (money is tracked on `job` and `income` items) |
 | DELETE | `/planner/items/:id` | |
 | GET | `/finance/summary?year=` | Income of the year: gross, withheld tax, net, what is unpaid and what is late, by brand, with the tax papers. Orders on Edity and jobs on the planner together |
-| GET | `/finance/payouts` | `Paged<Payout>`, newest first |
+| GET | `/finance/payouts?year=` | `Paged<Payout>`, newest first |
 | PUT | `/finance/tax-info` | Name, tax id, address and receiving account → kept on the owner's account, read by an admin when a payout is made |
 | GET | `/invites?unhired=1` | `Paged<CampaignInvite> & { waiting }`: campaigns that want this creator, with the whole brief |
 | POST | `/invites/:id` | `{ accept, price?, message? }`. A price is ignored on a pack campaign |
@@ -177,8 +177,8 @@ side it started on.
 | PUT / DELETE | `/saved/:creatorId` | `{ saved }` |
 | POST | `/match` | `{ brief (20+ characters), category?, platform?, budgetMax?, followerMin?, dealType? }` → `{ results: [{ creator, score, reasons, caution? }] (≤ 5), considered, by: "ai" \| "rules", summary?, fallback? }`. Every published creator gets a rule score first (category, platform, followers, budget, deal type, record, availability; with no `category` the one the brief names first is used); the best 24 go to Gemini (stage `match`), which returns the five with reasons. Costs credits (kind `match`, about 2 per brief). With no key, no credits (`fallback: "credits"`) or an error (`fallback: "unavailable"`) the rule ranking is returned and nothing is charged. 40 briefs a day per account; the free plan has 2 AI matches a month |
 | GET | `/plan` | `{ plan, until?, plans, matchesThisMonth, monthlySpendThb, proSavingsThb }`. Bought through `/v1/payments` |
-| GET | `/packs?open=1` | `{ packs, orders, nextCursor, total }`: the clip packs on sale and the ones bought, with clips left |
-| GET | `/campaigns?open=1` | `Paged<Campaign>` |
+| GET | `/packs?open=1` | `Paged<UgcPackOrder> & { packs }`: the clip packs on sale and the ones bought, with clips left |
+| GET | `/campaigns?open=1` | `Paged<Campaign> & { running }` |
 | POST | `/campaigns` | Campaign fields + `publish?` (also makes a public job post) + `packOrderId?` (the pack then sets price, rights and number of clips). `brandName` needs the Agency plan |
 | GET | `/campaigns/:id` | `{ campaign, members, pack? }`; a hired member's status comes from its order |
 | PATCH | `/campaigns/:id` | Fields, `publish`, `status` → `{ campaign, askedAgain }`. When the price, deadline, rights or agreement change, creators who had said yes and are not hired go back to `invited`; `askedAgain` says how many |
@@ -204,7 +204,7 @@ A link where a client watches a watermarked copy, comments on a moment and appro
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET 🔒 | `/mine?video=&order=` | The account's links, or those of one clip or order |
+| GET 🔒 | `/mine?video=&order=&open=1` | The account's links, or those of one clip or order, or those that can take another round |
 | POST 🔒 | `/` | `{ videoId, previewUrl, orderId?, title?, accessMode: "public" \| "password" \| "emails", password?, allowedEmails?, expiresDays?, unprotected? }`. `previewUrl` is the watermarked copy; `unprotected: true` shows the real clip instead. Free: 1 a month |
 | PATCH, DELETE 🔒 | `/:id` | Who may open it, title, end date. A new password ends the old passes |
 | POST 🔒 | `/:id/version` | The next round at the same address; old comments stay |
@@ -245,7 +245,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/`, `/:id` | `Paged<StylePack>`, or `{ pack }`; the style itself goes only to people who have the pack |
+| GET | `/?others=1&usable=1`, `/:id` | `Paged<StylePack>`, or `{ pack }`; the style itself goes only to people who have the pack |
 | GET 🔒 | `/mine` | `{ made, bought, earningsNetThb }` |
 | POST, PATCH 🔒 | `/`, `/:id` | `{ styleProfileId, title, description?, price, sampleBefore?, sampleAfter? }`. Price 0 or 99 to 299 THB; a paid pack must show a sample |
 | POST 🔒 | `/:id/claim` | A free pack. Paid ones go through `/v1/payments` |

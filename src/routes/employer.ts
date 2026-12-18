@@ -319,12 +319,16 @@ export const employer = new Hono<Env>()
         from: sql`ugc_pack_orders`,
         // `open=1`: packs with clips left to hire with
         where: sql`employer_user_id = ${u.id} ${c.req.query("open") === "1" ? sql`and clips_used < clips_total and status = 'active'` : sql``}`,
+        // paid for and still without a brief: the next thing to do
         order: [
+          { by: sql`(campaign_id is null)`, type: "bool", desc: true },
           { by: sql`created_at`, type: "time", desc: true },
           { by: sql`id`, type: "text" },
         ],
       });
-      return c.json({ packs: Object.values(UGC_PACKS), orders: fromRows(UGC_PACK_ORDERS, rows).map(plainPack), ...more });
+      const items = fromRows(UGC_PACK_ORDERS, rows).map(plainPack);
+      // `orders`: the name from before there were pages
+      return c.json({ packs: Object.values(UGC_PACKS), items, orders: items, ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -349,7 +353,8 @@ export const employer = new Hono<Env>()
           { by: sql`cp.id`, type: "text" },
         ],
       });
-      return c.json({ items: rows.map((r) => ({ ...fromRow(CAMPAIGNS, r), memberCount: Number(r.member_count), hiredCount: Number(r.hired_count) })), ...more });
+      const [n] = await sql`select count(*)::int as running from campaigns where employer_user_id = ${u.id} and status <> 'completed'`;
+      return c.json({ items: rows.map((r) => ({ ...fromRow(CAMPAIGNS, r), memberCount: Number(r.member_count), hiredCount: Number(r.hired_count) })), ...more, running: n.running });
     } catch (e) {
       return toResponse(e);
     }

@@ -81,16 +81,17 @@ export const mediakit = new Hono<Env>()
       const u = requireUser(c);
       const isPro = u.plan === "pro";
       const cr = u.creatorId ? await byKey(sql, CREATORS, u.creatorId) : undefined;
-      const out: BrandViewRadar = { isPro, views7d: 0, views30d: 0, rateCardClicks30d: 0, clipClicks30d: 0, inquiries30d: 0, inquiries: [], inquiriesPage: { nextCursor: null, total: 0 } };
+      const out: BrandViewRadar = { isPro, views7d: 0, views30d: 0, rateCardClicks30d: 0, clipClicks30d: 0, inquiries30d: 0, inquiriesNew: 0, inquiries: [], inquiriesPage: { nextCursor: null, total: 0 } };
       if (!cr) return c.json(out);
       const [n] = await sql`
         select count(*) filter (where action = 'view' and created_at >= now() - interval '7 days')::int as v7,
                count(*) filter (where action = 'view')::int as v30,
                count(*) filter (where action = 'ratecard')::int as rates,
                count(*) filter (where action = 'clip')::int as clips,
-               count(*) filter (where action = 'inquiry')::int as asks
+               count(*) filter (where action = 'inquiry')::int as asks,
+               (select count(*)::int from media_inquiries where creator_id = ${cr.id} and status = 'new') as fresh
         from profile_views where creator_id = ${cr.id} and created_at >= now() - interval '30 days'`;
-      Object.assign(out, { views7d: n.v7, views30d: n.v30, rateCardClicks30d: n.rates, clipClicks30d: n.clips, inquiries30d: n.asks });
+      Object.assign(out, { inquiriesNew: n.fresh, views7d: n.v7, views30d: n.v30, rateCardClicks30d: n.rates, clipClicks30d: n.clips, inquiries30d: n.asks });
       const { items: inquiries, ...inquiriesPage } = await inquiriesOf(cr.id);
       Object.assign(out, { inquiries, inquiriesPage });
       if (isPro) {

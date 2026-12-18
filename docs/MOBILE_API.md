@@ -413,14 +413,14 @@ Errors: 400 input, 404 nothing found, 413 source too large, 422 blocked by the p
 | (open) `GET /v1/uploads/status` | → `{ready: boolean, access: "public"\|"private"\|null, maxBytes: 524288000, prefix: string}` |
 | (auth) `POST /v1/uploads` | `{kind \| orderId, name, contentType, size?}` → `UploadTarget` `{method, url, headers}` (new), or a token for an upload in parts. Both in 5.3 |
 | (open) `GET /v1/files/*` | The file itself (1.5) |
-| (open) `GET /v1/sounds?kind=music\|sfx&category=&q=` | → `Paged<Sound>`, pages of ≤400. Search and category are for the server: a page is not the library. `url` can be relative. Categories: A.1 |
+| (open) `GET /v1/sounds?kind=music\|sfx&category=&q=` | → `Paged<Sound>`, pages of ≤400, plus `categories: string[]`, the ones that have sounds. Search (label, title, tags, author, Thai name of the category) and category are for the server: a page is not the library. `url` can be relative. Categories: A.1 |
 | (open) `POST /v1/events` | `{kind: "view"\|"editor_open"\|"export"\|"template_use", path, visitor: 8–64 chars}` → 204. Anonymous usage count. The web keeps `v_<20 hex>` per install and sends nothing when the browser asks not to be tracked |
 
 ### 4.6 Templates `/v1/templates`
 
 | Call | Body → answer |
 |---|---|
-| (open) `GET /?q=&category=&sort=` | sort `recommended` (default), `popular`, `new`, `free`, `paid` → `Paged<Template & {saved, owned}>`, pages of ≤500. **Each item carries its full spec, so ask for small pages** (24) |
+| (open) `GET /?q=&category=&sort=` | sort `recommended` (default), `popular`, `new`, `free`, `paid` (and `usable=1`: only those this person can use without buying, for an app that sells nothing) → `Paged<Template & {saved, owned}>`, pages of ≤500. **Each item carries its full spec, so ask for small pages** (24) |
 | (auth) `GET /mine` | → `{made: Template[], saved: Template[], bought: Template[], earnings: number, exportsThisMonth: number}` |
 | (open) `GET /:id` | → `{template, related: Template[] ≤6}` |
 | (open) `POST /:id/use` | → `{spec: TemplateSpec, template}`. Counts a use and returns the full spec. Signed out works for free ones. 402 `plan` when it is paid and not owned |
@@ -437,7 +437,7 @@ A paid template the caller does not own comes as an **outline** everywhere: slot
 
 | Call | Body → answer |
 |---|---|
-| (open) `GET /?q=&category=` | → `Paged<StylePack>`, pages of ≤100 |
+| (open) `GET /?q=&category=&others=1&usable=1` | → `Paged<StylePack>`, pages of ≤100. `others=1` leaves out the person's own (they are in `/mine`), `usable=1` those they would have to buy |
 | (open) `GET /:id` | → `{pack: StylePack}`. One pack, for a screen opened by a link. 404 |
 | (auth) `GET /mine` | → `{made: StylePack[], bought: StylePack[], earningsNetThb: number}` |
 | (auth) `POST /` | `{styleProfileId, title 3–60, description ≤400, category, price: 0 or 99–299, sampleBefore?, sampleAfter?, publish?}` → `{pack}`. Samples are clips of the own library; a paid pack needs `sampleAfter` |
@@ -451,7 +451,7 @@ A paid template the caller does not own comes as an **outline** everywhere: slot
 |---|---|
 | (open) `GET /meta` | `{categories, platforms, fees}`: key → Thai label maps, and the fee constants |
 | (open) `GET /services?q=&category=&platform=&minFollowers=&maxPrice=&verified=1&sort=` | sort `recommended`, `rating`, `orders`, `price_asc`, `price_desc` → `Paged<ServiceCard>`, pages of ≤300 |
-| (open) `GET /services/:id` | `{service: ServiceCard, creator: CreatorProfile, reviews: Review[] ≤50, reviewsPage: PageInfo, more: ServiceCard[], similar: ServiceCard[] ≤4, mine: boolean}`. 404 for drafts of others |
+| (open) `GET /services/:id` | `{service: ServiceCard, creator: CreatorProfile, reviews: Review[] ≤50, reviewsPage: PageInfo, reviewScores: Review["scores"] \| null (averages over all reviews), more: ServiceCard[], similar: ServiceCard[] ≤4, mine: boolean}`. 404 for drafts of others |
 | (open) `GET /creators?q=&category=&platform=&style=&deal=&minFollowers=&maxPrice=&open=1&verified=1&sort=` | sort `recommended`, `followers`, `rating`, `new`, `price_asc` → `Paged<CreatorCard>`, pages of ≤200. `saved` only when signed in |
 | (open) `GET /creators/:idOrHandle` | `{creator: CreatorProfile, services: ServiceCard[], reviews: Review[] ≤50, reviewsPage: PageInfo, templates: Template[] (outlines), mine: boolean, saved?: boolean}` |
 | (open) `GET /creators/:idOrHandle/reviews` | → `Paged<Review>`, pages of ≤50, newest first. `reviewsPage.nextCursor` above goes on here |
@@ -480,7 +480,7 @@ interface OrderView {
 | Call | Body |
 |---|---|
 | (auth) `POST /` | `{serviceId, tier: "basic"\|"standard"\|"premium", note? ≤1000, editableHandoff?, sparkAdsDays?: 0\|30\|90\|365}` |
-| (auth) `GET /?side=&state=&sort=` | → `OrdersPage`, pages of ≤200. `side`: `buyer` or `creator`, else both; the caller is the buyer when `buyerId` equals their user id. `state`: `waiting` (the next step is this person's), `moving`, `done`, `open` (not completed, cancelled or refunded), `finished` (completed or refunded). `sort`: `turn` (waiting, then moving, then done, newest first in each), `activity` (latest message or step first, done last), else newest first. `counts: {waiting, moving, done, buying, selling}` is about all orders, whatever `state` says; the first three follow `side`. With `limit` an order holds its newest 30 messages only |
+| (auth) `GET /?side=&state=&sort=` | → `OrdersPage`, pages of ≤200. `side`: `buyer` or `creator`, else both; the caller is the buyer when `buyerId` equals their user id. `state`: `waiting` (the next step is this person's), `moving`, `done`, `open` (not completed, cancelled or refunded), `finished` (completed or refunded), `drafting` (a draft is expected). `sort`: `turn` (waiting, then moving, then done, newest first in each), `activity` (latest message or step first, done last), else newest first. `counts: {waiting, moving, done, buying, selling}` is about all orders, whatever `state` says; the first three follow `side`. With `limit` an order holds its newest 30 messages only |
 | (auth) `GET /:id?messages=40` | Also moves the order on when its 72 hours ran out. `messages`: see 1.6 |
 | (auth) `GET /:id/messages` | → `Paged<OrderMessage>`, pages of ≤100, backwards from the newest: see 1.6 |
 | (auth) `POST /:id/actions` | `{action: OrderAction, note?, link?, trackingNo?, carrier?, sparkCode?, editableProject?}` |
@@ -579,7 +579,7 @@ Share address: `https://www.edityaicreate.com/deal/<token>`.
 | (auth) `GET /services` | → `{items: Service[]}` |
 | (auth) `POST /services`, `PUT /services/:id` | below → `{service}`. Max 12 |
 | (auth) `DELETE /services/:id` | → `{ok: true}`. 400 when it has orders: set `status: "paused"` instead |
-| (auth) `GET /videos?project=1` | → `Paged<CreatorVideo>`, pages of ≤300, without the project (`hasProject`). `project=1`: only clips that have one |
+| (auth) `GET /videos?project=1&family=` | → `Paged<CreatorVideo>`, pages of ≤300, without the project (`hasProject`). `project=1`: only clips that have one. `family=<id>`: that clip and the versions made from it |
 | (auth) `GET /videos/:id` | → `{video: CreatorVideo & {projectJson?: Project}}` |
 | (auth) `POST /videos` | below → `SavedVideo` `{video, projectSaved?: false}` |
 | (auth) `PATCH /videos/:id` | `{title}` → `{video}` |
@@ -589,8 +589,8 @@ Share address: `https://www.edityaicreate.com/deal/<token>`.
 | (auth) `POST /planner/items` | Fields below → `{item: PlannerItem}` |
 | (auth) `PATCH /planner/items/:id` | Only the keys present change; `null` clears → `{item}` |
 | (auth) `DELETE /planner/items/:id` | → `{ok: true}` |
-| (auth) `GET /finance/summary?year=2026` | → `FinanceSummary`. `byMonth`, `byBrand` only on Pro. `payouts` is the first page of the next call |
-| (auth) `GET /finance/payouts` | → `Paged<Payout>`, pages of ≤100, newest first |
+| (auth) `GET /finance/summary?year=2026` | → `FinanceSummary`. `byMonth`, `byBrand` only on Pro. `payouts` is the first page of the next call with the same year, `fromEdityThb` what Edity paid in that year after tax: show that, do not add up a page |
+| (auth) `GET /finance/payouts?year=` | → `Paged<Payout>`, pages of ≤100, newest first. `year`: what was paid in that year (Thai time) and what is still owed |
 | (auth) `PUT /finance/tax-info` | `{fullName ≤120, taxId: 13 digits, address ≤300, promptPayId: 10, 13 or 15 digits, bankName ≤60, bankAccount ≤40}`, replaces all → `{taxInfo: CreatorTaxInfo}` |
 | (auth) `GET /invites?unhired=1` | → `Paged<CampaignInvite> & {waiting: number}`, pages of ≤100, unanswered first. `unhired=1` leaves out those that became an order; `waiting` counts the unanswered ones |
 | (auth) `POST /invites/:id` | `{accept: boolean, price? ≥100, message? ≤1000}` → `{status: "applied"\|"declined", price?}` |
@@ -692,7 +692,7 @@ All need a signed-in user. `tier` is optional. These are direct calls, up to 60 
 | (open) `GET /:handle` | → `PublicMediaKit` |
 | (open) `POST /:handle/event` | `{action: "view"\|"ratecard"\|"clip", targetId?}` → `{ok: true}` |
 | (open) `POST /:handle/inquire` | `{brandName 2–80, contact 4–120, budget?, message ≤1000, website: ""}` → `{ok: true}`. `website` is a trap for robots: send it empty or leave it out. 8 a day per address |
-| (auth) `GET /hub/radar` | → `BrandViewRadar`. `inquiries` is the first page of the next call |
+| (auth) `GET /hub/radar` | → `BrandViewRadar`. `inquiries` is the first page of the next call, `inquiriesNew` how many wait for an answer |
 | (auth) `GET /hub/inquiries` | → `Paged<MediaInquiry>`, pages of ≤50, unanswered first |
 | (auth) `PUT /hub/config` | `MediaKitConfig` → `{mediaKit}`. `accent` `#rrggbb` (default `#1E7FC2`), `headline` ≤120, `featuredIds` ≤6 |
 | (auth) `PATCH /hub/inquiries/:id` | `{status: "new"\|"replied"\|"converted"}` → `{inquiry: MediaInquiry}` |
@@ -705,7 +705,7 @@ Share address: `https://www.edityaicreate.com/m/<handle>`.
 
 | Call | Body → answer |
 |---|---|
-| (auth) `GET /mine?video=&order=` | → `Paged<ReviewLink>`, pages of ≤200. `video`, `order`: only the links of one clip or one order |
+| (auth) `GET /mine?video=&order=&open=1` | → `Paged<ReviewLink>`, pages of ≤200. `video`, `order`: only the links of one clip or one order. `open=1`: only those that can take another round (no order, not released) |
 | (auth) `POST /` | `{videoId, previewUrl, unprotected?, title? ≤120, accessMode?: "public"\|"password"\|"emails", password? 6–64, allowedEmails? ≤30, expiresDays? ≤90, orderId?, note? ≤1000}` → `{review}`. 402 `plan` (free: 1 link a month, links for an order are not counted) |
 | (auth) `PATCH /:id` | `{title?, accessMode?, password?, allowedEmails?, expiresDays?}` (`expiresDays: 0` = never) → `{review}` |
 | (auth) `POST /:id/version` | `{videoId, previewUrl or unprotected: true, note?}` → `{review}`, `round` + 1 |
@@ -738,8 +738,8 @@ Share address: `https://www.edityaicreate.com/m/<handle>`.
 | (auth) `PUT /saved/:creatorId`, `DELETE` | → `{saved: true}` / `{saved: false}`, ≤200 |
 | (auth) `POST /match` | `MatchRequest` (brief 20–1500) → `MatchResponse`, ≤5 results. 402 `plan` (free: 2 a month), 429 at 40 a day. Uses credits when `by` is `ai` |
 | (auth) `GET /plan` | → `{plan: EmployerPlanId, until?, plans: Record<EmployerPlanId, EmployerPlanInfo>, matchesThisMonth, monthlySpendThb, proSavingsThb}` |
-| (auth) `GET /packs?open=1` | → `{packs: UgcPackDef[], orders: UgcPackOrder[], nextCursor, total}`, `orders` in pages of ≤50. `open=1`: only those with clips left. Buy with checkout kind `ugc_pack` |
-| (auth) `GET /campaigns?open=1` | → `Paged<Campaign & {memberCount, hiredCount}>`, pages of ≤100, completed last. `open=1`: without the completed ones |
+| (auth) `GET /packs?open=1` | → `Paged<UgcPackOrder> & {packs: UgcPackDef[]}`, pages of ≤50 (the same rows are also in `orders`, the old name), those without a campaign first. `open=1`: only those with clips left. Buy with checkout kind `ugc_pack` |
+| (auth) `GET /campaigns?open=1` | → `Paged<Campaign & {memberCount, hiredCount}> & {running: number}`, pages of ≤100, completed last; `running` counts those that are not completed. `open=1`: without the completed ones |
 | (auth) `POST /campaigns` | below → `{campaign}` |
 | (auth) `GET /campaigns/:id` | → `{campaign: Campaign & {jobOpen, memberCount, hiredCount}, members: CampaignMember[], pack?: UgcPackOrder}` |
 | (auth) `PATCH /campaigns/:id` | Same fields, `publish`, `status: "active"\|"completed"` → `{campaign, askedAgain: number}` (how many creators must accept the changed terms again). On a campaign made from a pack the goal, budget, ad days, handoff and head count cannot be changed |
@@ -2402,8 +2402,8 @@ export interface Paged<T> extends PageInfo {
 
 /**
  * GET /v1/market/orders. `side=buyer|creator` keeps the orders this person pays for or works on;
- * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded) or
- * finished (completed or refunded). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
+ * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded),
+ * finished (completed or refunded) or drafting (a draft is expected). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
  * the latest message or step first with what is over last, anything else the newest order first.
  * With `limit`, an order carries its newest 30 messages only.
  */
@@ -2622,6 +2622,8 @@ export interface BrandViewRadar {
   /** what waits for an answer first; the first page of GET /v1/mediakit/hub/inquiries */
   inquiries: MediaInquiry[];
   inquiriesPage: PageInfo;
+  /** how many wait for an answer */
+  inquiriesNew: number;
 }
 
 export interface CreatorTaxInfo {
@@ -2654,10 +2656,11 @@ export interface FinanceSummary {
   byMonth: { month: string; gross: number; wht: number; net: number }[];
   byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
   taxInfo: CreatorTaxInfo;
-  /** what Edity owes or has paid this account */
-  /** the newest; the first page of GET /v1/hub/finance/payouts */
+  /** what Edity owes now and what it paid in `year`, newest first; the first page of GET /v1/hub/finance/payouts?year= */
   payouts: Payout[];
   payoutsPage: PageInfo;
+  /** what Edity paid into the account in `year`, after tax */
+  fromEdityThb: number;
 }
 
 export type EmployerPlanId = "free" | "pro" | "agency";

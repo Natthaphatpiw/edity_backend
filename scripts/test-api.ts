@@ -851,6 +851,11 @@ try {
     const revs = await pages("reviews", null, `/v1/market/creators/${me}/reviews`, 50, 70, 20);
     const profile = (await call(null, "GET", `/v1/market/creators/p${run}`)).body;
     check("reviews: a profile opens with the first page and says where it goes on", profile.reviews.length === 50 && profile.reviewsPage.total === 70 && JSON.stringify(profile.reviews.map((r: any) => r.id)) === JSON.stringify(revs.ids.slice(0, 50)), profile.reviewsPage);
+    await sql`
+      insert into reviews (id, order_id, creator_id, buyer_name, rating, scores, text, created_at)
+      select ${tag} || '_rev_o' || i, 'none', ${other}, 'ผู้ซื้อ ' || i, 5, jsonb_build_object('response', case when i <= 50 then 5 else 1 end, 'service', 4, 'skill', 5, 'value', 3), 'ดี', ${at(i)} from generate_series(1, 80) i`;
+    const shop = (await call(null, "GET", `/v1/market/services/${tag}_svc_1`)).body;
+    check("reviews: a service shows averages over all of them, not over the page", shop.reviews.length === 50 && shop.reviewsPage.total === 80 && Math.abs(shop.reviewScores.response - 3.5) < 1e-9 && shop.reviewScores.service === 4 && shop.reviewScores.value === 3, shop.reviewScores);
     const rest = (await call(null, "GET", `/v1/market/creators/p${run}/reviews?cursor=${profile.reviewsPage.nextCursor}`)).body;
     check("reviews: the rest follow from there", rest.items.length === 20 && rest.nextCursor === null && rest.items[0].id === revs.ids[50], { n: rest.items?.length });
 
@@ -865,6 +870,9 @@ try {
       select ${tag} || '_vid_' || i, ${reader.id}, 'คลิป ' || i, 'https://example.test/' || i || '.mp4', 10, case when i % 3 = 0 then '{"v":1}'::jsonb end, ${at(i)} from generate_series(1, 320) i`;
     await pages("videos", reader, "/v1/hub/videos", 300, 320, 24);
     const made = await pages("videos with a project", reader, "/v1/hub/videos?project=1", 300, 106, 30);
+    await sql`update creator_videos set parent_video_id = ${tag} || '_vid_300' where id in (${tag} || '_vid_1', ${tag} || '_vid_2')`;
+    const family = (await reader.get(`/v1/hub/videos?family=${tag}_vid_300`)).body;
+    check("videos: one clip with its versions", family.total === 3 && ["1", "2", "300"].every((n) => family.items.some((v: any) => v.id === `${tag}_vid_${n}`)), family.total);
     check("videos: a list never carries the project itself", made.items.every((v) => v.hasProject && !v.projectJson));
 
     await sql`
@@ -875,6 +883,11 @@ try {
     for (const sort of ["recommended", "popular", "new"]) await pages(`templates by ${sort}`, null, `/v1/templates?sort=${sort}`, 500, tplCount, 90);
     const paid = await count(sql`select count(*)::int as n from templates where status = 'published' and price > 0`);
     await pages("paid templates", null, "/v1/templates?sort=paid", 500, paid, 48);
+    const unpaid = await pages("templates that need no buying, without an account", null, "/v1/templates?usable=1", 500, tplCount - paid, 70);
+    check("templates: usable=1 sends none that is locked", unpaid.items.every((t) => t.price === 0 || t.owned));
+    await sql`insert into template_purchases (user_id, template_id, price) values (${reader.id}, ${tag} || '_tpl_1', 0)`;
+    check("templates: usable=1 keeps what was bought", (await reader.get("/v1/templates?usable=1&limit=1")).body.total === tplCount - paid + 1);
+    await sql`delete from template_purchases where user_id = ${reader.id}`;
 
     await sql`
       insert into sounds (id, kind, title, label, category, duration, url, licence, created_at)
@@ -882,6 +895,12 @@ try {
     const sndCount = await count(sql`select count(*)::int as n from sounds where status = 'published'`);
     await pages("sounds", null, "/v1/sounds", 400, sndCount, 100);
     await pages("sounds of one kind, searched", null, `/v1/sounds?kind=music&q=${tag}`, 400, 215, 50);
+    await sql`update sounds set category = 'luxury', author = 'ผู้แต่ง ' || id where id = ${tag} || '_snd_2'`;
+    await sql`update sounds set category = 'chill' where id = ${tag} || '_snd_4'`;
+    const bySound = async (q: string) => (await call(null, "GET", `/v1/sounds?kind=music&q=${encodeURIComponent(q)}`)).body;
+    const lux = await bySound("หรู");
+    check("sounds: the Thai name of a category and the author are searched", lux.items.some((s: any) => s.id === `${tag}_snd_2`) && (await bySound(`ผู้แต่ง ${tag}_snd_2`)).total === 1);
+    check("sounds: says which categories there are, whatever was searched", lux.categories.includes("luxury") && lux.categories.includes("chill") && !lux.categories.includes("pop"), lux.categories);
 
     await sql`
       insert into credit_ledger (user_id, kind, run_id, amount, charged, balance, created_at)
@@ -898,6 +917,7 @@ try {
     const camps = await pages("campaigns", buyer, "/v1/employer/campaigns", 100, 130, 30);
     check("campaigns: closed ones come last across pages", camps.items.findIndex((x) => x.status === "completed") === 98, camps.items.findIndex((x) => x.status === "completed"));
     await pages("campaigns that take people", buyer, "/v1/employer/campaigns?open=1", 100, 98, 20);
+    check("campaigns: the answer counts those still running", camps.first.running === 98, camps.first.running);
 
     await sql`
       insert into campaign_members (id, campaign_id, creator_id, status, created_at, updated_at)
@@ -913,6 +933,8 @@ try {
     const packs = (await buyer.get("/v1/employer/packs")).body;
     const packs2 = (await buyer.get(`/v1/employer/packs?cursor=${packs.nextCursor}`)).body;
     check("prepaid packs go on after the first 50", packs.orders.length === 50 && packs.total === 60 && packs2.orders.length === 10 && packs2.nextCursor === null && packs.packs.length > 0, { n: packs.orders?.length, total: packs.total });
+    await sql`update ugc_pack_orders set campaign_id = (select id from campaigns where employer_user_id = ${buyer.id} limit 1) where employer_user_id = ${buyer.id} and id <> ${tag} || '_pck_60'`;
+    check("prepaid packs: one without a brief comes first, however old", (await buyer.get("/v1/employer/packs?limit=1")).body.items[0].id === `${tag}_pck_60` && (await buyer.get("/v1/employer/packs")).body.orders[0].id === `${tag}_pck_60`);
     check("prepaid packs with clips left", (await buyer.get("/v1/employer/packs?open=1")).body.total === 50);
 
     await sql`
@@ -920,6 +942,7 @@ try {
       select ${tag} || '_inq_' || i, ${me}, 'แบรนด์ ' || i, 'x', case when i % 2 = 0 then 'new' else 'replied' end, ${at(i)} from generate_series(1, 75) i`;
     const inq = await pages("inquiries", reader, "/v1/mediakit/hub/inquiries", 50, 75, 20);
     const radar = (await reader.get("/v1/mediakit/hub/radar")).body;
+    check("inquiries: the radar counts all that wait", radar.inquiriesNew === 37, radar.inquiriesNew);
     check("inquiries: the radar opens with the first page", radar.inquiries.length === 50 && radar.inquiriesPage.total === 75 && radar.inquiries[49].id === inq.ids[49] && !!radar.inquiriesPage.nextCursor);
 
     await sql`
@@ -928,6 +951,12 @@ try {
     await pages("payouts", reader, "/v1/hub/finance/payouts", 100, 115, 40);
     const books = (await reader.get("/v1/hub/finance/summary")).body;
     check("payouts: the summary opens with the first page", books.payouts.length === 100 && books.payoutsPage.total === 115 && !!books.payoutsPage.nextCursor);
+    // 104 were paid: 4 of them two hours before 2026 began in Thailand, which is still 2025 there
+    await sql`update payouts set status = 'paid', wht_thb = 10, paid_at = case when split_part(id, '_', 3)::int <= 4 then '2025-12-31T15:00:00Z'::timestamptz else '2025-12-31T18:00:00Z'::timestamptz end where user_id = ${reader.id} and split_part(id, '_', 3)::int <= 104`;
+    await pages("payouts of a year", reader, "/v1/hub/finance/payouts?year=2025", 100, 15, 10);
+    const y26 = (await reader.get("/v1/hub/finance/summary?year=2026")).body, y25 = (await reader.get("/v1/hub/finance/summary?year=2025")).body;
+    check("payouts: a year is the Thai year, with everything still owed", y26.payoutsPage.total === 111 && y25.payoutsPage.total === 15);
+    check("payouts: the year's sum counts those not sent too", y26.fromEdityThb === 100 * 80 && y25.fromEdityThb === 4 * 80, [y26.fromEdityThb, y25.fromEdityThb]);
 
     await sql`
       insert into style_packs (id, author_id, author_name, author_handle, title, price, dna, sales, created_at)
@@ -936,6 +965,13 @@ try {
     const styles = await pages("style packs", reader, "/v1/style-packs", 100, packCount, 30);
     const last = styles.ids[styles.ids.length - 1];
     check("a style pack from the last page opens by itself", (await reader.get(`/v1/style-packs/${last}`)).body.pack?.id === last && !("dna" in (await reader.get(`/v1/style-packs/${last}`)).body.pack));
+    const notMine = (await buyer.get("/v1/style-packs?others=1")).body;
+    const allOfThem = await count(sql`select count(*)::int as n from style_packs where status = 'published' and author_id <> ${buyer.id}`);
+    check("style packs: others=1 leaves out one's own", notMine.total === allOfThem && notMine.total <= packCount - 125 && notMine.items.every((p: any) => p.authorId !== buyer.id), { total: notMine.total, allOfThem });
+    await sql`update style_packs set price = 99 where id = ${last}`;
+    const free = await count(sql`select count(*)::int as n from style_packs p where status = 'published' and (price <= 0 or author_id = ${reader.id} or exists (select 1 from style_pack_purchases b where b.pack_id = p.id and b.user_id = ${reader.id}))`);
+    check("style packs: usable=1 leaves out what would have to be bought", (await reader.get("/v1/style-packs?usable=1&limit=5")).body.total === free && free < packCount);
+    check("style packs: usable=1 without an account is what is free", (await call(null, "GET", "/v1/style-packs?usable=1&limit=5")).body.total === (await count(sql`select count(*)::int as n from style_packs where status = 'published' and price <= 0`)));
     check("a style pack that is not there", (await reader.get("/v1/style-packs/none")).status === 404);
 
     // orders: every step, on both sides, with the details that change whose move it is
@@ -964,6 +1000,7 @@ try {
       ["state=moving", (o) => !theirs(o) && !over(o)],
       ["state=done", (o) => !theirs(o) && over(o)],
       ["state=open", (o) => !over(o)],
+      ["side=creator&state=drafting", (o) => o.buyerId !== reader.id && ["in_progress", "revision_requested"].includes(o.status)],
       ["state=finished", (o) => ["completed", "refunded"].includes(o.status)],
       ["side=buyer", (o) => o.buyerId === reader.id],
       ["side=creator&state=waiting", (o) => o.buyerId !== reader.id && theirs(o)],

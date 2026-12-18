@@ -71,6 +71,10 @@ export const stylePacks = new Hono<Env>()
       const uid = c.get("user")?.id;
       const q = str(c.req.query("q"), 80);
       const category = str(c.req.query("category"), 40);
+      // the author sees their own in /mine
+      const others = c.req.query("others") === "1" && uid;
+      // for an app that may not sell: what can be taken without paying
+      const usable = c.req.query("usable") === "1";
       const { rows, ...more } = await page(asked(c), {
         name: "style-packs",
         max: 100,
@@ -83,6 +87,8 @@ export const stylePacks = new Hono<Env>()
         ],
         where: sql`status = 'published'
         ${category ? sql`and category = ${category}` : sql``}
+        ${others ? sql`and author_id <> ${others}` : sql``}
+        ${usable ? sql`and (price <= 0 ${uid ? sql`or author_id = ${uid} or exists (select 1 from style_pack_purchases p where p.user_id = ${uid} and p.pack_id = style_packs.id)` : sql``})` : sql``}
         ${q ? sql`and concat_ws(' ', title, description, author_name) ilike ${contains(q)}` : sql``}`,
       });
       const has = await ownedBy(uid);
