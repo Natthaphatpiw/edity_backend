@@ -11,8 +11,9 @@
  *
  * Everything passes through here, with Range, so clips can seek; the CDN keeps what is public. With
  * R2_DIRECT=1 clips and private files are answered with a redirect to a signed R2 link instead, which
- * costs no transfer here. It is off because on the night of the move (18 December 2026) R2's own links
- * stalled for viewers in Bangkok, while this server in Singapore read the same files without trouble.
+ * costs no transfer here. It is off because parts of a clip that nobody has read yet come very slowly
+ * from R2 to Bangkok. Measured on 19 December 2026 with a new 120 MB file, a piece of 1 MB at a time:
+ * 30 of 35 took more than 8 seconds over R2's own link, none of 35 through this server in Singapore.
  */
 import { Hono } from "hono";
 import { ENV } from "../env";
