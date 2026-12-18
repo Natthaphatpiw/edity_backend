@@ -1,7 +1,7 @@
 /**
  * Template feed (CapCut-style): browse, use, save, publish. Paid templates open with Pro, or one
  * at a time with credits. Finishing a clip with one (POST /:id/export) is what royalties count.
- * Covers live in Vercel Blob; the row keeps the URL.
+ * Covers live in the file store; the row keeps the address.
  */
 import { Hono } from "hono";
 import { contains, sql, tx, type Q } from "../db/sql";
@@ -31,22 +31,22 @@ const coverFolder = (templateId: string) => blobPath("templates", templateId);
 
 /**
  * Turns whatever cover the client sent into something safe to store: a data URL is uploaded to
- * Blob, a site path or this template's own stored cover is kept, anything else is refused (undefined).
+ * the store, a site path or this template's own stored cover is kept, anything else is refused (undefined).
  */
 async function storeCover(templateId: string, cover: unknown): Promise<string | undefined> {
   if (typeof cover !== "string" || !cover) return undefined;
   if (/^\/(?!\/)/.test(cover) || blobPathname(cover)?.startsWith(`${coverFolder(templateId)}/`)) return cover.slice(0, 500);
   if (!cover.startsWith("data:image/") || cover.length > MAX_COVER) return undefined;
   if (!blobReady()) {
-    // local development without a Blob store: keep the small image inline
-    console.warn("[blob] BLOB_READ_WRITE_TOKEN is not set — storing the template cover inline");
+    // local development without a file store: keep the small image inline
+    console.warn("[files] R2 is not set up — storing the template cover inline");
     return cover;
   }
   try {
     return await putDataUrl(`templates/${templateId}/cover`, cover);
   } catch (e) {
     // the template matters more than its picture: keep the cover inline rather than fail the save
-    console.error("[blob] cover upload failed — storing inline", e);
+    console.error("[files] cover upload failed — storing inline", e);
     return cover;
   }
 }
@@ -220,7 +220,7 @@ export const templates = new Hono<Env>()
       const u = requireUser(c);
       const tid = c.req.param("id");
       const b = (await c.req.json()) as { title?: string; description?: string; price?: number; publish?: boolean; spec?: TemplateSpec; cover?: string };
-      // upload before taking the row lock: Blob can take a second
+      // upload before taking the row lock: the store can take a second
       const newCover = b.cover && !b.cover.startsWith("/") ? await storeCover(tid, b.cover) : undefined;
       // only a cover uploaded by this request may be cleaned up if the save fails
       const uploaded = newCover && newCover !== b.cover ? newCover : undefined;

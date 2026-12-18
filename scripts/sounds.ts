@@ -2,7 +2,7 @@
  * Sound library → storage + the `sounds` table.
  *
  *   npm run db:sounds -- --files <folder> --site ../etidy/public   copies the files into the web app
- *   npm run db:sounds -- --files <folder>                          uploads the files to Vercel Blob
+ *   npm run db:sounds -- --files <folder>                          uploads the files to the file store
  *   npm run db:sounds -- --files <folder> --check                  only checks the list and the files
  *
  * data/sounds.json lists every sound with its licence and where it came from; `file` in each entry
@@ -11,8 +11,8 @@
  * Where the files go:
  * - `--site <public folder>`: next to the web app's built-in sounds (library/online/<kind>/<id>), served
  *   by the web app itself. Needs no storage token; the files are committed with the web app.
- * - otherwise Vercel Blob (`${BLOB_PREFIX}/sounds/<kind>/<id>`), which needs BLOB_READ_WRITE_TOKEN.
- *   A private store's files are served by this API, so those rows keep the path `/v1/files/…`.
+ * - otherwise the file store (`${BLOB_PREFIX}/sounds/<kind>/<id>`), which needs the R2_* values. Those
+ *   files are served by this API, so the rows keep the path `/v1/files/…`.
  * Either way a row keeps the URL, so moving a file later is one more run. Running it again is safe:
  * files keep their name and rows are updated in place.
  *
@@ -98,7 +98,7 @@ async function main() {
   if (flag("--check")) return console.log("check passed: nothing was written");
   const site = value("--site") ? resolve(value("--site")!) : null;
   if (site && !existsSync(site)) throw new Error(`no such folder: ${site}`);
-  if (!site && !blobReady()) throw new Error("BLOB_READ_WRITE_TOKEN is not set: pass --site <web app public folder> to keep the files with the web app instead");
+  if (!site && !blobReady()) throw new Error("R2 is not set up: pass --site <web app public folder> to keep the files with the web app instead");
 
   // the folder and the database must belong to the same environment: say both before writing
   const here = blobPath("sounds");
@@ -109,7 +109,7 @@ async function main() {
       return "(DATABASE_URL not set)";
     }
   })();
-  console.log(site ? `files → ${site}; rows → ${db}` : `files → Blob folder ${here}/; rows → ${db}`);
+  console.log(site ? `files → ${site}; rows → ${db}` : `files → store folder ${here}/; rows → ${db}`);
 
   await sql.file(resolve("supabase/migrations/2026-12-10-sounds.sql"));
   const have = new Map((await sql`select id, bytes, url from sounds`).map((r) => [r.id as string, r]));
@@ -130,7 +130,7 @@ async function main() {
       }
       url = `/${rel}`;
     } else {
-      // a file that is already in Blob with the same size is not sent again. "Already there" means
+      // a file that is already in the store with the same size is not sent again. "Already there" means
       // under this run's BLOB_PREFIX: a row written with another prefix points at a folder the API
       // of this environment does not serve, so the file is stored again and the row moves to it
       const stored = old && Number(old.bytes) === body.length && (old.url as string).includes(`/${here}/`);

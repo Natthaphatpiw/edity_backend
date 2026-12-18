@@ -9,7 +9,7 @@
  *   DATABASE_URL=postgres://postgres:local@localhost:54329/<db> npm run test:api
  *
  * It writes test accounts, so it refuses any database that is not on localhost. No AI is called
- * (scripts/fake-ai.mjs answers in its place), and files go to scripts/fake-blob.mjs, never to the real store.
+ * (scripts/fake-ai.mjs answers in its place), and files go to scripts/fake-r2.mjs, never to the real store.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -22,16 +22,16 @@ if (!/^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1):/.test(db)) {
   process.exit(1);
 }
 // another copy of this script, or a sandbox, may already hold the usual two
-const BLOB_PORT = Number(process.env.TEST_BLOB_PORT || 8797);
+const R2_PORT = Number(process.env.TEST_R2_PORT || 8797);
 const SLIP_PORT = Number(process.env.TEST_SLIP_PORT || 8796);
 const AI_PORT = Number(process.env.TEST_AI_PORT || 8794);
 const TIKTOK_PORT = Number(process.env.TEST_TIKTOK_PORT || 8793);
 Object.assign(process.env, {
   // .env never overrides what is already set, so nothing here can reach a real service
-  BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_local_test",
-  BLOB_ACCESS: "private",
+  R2_URL: `http://localhost:${R2_PORT}/edity-test`,
+  R2_ACCESS_KEY_ID: "local",
+  R2_SECRET_ACCESS_KEY: "local",
   BLOB_PREFIX: "edity",
-  VERCEL_BLOB_API_URL: `http://localhost:${BLOB_PORT}`,
   FILE_URL_SECRET: "test-secret",
   PUBLIC_URL: "http://localhost:8787",
   GEMINI_API_KEY: "",
@@ -56,7 +56,7 @@ Object.assign(process.env, {
   VERCEL: "",
   CORS_ORIGINS: "http://localhost:3000",
 });
-const blobServer = spawn(process.execPath, ["scripts/fake-blob.mjs"], { env: { ...process.env, FAKE_BLOB_PORT: String(BLOB_PORT) }, stdio: "ignore" });
+const store = spawn(process.execPath, ["scripts/fake-r2.mjs"], { env: { ...process.env, FAKE_R2_PORT: String(R2_PORT), FAKE_R2_DIR: "" }, stdio: "ignore" });
 
 /** what the slip service answers next */
 let slipAnswer: { status: number; body: unknown } = { status: 200, body: {} };
@@ -72,6 +72,8 @@ const slipServer = createServer((req, res) => {
 
 const { app } = await import("../src/app");
 const { sql } = await import("../src/db/sql");
+const r2 = await import("../src/lib/r2");
+const { fileUrl, viewableUrl } = await import("../src/lib/blob");
 type Piece = import("../src/lib/page").Piece;
 
 // the request log and expected refusals are noise here: VERBOSE=1 shows them
@@ -113,10 +115,20 @@ async function person(name: string, role: "creator" | "brand", o: { admin?: bool
 }
 type Person = Awaited<ReturnType<typeof person>>;
 const credits = async (p: Person) => Number((await sql`select credits from users where id = ${p.id}`)[0].credits);
-/** puts a file where the browser would have uploaded it; returns its blob URL */
+/** puts a file where the browser would have uploaded it; returns its address */
 async function file(pathname: string, type: string, text = randomBytes(40).toString("hex")): Promise<string> {
-  const r = await fetch(`http://localhost:${BLOB_PORT}/?pathname=${encodeURIComponent(pathname)}`, { method: "PUT", headers: { "x-content-type": type }, body: text });
-  return ((await r.json()) as { url: string }).url;
+  await r2.putObject(pathname, Buffer.from(text), type);
+  return fileUrl(pathname);
+}
+/** the names in the store that begin with `prefix` */
+const inStore = async (prefix: string) => (await r2.listObjects(prefix)).map((f) => f.key);
+/** opens a link the way a player does: the API sends it on to the store */
+async function openLink(link: string): Promise<{ status: number; text: string }> {
+  const u = new URL(link);
+  const r = await app.request(u.pathname + u.search);
+  if (r.status !== 302) return { status: r.status, text: "" };
+  const f = await fetch(r.headers.get("location")!);
+  return { status: f.status, text: await f.text() };
 }
 const slip = (p: Person, text?: string) => file(`edity/docs/${p.id}/slip-${randomBytes(4).toString("hex")}.png`, "image/png", text);
 async function publishCreator(p: Person, handle: string) {
@@ -195,7 +207,7 @@ try {
   const queued = queue.body.review?.find((x: any) => x.id === pay.id);
   check("the admin sees the slip", !!queued?.slipUrl && queued.user.id === brand.id, queue.body?.review);
   const slipFile = new URL(queued.slipUrl);
-  check("the slip opens with its signed link only", (await app.request(slipFile.pathname + slipFile.search)).status === 200 && (await app.request(slipFile.pathname)).status === 403);
+  check("the slip opens with its signed link only", (await openLink(queued.slipUrl)).status === 200 && (await app.request(slipFile.pathname)).status === 403);
   check("rejecting needs a reason", (await admin.post(`/v1/admin/money/payments/${pay.id}/reject`, { note: "" })).status === 400);
   check("rejecting tells the buyer why", (await admin.post(`/v1/admin/money/payments/${pay.id}/reject`, { note: "ยอดเงินไม่ตรง" })).body.payment?.status === "rejected" && (await brand.get(`/v1/payments/${pay.id}`)).body.payment.note === "ยอดเงินไม่ตรง");
   await brand.post(`/v1/payments/${pay.id}/slip`, { slipUrl: await slip(brand) });
@@ -287,7 +299,7 @@ try {
   const leak = JSON.stringify(buyerRoom.body);
   check("the buyer sees the watermarked copy only", buyerRoom.body.role === "buyer" && buyerRoom.body.streamUrl.includes("/previews/") && !leak.includes("/videos/") && !buyerRoom.body.downloadUrl, buyerRoom.body);
   const stream = new URL(buyerRoom.body.streamUrl);
-  check("the copy needs its signed link", (await app.request(stream.pathname + stream.search)).status === 200 && (await app.request(stream.pathname)).status === 403);
+  check("the copy needs its signed link", (await openLink(buyerRoom.body.streamUrl)).status === 200 && (await app.request(stream.pathname)).status === 403);
   check("a pinned comment", (await brand.post(`/v1/reviews/${token}/comments`, { timeSec: 3.24, text: "ตัวหนังสือเล็กไป", tag: "caption" })).body.comment?.timeSec === 3.2);
   check("the creator cannot approve their own draft", (await creator.post(`/v1/reviews/${token}/approve`)).status === 403);
   const changes = await brand.post(`/v1/reviews/${token}/changes`);
@@ -685,9 +697,18 @@ try {
     const [{ n: tooOld }] = await sql`select count(*)::int as n from ai_jobs where created_at < now() - make_interval(days => ${JOB_KEEP_DAYS})`;
     check("the daily sweep removes old results", swept.body.aiJobs >= 1 && tooOld === 0 && (await maker.get(`/v1/ai/jobs/${almost}`)).status === 200, swept.body);
 
-    section("pictures, templates and openings after the app was closed");
+    section("a clip handed to the AI");
     await sql`update users set credits = 200, credit_carry = 0 where id = ${maker.id}`;
-    const kept = async () => ((await (await fetch(`http://localhost:${BLOB_PORT}/?prefix=${encodeURIComponent(`edity/ai-made/${maker.id}/`)}`)).json()) as { blobs: { pathname: string; url: string }[] }).blobs;
+    const clip17 = randomBytes(17 * 1048576);
+    const staged = (await maker.post("/v1/uploads", { kind: "ai", name: "clip.mp4", contentType: "video/mp4", size: clip17.length })).body;
+    for (const part of staged.parts.left) await fetch(part.url, { method: "PUT", body: clip17.subarray((part.n - 1) * staged.parts.partSize, part.n * staged.parts.partSize) });
+    await maker.post("/v1/uploads/finish", { ticket: staged.parts.ticket });
+    const handed = await maker.post("/v1/ai/upload", { blobUrl: staged.url, name: "clip.mp4", mimeType: "video/mp4" });
+    check("goes from the store to Gemini, and is deleted", handed.status === 200 && handed.body.state === "ACTIVE" && (await inStore("edity/ai/")).length === 0, handed);
+    check("only from the store's own folder for it", (await maker.post("/v1/ai/upload", { blobUrl: "https://example.com/a.mp4" })).status === 400 && (await maker.post("/v1/ai/upload", { blobUrl: await slip(maker) })).status === 400 && (await maker.post("/v1/ai/upload", { blobUrl: staged.url })).status === 404);
+
+    section("pictures, templates and openings after the app was closed");
+    const pictures = () => inStore(`edity/ai-made/${maker.id}/`);
     const png = (r: any) => Buffer.from(r?.image?.data ?? "", "base64").subarray(1, 4).toString() === "PNG";
     const place = (name: string, step: string) => ({ "x-edity-run": `run_${run}_${name}`, "x-edity-step": step });
     const draw = { mode: "generate", provider: "gemini", prompt: "หยดเซรั่มบนกระจก", look: "realistic", style: "mood-scene", aspect: "1:1", enhance: true };
@@ -699,12 +720,12 @@ try {
     check("asked for again it is the same picture, at no cost", same.status === 200 && isDeepStrictEqual(same.body, first.body) && ai.state.calls.image === 1 && 200 - (await credits(maker)) === cost, { calls: ai.state.calls });
     const drawnJob = (await jobsOf(maker, `?run=run_${run}_img`)).jobs[0];
     const raw = (await sql`select result from ai_jobs where id = ${drawnJob.id}`)[0].result as any;
-    check("its file is in Blob, not in the table", drawnJob.kind === "image" && !raw.image.data && raw.image.file.includes(`/ai-made/${maker.id}/`) && raw.image.credit.source === "gemini" && (await kept()).length === 1, raw);
+    check("its file is in the store, not in the table", drawnJob.kind === "image" && !raw.image.data && raw.image.file.includes(`/ai-made/${maker.id}/`) && raw.image.credit.source === "gemini" && (await pictures()).length === 1, raw);
     const bare = new URL(raw.image.file);
     check("the file opens for nobody by its address", (await app.request(bare.pathname)).status === 403 && !JSON.stringify(first.body).includes("ai-made"));
     check("the job opens it for its owner only", isDeepStrictEqual((await maker.get(drawnJob.resultPath)).body.result, first.body) && (await other.get(drawnJob.resultPath)).status === 404);
     const plain = await maker.post("/v1/ai/image", draw);
-    check("without a step it is drawn as before and not kept", plain.status === 200 && png(plain.body) && ai.state.calls.image === 2 && (await kept()).length === 1);
+    check("without a step it is drawn as before and not kept", plain.status === 200 && png(plain.body) && ai.state.calls.image === 2 && (await pictures()).length === 1);
     ai.state.delay.image = 400;
     const racing = maker.post("/v1/ai/image", draw, place("img2", "image"));
     await new Promise((r) => setTimeout(r, 250));
@@ -712,7 +733,7 @@ try {
     check("while it is being drawn the app is told which job to wait for", busyNow.status === 409 && busyNow.body.code === "running" && (await maker.get(`/v1/ai/jobs/${busyNow.body.id}`)).body.status === "running", busyNow);
     const spent = await credits(maker);
     await maker.del(`/v1/ai/jobs/${busyNow.body.id}`);
-    check("a picture nobody wants any more is not charged and not kept", (await racing).status === 200 && (await credits(maker)) === spent && (await kept()).length === 1);
+    check("a picture nobody wants any more is not charged and not kept", (await racing).status === 200 && (await credits(maker)) === spent && (await pictures()).length === 1);
     ai.state.delay.image = 60;
     ai.state.fail.image = true;
     const noPicture = await maker.post("/v1/ai/image", draw, place("img3", "image"));
@@ -736,9 +757,9 @@ try {
     process.env.CRON_SECRET = "sweep-secret";
     await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
     process.env.CRON_SECRET = "";
-    const left = await kept();
-    check("a week later the file goes with its row", left.length === 1 && !left[0].pathname.includes(drawnJob.id), left);
-    await fetch(`http://localhost:${BLOB_PORT}/delete`, { method: "POST", body: JSON.stringify({ urls: left.map((b) => b.url) }) });
+    const left = await pictures();
+    check("a week later the file goes with its row", left.length === 1 && !left[0].includes(drawnJob.id), left);
+    for (const name of left) await r2.deleteObject(name);
     await sql`update users set credits = 100 where id = ${maker.id}`;
     const missing = await maker.post("/v1/ai/image", draw, place("img3", "image"));
     check("a picture whose file is gone counts as expired, not as running", missing.status === 410 && missing.body.code === "expired" && (await maker.get(`/v1/ai/jobs/${(await jobsOf(maker, `?run=run_${run}_img3`)).jobs[0].id}`)).status === 404, missing);
@@ -799,13 +820,46 @@ try {
   check("the words and presets", wordList.labels.ORDER_STATUS.in_progress === "กำลังทำงาน" && wordList.library.music.length > 0 && wordList.library.sfx.every((s: any) => /^https:/.test(s.url)) && Object.keys(wordList.editor.fonts).length > 0, Object.keys(wordList));
   check("are not sent twice", (await app.request("/v1/app/catalog", { headers: { "if-none-match": words.headers.get("etag")! } })).status === 304);
 
-  section("phone apps: one file, one request");
-  const target = await creator.post("/v1/uploads", { kind: "video", name: "คลิป ของ ฉัน.mp4", contentType: "video/mp4", size: 9 });
-  const put = await fetch(target.body.url, { method: target.body.method, headers: target.body.headers, body: "APP CLIP!" });
-  const stored = ((await put.json()) as { url: string }).url;
-  check("the app sends the file where it is told", target.status === 200 && put.status === 200 && stored.includes(`/edity/videos/${creator.id}/`), { target: target.body, stored });
-  check("and the library takes it", (await creator.post("/v1/hub/videos", { url: stored, title: "จากแอป", duration: 3, width: 1080, height: 1920 })).body.video?.bytes === 9);
-  check("a wrong type is refused", (await creator.post("/v1/uploads", { kind: "video", name: "a.exe", contentType: "application/x-msdownload" })).status === 400);
+  section("uploads go straight to the store");
+  // the worked example of Amazon's own documentation: a signature we did not compute ourselves
+  const example = r2.signature(
+    { method: "GET", path: "/test.txt", headers: { host: "examplebucket.s3.amazonaws.com" }, body: "UNSIGNED-PAYLOAD", date: "20130524T000000Z", query: { "X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Credential": "AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request", "X-Amz-Date": "20130524T000000Z", "X-Amz-Expires": "86400", "X-Amz-SignedHeaders": "host" } },
+    { secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", region: "us-east-1" },
+  );
+  check("requests are signed as Amazon's example is", example.value === "aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404", example);
+  const target = (await creator.post("/v1/uploads", { kind: "video", name: "คลิป ของ ฉัน.mp4", contentType: "video/mp4", size: 9 })).body;
+  const send = (body: string, headers = target.put.headers) => fetch(target.put.url, { method: "PUT", headers, body }).then((r) => r.status);
+  check("a link takes no other size or type", (await send("TOO LONG A CLIP")) === 403 && (await send("APP CLIP!", { ...target.put.headers, "content-type": "text/html" })) === 403);
+  check("the file goes where the API says", (await send("APP CLIP!")) === 200 && target.url.includes(`/v1/files/edity/videos/${creator.id}/`) && !target.parts, target);
+  check("and is never written over", (await send("ANOTHER 1")) === 412);
+  check("the library takes it", (await creator.post("/v1/hub/videos", { url: target.url, title: "จากแอป", duration: 3, width: 1080, height: 1920 })).body.video?.bytes === 9);
+  const opened = await app.request(new URL(target.url).pathname);
+  const middle = await fetch(opened.headers.get("location")!, { headers: { range: "bytes=4-7" } });
+  check("a clip opens from the store itself, and can be read from the middle", opened.status === 302 && middle.status === 206 && (await middle.text()) === "CLIP" && middle.headers.get("content-type") === "video/mp4", opened.headers.get("location"));
+
+  const MB = 1048576;
+  const bytes17 = randomBytes(17 * MB);
+  const parted = (await creator.post("/v1/uploads", { kind: "video", name: "long.mov", contentType: "video/quicktime", size: bytes17.length })).body;
+  const sendPart = (p: { n: number; url: string }, part = bytes17.subarray((p.n - 1) * parted.parts.partSize, p.n * parted.parts.partSize)) => fetch(p.url, { method: "PUT", body: part }).then((r) => r.status);
+  const finish = (who = creator, ticket = parted.parts.ticket) => who.post("/v1/uploads/finish", { ticket });
+  check("a large file goes in parts", !parted.put && parted.parts.left.map((p: { n: number }) => p.n).join() === "1,2,3" && parted.parts.partSize === 8 * MB, parted);
+  check("which take no other size either", (await sendPart(parted.parts.left[2], bytes17.subarray(0, 8 * MB))) === 403);
+  await Promise.all([sendPart(parted.parts.left[0]), sendPart(parted.parts.left[2])]);
+  const missing = (await finish()).body;
+  check("what is missing is named, with a new link", missing.left.length === 1 && missing.left[0].n === 2 && (await r2.headObject(new URL(parted.url).pathname.slice(10))) === null, missing);
+  check("nobody else finishes it, nor with a changed ticket", (await finish(brand)).status === 400 && (await finish(creator, `x${parted.parts.ticket}`)).status === 400);
+  await sendPart(missing.left[0]);
+  const joined = [await finish(), await finish()];
+  check("then it is whole, also when asked twice", joined.every((r) => r.status === 200 && r.body.url === parted.url && !r.body.left.length), joined);
+  const whole17 = await r2.getObject(new URL(parted.url).pathname.slice(10));
+  check("byte for byte, with its type", Buffer.from(await whole17.arrayBuffer()).equals(bytes17) && whole17.headers.get("content-type") === "video/quicktime");
+
+  const paper = await slip(creator);
+  const oldAddress = paper.replace(/^.*\/v1\/files\//, "https://abc123.private.blob.vercel-storage.com/");
+  check("private files open through a signed link only", (await app.request(new URL(paper).pathname)).status === 403);
+  const papers = [paper, oldAddress].map((x) => viewableUrl(x, `edity/docs/${creator.id}`));
+  check("a row from before the move opens the same file", papers[0] === papers[1] && (await openLink(papers[1])).status === 200, papers);
+  check("a wrong type is refused", (await creator.post("/v1/uploads", { kind: "video", name: "a.exe", contentType: "application/x-msdownload", size: 9 })).status === 400);
   check("a file over the plan's limit too", (await creator.post("/v1/uploads", { kind: "video", name: "a.mp4", contentType: "video/mp4", size: 9e12 })).status === 413);
   check("and a visitor", (await call(null, "POST", "/v1/uploads", { kind: "video", name: "a.mp4", contentType: "video/mp4" })).status === 401);
   const big = await file(`edity/videos/${creator.id}/big.mp4`, "video/mp4", "BIG");
@@ -1959,7 +2013,7 @@ try {
     const project = (id: string, o: object = {}) => ({ id, name: "งานแรก", aspectRatio: "9:16", fps: 30, background: "#000", tracks: [{ id: "t1", kind: "video" }], clips: [{ id: "c1", trackId: "t1", start: 2, duration: 6.5, assetId: "a1" }], assets: [asset("a1"), asset("a2"), asset("lib1", "library")], ...o });
     const put = (p: Person, id: string, o: Record<string, unknown> = {}) => p.put(`/v1/projects/${id}`, { baseVersion: 0, saveId: randomBytes(6).toString("hex"), device: "Chrome บน Mac", data: project(id), ...o });
     const keep = (p: Person, assetId: string, text: string, type = "video/mp4", owner = p) => file(`edity/projects/${owner.id}/${assetId}-${randomBytes(3).toString("hex")}.mp4`, type, text).then((url) => p.post("/v1/projects/files", { assetId, url, name: `${assetId}.mp4` }));
-    const stored = async () => ((await (await fetch(`http://localhost:${BLOB_PORT}/?prefix=${encodeURIComponent(`edity/projects/${me.id}/`)}`)).json()) as { blobs: unknown[] }).blobs.length;
+    const stored = async () => (await inStore(`edity/projects/${me.id}/`)).length;
 
     const a = await put(me, "p1", { saveId: "s1" });
     check("a project is saved", a.status === 200 && a.body.project.version === 1 && a.body.project.duration === 8.5 && a.body.project.files === 2 && a.body.missing.length === 0 && a.body.project.keepFiles === false, a.body);
@@ -1993,8 +2047,8 @@ try {
     const now1 = (await me.get("/v1/projects/p1")).body;
     check("the project counts it and links to it", now1.project.filesKept === 1 && now1.files.length === 1 && now1.files[0].assetId === "a1");
     const link = new URL(now1.files[0].url);
-    const got = await app.request(link.pathname + link.search);
-    check("the link opens, and no other does", got.status === 200 && (await got.text()) === "first file" && (await app.request(link.pathname)).status >= 400);
+    const got = await openLink(link.href);
+    check("the link opens, and no other does", got.status === 200 && got.text === "first file" && (await app.request(link.pathname)).status >= 400);
     const state = (await me.get("/v1/auth/me")).body;
     const plan = (await me.get("/v1/payments/plan")).body?.storage ?? state.plan?.storage ?? state.storage;
     check("it counts against the plan's storage", !plan || plan.projectBytes === 10, plan);
@@ -2002,9 +2056,8 @@ try {
     const noRoom = await keep(me, "a2", "no room");
     check("no room: refused, and the file is not left behind", noRoom.status === 413 && noRoom.body.code === "storage" && (await stored()) === 1, noRoom.body);
     await sql`delete from creator_videos where id = ${`vid_${run}`}`;
-    const token = (await me.post("/v1/uploads", { type: "blob.generate-client-token", payload: { pathname: `edity/projects/${me.id}/a2.mp4`, callbackUrl: "", clientPayload: JSON.stringify({ kind: "project" }), multipart: false } })).status;
-    const wrong = (await me.post("/v1/uploads", { type: "blob.generate-client-token", payload: { pathname: `edity/projects/${other.id}/a2.mp4`, callbackUrl: "", clientPayload: JSON.stringify({ kind: "project" }), multipart: false } })).status;
-    check("uploads go to their own folder only", token === 200 && wrong === 400, { token, wrong });
+    const own = await me.post("/v1/uploads", { kind: "project", name: "a2.mp4", contentType: "video/mp4", size: 5, pathname: `edity/projects/${other.id}/a2.mp4` });
+    check("uploads go to their own folder only", own.status === 200 && own.body.url.includes(`/edity/projects/${me.id}/a2-`), own);
 
     await put(me, "p2", { baseVersion: 1, keepFiles: true });
     const late = await me.del("/v1/projects/p1?version=2");
@@ -2115,7 +2168,6 @@ try {
     }
     return out;
   };
-  const blobs = async (folder: string) => ((await (await fetch(`http://localhost:${BLOB_PORT}/?prefix=${encodeURIComponent(folder)}`)).json()) as { blobs: { pathname: string }[] }).blobs.map((b) => b.pathname);
   const bye = (p: Person, body: unknown = { confirm: "DELETE" }) => p.post("/v1/me/delete", body);
   check("not without the word", (await bye(creator, {})).status === 400 && (await bye(creator, { confirm: "delete" })).status === 400);
   check("not signed out", (await call(null, "POST", "/v1/me/delete", { confirm: "DELETE" })).status === 401);
@@ -2133,7 +2185,7 @@ try {
   await creator.put("/v1/hub/channel", { account: `@${`n${run}`}`, followers: 10 });
   await sql`insert into projects (user_id, id, name, aspect_ratio, data) values (${creator.id}, 'bye', ${`ชื่อจริง${run}`}, '9:16', ${sql.json({ name: `ชื่อจริง${run}` })})`;
   await sql`insert into project_media (user_id, asset_id, url, name, content_type, bytes) values (${creator.id}, 'a1', ${await file(`edity/projects/${creator.id}/a1.mp4`, "video/mp4")}, ${`ชื่อจริง${run}.mp4`}, 'video/mp4', 80)`;
-  const ownClips = (await blobs(`edity/videos/${creator.id}/`)).length;
+  const ownClips = (await inStore(`edity/videos/${creator.id}/`)).length;
   const roomsOfBuyers = await sql`select r.video_url from review_links r join orders o on o.id = r.order_id where r.owner_id = ${creator.id}`;
   const gone = await bye(creator);
   check("deleted", gone.status === 200 && gone.body.ok === true, gone.body);
@@ -2144,10 +2196,10 @@ try {
   }
   const afterBye = (await sql`select (select count(*) from orders)::int as orders, (select count(*) from payment_orders)::int as payments, (select count(*) from payouts)::int as payouts, (select count(*) from reviews)::int as reviews`)[0];
   check("orders, payments, payouts and reviews stay", JSON.stringify(afterBye) === JSON.stringify(beforeBye), { beforeBye, afterBye });
-  const left = await blobs(`edity/videos/${creator.id}/`);
+  const left = await inStore(`edity/videos/${creator.id}/`);
   check("the clips are gone, but for those a buyer paid for", ownClips > 3 && left.length === new Set(roomsOfBuyers.map((r) => r.video_url)).size && roomsOfBuyers.length > 0, { ownClips, left });
-  check("so are the projects and their files, and the channel's numbers", (await blobs(`edity/projects/${creator.id}/`)).length === 0 && !(await traces(`n${run}`)).length);
-  check("and so are the pictures", (await blobs(`edity/images/${creator.id}/`)).length === 0);
+  check("so are the projects and their files, and the channel's numbers", (await inStore(`edity/projects/${creator.id}/`)).length === 0 && !(await traces(`n${run}`)).length);
+  check("and so are the pictures", (await inStore(`edity/images/${creator.id}/`)).length === 0);
   const theirs = await brand.get(`/v1/market/orders/${o.id}`);
   check("the buyer still opens the order", theirs.status === 200 && theirs.body.order.creatorName === "ผู้ใช้ที่ลบบัญชี", theirs.body);
   check("the profile and its services are not for sale", (await brand.get(`/v1/market/creators/${creatorId}`)).status === 404 && (await brand.post("/v1/market/orders", { serviceId })).status === 404);
@@ -2165,7 +2217,7 @@ try {
   const gone2 = await bye(brand);
   const left2 = [...(await traces(`ร้านจริง${run}`)), ...(await traces(`shop${run}`)), ...(await traces(brand.email))];
   check("an employer too", gone2.status === 200 && !left2.length, { gone2, left2 });
-  check("their slips stay with the accounts", (await blobs(`edity/docs/${brand.id}/`)).length === new Set((await sql`select slip_url from payment_orders where user_id = ${brand.id} and slip_url is not null`).map((r) => r.slip_url)).size);
+  check("their slips stay with the accounts", (await inStore(`edity/docs/${brand.id}/`)).length === new Set((await sql`select slip_url from payment_orders where user_id = ${brand.id} and slip_url is not null`).map((r) => r.slip_url)).size);
   check("their jobs are off the board", (await sql`select 1 from jobs where owner_id = ${brand.id} and status = 'open'`).length === 0);
   check("a second time", (await bye(brand)).status === 401);
 } catch (e) {
@@ -2173,7 +2225,7 @@ try {
   console.error(e);
 } finally {
   console.log(`\n${passed} passed, ${failed.length} failed`);
-  blobServer.kill();
+  store.kill();
   slipServer.close();
   await sql.end();
   process.exit(failed.length ? 1 : 0);

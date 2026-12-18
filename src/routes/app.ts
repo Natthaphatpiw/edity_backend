@@ -53,7 +53,7 @@ async function settings(platform: string | undefined, version: string): Promise<
       push: await pushReady(platform ?? ""),
       styles: true,
     },
-    uploads: await uploadStatus(),
+    uploads: uploadStatus(),
   };
 }
 

@@ -29,11 +29,11 @@ Contents: 1 Basics · 2 Sign-in · 3 Screens and endpoints · 4 Endpoint referen
 |---|---|---|
 | `https://editybackend.vercel.app` | The API, all `/v1/...` paths | One Vercel function in Singapore, hard limit 300 s per request |
 | `https://www.edityaicreate.com` | Sign-in (`/api/auth/*`) and static files | **Sign-in is not on the API host.** Use `www`: that is the address sign-in runs on |
-| `https://vercel.com/api/blob` | Direct file upload | Only with a short-lived token from `POST /v1/uploads` |
+| `https://<account>.r2.cloudflarestorage.com` | Files, up and down | Only through links the API gives: `POST /v1/uploads`, and the redirect of `/v1/files/…` |
 
 Keep all three in the app's build config. `GET /v1/app/config` (4.19) can move the second one.
 
-**Local development.** API `npm run dev` on `http://localhost:8787`, web app on `http://localhost:3000`, and `node scripts/fake-blob.mjs` (port 8798) as a stand-in for Blob storage. On this setup the web host prints email codes in its log when no Resend key is set.
+**Local development.** API `npm run dev` on `http://localhost:8787`, web app on `http://localhost:3000`, and `node scripts/fake-r2.mjs` (port 8798) as a stand-in for the file store. On this setup the web host prints email codes in its log when no Resend key is set.
 
 ### 1.2 Headers
 
@@ -81,7 +81,7 @@ The API does not check `Origin`, cookies or CSRF. CORS only limits browsers, so 
 | 403 | `removed` | The Edity team took the service or job post down: no edit, no hire, no payment for an order that has not started | Show the text, load the thing again (4.21) |
 | 404 | | Not found **or not yours** | |
 | 413 | `storage`, `plan` | Storage full, or file over the plan's limit | Offer Pro or delete clips |
-| 413 | none, body may be HTML | Body over about 4.5 MB, refused by Vercel before the API sees it | Upload through Blob instead |
+| 413 | none, body may be HTML | Body over about 4.5 MB, refused by Vercel before the API sees it | Upload through 5.3 instead |
 | 422 | | The AI refused or could not read the file | |
 | 429 | | Daily or per-minute limit; the text says which | Show, do not retry |
 | 499 | | A queued AI job was cancelled | Ignore |
@@ -657,7 +657,7 @@ interface ServiceInput {            // POST /v1/hub/services, PUT /v1/hub/servic
 }
 
 interface VideoInput {              // POST /v1/hub/videos, after the file is uploaded with kind "video"
-  url: string; thumb?: string;      // Blob urls from 5.3 (kinds "video" and "image")
+  url: string; thumb?: string;      // addresses from 5.3 (kinds "video" and "image")
   title: string;                    // ≤100
   duration: number; width: number; height: number;
   source: "edity" | "upload";
@@ -1077,75 +1077,49 @@ With a reference clip and no text of the user, send only the length line, or an 
 
 ### 5.3 Uploading a file (plain HTTP)
 
-The API never takes a large file itself (body limit about 4.5 MB). The client asks the API for a token for one path and sends the bytes straight to Vercel Blob.
+The API never takes a large file itself (body limit about 4.5 MB). The client asks the API for a link and sends the bytes straight to the store. The server makes the path, the links and the headers; the app only follows, and knows nothing about the store.
 
-**The short way (new): one request, for files up to about 50 MB.** The server makes the path and the headers, the app only follows:
-
-```json
-POST https://editybackend.vercel.app/v1/uploads
-{ "kind": "video", "name": "my clip.mp4", "contentType": "video/mp4", "size": 18234411 }
-→ { "method": "PUT", "url": "https://vercel.com/api/blob/?pathname=…", "headers": { "authorization": "Bearer …", "x-content-type": "video/mp4", … } }
-```
-
-`kind` is `ai`, `image`, `video`, `preview` or `doc`; for a file of an order send `"orderId": "ord_…"` instead. Send the bytes with exactly this method, address and headers, within the hour. The answer of that request holds `url`: use it in every later call. `size` is optional and lets the server refuse before anything is sent: 400 for a type that is not allowed, 413 for a file over the limit, plus the errors of the table below. Larger files go in parts, the long way:
-
-**Step 1. Where may it go?** `GET /v1/uploads/status` → `prefix`, `access`. If `ready` is false, uploads are off.
-
-**Step 2. Token** (auth)
+**Step 1. Ask** (auth)
 
 ```json
 POST https://editybackend.vercel.app/v1/uploads
-{ "type": "blob.generate-client-token",
-  "payload": { "pathname": "<prefix>/videos/<userId>/my-clip.mp4",
-               "clientPayload": "{\"kind\":\"video\"}",
-               "multipart": false } }
-→ { "type": "blob.generate-client-token", "clientToken": "vercel_blob_client_<STOREID>_<base64>" }
+{ "kind": "video", "name": "my clip.mp4", "contentType": "video/mp4", "size": 8234411 }
+→ { "url": "https://editybackend.vercel.app/v1/files/edity/videos/…",
+    "put": { "url": "https://….r2.cloudflarestorage.com/…", "headers": { "content-type": "video/mp4", "if-none-match": "*" } } }
 ```
 
-`clientPayload` is a **string** holding JSON. The token is good for 1 hour and only for that `pathname`.
+For a file of an order send `"orderId": "ord_…"` instead of `kind`. `size` is the exact number of bytes: the link takes nothing else. `url` is the file's address for every later call. If `GET /v1/uploads/status` says `ready: false`, uploads are off.
 
-| `clientPayload` | `pathname` must start with | Types | Limit |
-|---|---|---|---|
-| `{"kind":"ai"}` | `<prefix>/ai/` | video | 500 MB. Deleted after about a day |
-| `{"kind":"video"}` | `<prefix>/videos/<userId>/` | mp4, quicktime, webm | Plan file size and room left. 402 `plan`, 413 `storage` |
-| `{"kind":"image"}` | `<prefix>/images/<userId>/` | jpeg, png, webp | 5 MB, 80 a day |
-| `{"kind":"preview"}` | `<prefix>/previews/<userId>/` | mp4, webm | 200 MB, 40 a day |
-| `{"kind":"doc"}` | `<prefix>/docs/<userId>/` | pdf, jpeg, png, webp | 10 MB, 40 a day. Opened through signed links only |
-| `{"orderId":"ord_…"}` | `<prefix>/orders/<orderId>/` | video, image, audio | 500 MB, only the two parties |
+| What | Types | Limit |
+|---|---|---|
+| `kind: "ai"` | video | 500 MB. Deleted after about a day |
+| `kind: "video"` | mp4, quicktime, webm | Plan file size and room left. 402 `plan`, 413 `storage` |
+| `kind: "project"` | video, image, audio | As `video`. Send `X-Edity-Account` |
+| `kind: "image"` | jpeg, png, webp | 5 MB, 80 a day |
+| `kind: "preview"` | mp4, webm | 200 MB, 40 a day |
+| `kind: "doc"` | pdf, jpeg, png, webp | 10 MB, 40 a day. Opened through signed links only |
+| `orderId` | video, image, audio | 500 MB, only the two parties |
 
-File name: ASCII letters, digits, `-`, `_` (others become `-`), ≤60 characters, extension kept. No `//` in the path. The store adds a random suffix, so names never clash.
+400 for a type that is not allowed, 413 for a file over the limit.
 
-**Step 3a. Up to 50 MB: one request** (measured against the SDK)
+**Step 2a. `put`: one request.** PUT the file with these headers and a `Content-Length` (never chunked). 200 is stored. 412 is stored too: an earlier try arrived and only its answer was lost.
 
-```
-PUT https://vercel.com/api/blob/?pathname=<url-encoded pathname>
-authorization: Bearer <clientToken>
-x-api-version: 13
-x-vercel-blob-access: <access from step 1>
-x-vercel-blob-store-id: <STOREID, the 4th part of the token split at "_">
-x-content-type: video/mp4
-x-api-blob-request-id: <STOREID>:<unix ms>:<random hex>
-x-api-blob-request-attempt: 0
+**Step 2b. `parts`: a file over 16 MB.**
 
-<raw bytes>
-→ { "url", "downloadUrl", "pathname", "contentType", "contentDisposition", "etag" }
+```json
+→ { "url": "…", "parts": { "ticket": "…", "partSize": 8388608, "left": [{ "n": 1, "url": "…" }, { "n": 2, "url": "…" }] } }
 ```
 
-Use **`url` from this answer** in every later call; its path has the random suffix. Do not send the SDK's optional headers for suffix, overwrite or cache: the token already holds them.
+PUT bytes `(n - 1) * partSize` up to `n * partSize` of the file to the link of part `n`, without other headers; the last part is the rest. Parts may go at the same time (all clients send 4). Then:
 
-**Step 3b. Larger: in parts.** Ask for the token with `"multipart": true`, then, always with the headers above:
+```json
+POST https://editybackend.vercel.app/v1/uploads/finish   { "ticket": "…" }
+→ { "url": "…", "left": [] }
+```
 
-| Request | Extra headers | Body | Answer |
-|---|---|---|---|
-| `POST https://vercel.com/api/blob/mpu?pathname=…` | `x-mpu-action: create` | empty | `{key, uploadId}` |
-| same address, once per part | `x-mpu-action: upload`, `x-mpu-key: <url-encoded key>`, `x-mpu-upload-id`, `x-mpu-part-number: 1…n` | 8 MiB (8,388,608 bytes), the last part is the rest | `{etag}` |
-| same address | `x-mpu-action: complete`, `x-mpu-key`, `x-mpu-upload-id`, `content-type: application/json` | `[{"partNumber": 1, "etag": "…"}, …]` | as in 3a |
+`left` is empty when the file is whole. Otherwise it names the parts that are not there, with fresh links: send them and ask again. Keep the ticket (it holds for a day) and an upload goes on after the app was closed by asking `finish` first. 410: too late, start at step 1.
 
-`pathname` in the query stays the one the token was made for. Parts may go at the same time (the web sends up to 6). This is the form to use with a background `URLSession` or `WorkManager`: each part is its own file-backed request.
-
-**Errors from Blob:** `{"error": {"code", "message"}}`. Retry with a growing pause on `unknown_error`, `service_unavailable`, `internal_server_error`, `rate_limited` (raise `x-api-blob-request-attempt`). Ask for a new token on `client_token_expired`. `file_too_large`, `content_type_not_allowed`, `client_token_pathname_mismatch` are final.
-
-This wire format is Vercel's own SDK protocol, not a documented public API: it can change with an SDK upgrade. The short way does not depend on it, the upload in parts does.
+**When a PUT fails:** try again with a growing pause on a network error, 408, 429 and 5xx. 403 means the link is older than an hour: for parts ask `finish`, for a whole file start at step 1.
 
 **Step 4. Tell the API:** `POST /v1/hub/videos`, `/v1/reviews`, `/v1/payments/:id/slip`, `PUT /v1/hub/profile`, or the AI upload below.
 
@@ -1425,7 +1399,6 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 **Not verified**
 
 - Nothing was tried against production. Values set by environment variables there (packs, prices, plan limits, whether the queue, Google or payments are on, whether Blob is public or private) are the defaults in the code. Read them at run time from `/v1/ai/status`, `/v1/uploads/status`, `/v1/payments/catalog`, `/v1/hub/plan`.
-- The Blob requests were captured from the SDK against a dummy server. The real service was not called with hand-made requests, also not with those of the short way (5.3); deleting the files of an account was tried against the stand-in only.
 - A real Google or Apple ID token was not exchanged. Shown with tokens signed by a key made for the test: every id of 2.6 and 2.7 is accepted as audience, another one is refused.
 - The two `.well-known` files were checked for their content, not with Apple's or Google's validator: that needs the real team id and fingerprint on the live host.
 - Store rules (Apple 1.2, 3.1.1, 4.8, 5.1.1(v); Google Play payments, user content, account deletion) are named from memory and have to be read before submission.
@@ -1442,7 +1415,6 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | API.md, `/v1/market/services` | Answers `ServiceCard[]` | `{items, total}` |
 | API.md, `/templates/mine` | No `exportsThisMonth` | Sent |
 | Header comment of `src/routes/ai-tools.ts` | `/compliance` works signed out | It needs an account |
-| Comment in `src/routes/uploads.ts` | A thrown limit error turns into a 500 | With @vercel/blob 2.9.0 it keeps its status and `code` (tested). The web app hides it, native apps can show it |
 
 **Worth fixing in the backend, found while reading**
 

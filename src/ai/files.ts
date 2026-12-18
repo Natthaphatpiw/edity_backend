@@ -1,7 +1,7 @@
 /**
  * Gemini Files API: getting a clip to Gemini, and waiting until Gemini can watch it.
  *
- * Vercel caps a request body at 4.5 MB, so the browser stages bigger clips in Vercel Blob and
+ * Vercel caps a request body at 4.5 MB, so the browser stages bigger clips in the file store and
  * this module streams them from there into a resumable Gemini upload, one 8 MB piece at a time.
  * A 500 MB clip never has to fit in memory or on disk.
  */
@@ -145,7 +145,7 @@ export function videoMime(name: string, given?: string | null): string {
 }
 
 /**
- * Hands a clip the browser staged in Blob to Gemini: streams it in, then deletes the blob
+ * Hands a clip the browser staged in the store to Gemini: streams it in, then deletes it
  * (whether or not Gemini took it; the browser uploads again on a retry).
  */
 export async function handoffStagedClip(b: { blobUrl?: string; name?: string; mimeType?: string }): Promise<GeminiFile> {

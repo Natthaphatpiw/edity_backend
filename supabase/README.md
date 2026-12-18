@@ -1,4 +1,4 @@
-# ตั้งค่า Supabase และ Vercel Blob
+# ตั้งค่า Supabase และ Cloudflare R2
 
 Backend เก็บข้อมูลทั้งหมดใน Supabase (Postgres) และเก็บไฟล์ (ปกเทมเพลต คลิปร่างที่แนบในออเดอร์) ใน Vercel Blob
 ทำตามขั้นตอนนี้ครั้งเดียวต่อหนึ่งสภาพแวดล้อม (dev / production)
@@ -44,7 +44,7 @@ update users set plan = 'pro', plan_until = now() + interval '30 days' where ema
 
 ```bash
 # บันทึกรายการเสียงลงตาราง sounds (รายการอยู่ใน data/sounds.json)
-# อัปโหลดไฟล์ขึ้น Vercel Blob (ต้องมี BLOB_READ_WRITE_TOKEN ใน .env) ไฟล์ที่ขนาดเท่าเดิมจะไม่อัปโหลดซ้ำ
+# อัปโหลดไฟล์ขึ้น R2 (ต้องมี R2_* ใน .env) ไฟล์ที่ขนาดเท่าเดิมจะไม่อัปโหลดซ้ำ
 # BLOB_PREFIX ต้องเป็นของสภาพแวดล้อมเดียวกับ DATABASE_URL: ถ้า .env ชี้ฐานข้อมูล production
 # แต่ BLOB_PREFIX เป็นของ dev ให้ระบุค่าของ production ตอนรัน (สคริปต์พิมพ์โฟลเดอร์และฐานข้อมูลให้ดูก่อนเขียน)
 BLOB_PREFIX=edity npm run db:sounds -- --files <โฟลเดอร์ที่มีไฟล์เสียง>
@@ -72,32 +72,36 @@ npm run db:templates
 
 ถ้ารหัสผ่านมีอักขระพิเศษ (`@ : / ? #`) ให้เข้ารหัสแบบ URL ก่อน เช่น `@` เป็น `%40`
 
-## 3. ที่เก็บไฟล์ Vercel Blob
+## 3. ที่เก็บไฟล์ Cloudflare R2
 
-1. ที่ [vercel.com](https://vercel.com) → **Storage** → **Create** → **Blob** ตั้งชื่อ store (เช่น `edity-files`) เลือก access แบบ **Private** (แนะนำ: ร่างคลิปของแบรนด์ไม่หลุดเป็นลิงก์สาธารณะ) หรือ **Public** ก็ใช้ได้ backend ตรวจเองว่า store เป็นแบบไหน
-2. เปิด store → แท็บ **.env.local** → คัดลอกค่า `BLOB_READ_WRITE_TOKEN`
-3. ใส่ใน `.env` ของ backend (ไม่ใช่ของเว็บ):
+1. ที่ [dash.cloudflare.com](https://dash.cloudflare.com) → **Storage & databases** → **R2 Object Storage** → **Create bucket** เลือก Location แบบ Asia-Pacific และ **ไม่เปิด** Public Development URL (ไฟล์ทุกไฟล์เปิดผ่านลิงก์ที่ backend เซ็นให้)
+2. ใน bucket → **Settings** → **CORS Policy** → **Add** วางเนื้อหาของ [`r2-cors.json`](r2-cors.json) ทั้งไฟล์ แล้วบันทึก (เปิดให้ทุกเว็บได้เพราะลิงก์ทุกอันมีลายเซ็นและวันหมดอายุอยู่แล้ว)
+3. **Settings** → **Object Lifecycle Rules** → **Add** ลบไฟล์ที่ขึ้นต้นด้วย `edity/ai/` หลัง 1 วัน (คลิปที่ฝากไว้ให้ AI ดู) ส่วนกฎ Default Multipart Abort Rule ปล่อยไว้ตามเดิม
+4. หน้า R2 → **Manage API tokens** → สร้าง token สิทธิ์ **Object Read & Write** เฉพาะ bucket นี้ จะได้ Access Key ID และ Secret Access Key (แสดงครั้งเดียว)
+5. ใส่ใน `.env` ของ backend (ไม่ใช่ของเว็บ):
 
    ```
-   BLOB_READ_WRITE_TOKEN=vercel_blob_rw_...
-   BLOB_PREFIX=edity-dev
+   R2_URL=https://<account>.r2.cloudflarestorage.com/<bucket>
+   R2_ACCESS_KEY_ID=...
+   R2_SECRET_ACCESS_KEY=...
+   BLOB_PREFIX=edity
    ```
 
-   `BLOB_PREFIX` คือโฟลเดอร์ใน store ใช้ store เดียวกันได้ทั้ง dev และ production โดยตั้งคนละชื่อ
+   `R2_URL` คือค่า **S3 API** ในหน้า Settings ของ bucket คัดลอกมาทั้งบรรทัด `BLOB_PREFIX` คือโฟลเดอร์ใน bucket ใช้ bucket เดียวกันได้ทั้ง dev และ production โดยตั้งคนละชื่อ
+6. `npm run r2 -- check` ลองทุกอย่างที่แอปทำกับ bucket จริง แล้วลบไฟล์ทดลองของตัวเอง ต้องขึ้น ok ทุกบรรทัด
 
-   store แบบ Private เปิดไฟล์ตรง ๆ ไม่ได้ backend จึงเปิดให้ผ่าน `/v1/files/...` แทน (ปกเทมเพลตเปิดได้ทุกคน ไฟล์ในออเดอร์ใช้ลิงก์ที่มีลายเซ็นและหมดอายุ) ลิงก์เหล่านี้ใช้โดเมน production ของ backend บน Vercel ให้เอง ถ้าใช้โดเมนของตัวเองให้ตั้ง `PUBLIC_URL`
+ลิงก์ไฟล์ใช้โดเมน production ของ backend บน Vercel ให้เอง ถ้าใช้โดเมนของตัวเองให้ตั้ง `PUBLIC_URL`
 
-เมื่อมี token แล้ว:
+ถ้ายังไม่ใส่ค่า ระบบยังใช้งานได้: ปกเทมเพลตเก็บแบบ inline ในฐานข้อมูล (เหมาะกับเครื่อง dev เท่านั้น) และปุ่มแนบไฟล์จะถูกซ่อน
 
-- ปกเทมเพลตที่สร้างใหม่ถูกอัปโหลดไป Blob แถวในตาราง `templates` เก็บแค่ URL
-- ห้องออเดอร์มีปุ่ม "หรือแนบไฟล์คลิป" ไฟล์วิ่งจากเบราว์เซอร์ตรงไป Blob (ไม่ผ่าน backend) ขนาดไม่เกิน 500 MB
+### ย้ายไฟล์เดิมจาก Vercel Blob
 
-ถ้ายังไม่ใส่ token ระบบยังใช้งานได้: ปกเทมเพลตเก็บแบบ inline ในฐานข้อมูล (เหมาะกับเครื่อง dev เท่านั้น) และปุ่มแนบไฟล์จะถูกซ่อน
+ใส่ `BLOB_READ_WRITE_TOKEN` ของ store เดิมไว้ใน `.env` ด้วย แล้วรัน `npm run r2 -- copy` เพื่อดูว่ามีอะไรต้องย้าย และ `npm run r2 -- copy --write` เพื่อคัดลอก (ชื่อไฟล์เดิม ไม่ต้องแก้ฐานข้อมูล รันซ้ำได้ และไม่แตะไฟล์ใน Blob) รันก่อน deploy หนึ่งครั้ง และอีกครั้งหลัง deploy เพื่อเก็บไฟล์ที่เพิ่งเข้ามา
 
 ## ความปลอดภัย
 
 - Backend ต่อฐานข้อมูลด้วย role `postgres` ผ่าน `DATABASE_URL` ทุกตารางเปิด Row Level Security ไว้โดยไม่มี policy คีย์ `anon` และ `authenticated` ของ Supabase จึงอ่านเขียนตารางเหล่านี้ไม่ได้เลย
-- ห้ามใส่ `DATABASE_URL` หรือ `BLOB_READ_WRITE_TOKEN` ในเว็บ (`NEXT_PUBLIC_*`) และห้าม commit `.env`
+- ห้ามใส่ `DATABASE_URL` หรือ `R2_SECRET_ACCESS_KEY` ในเว็บ (`NEXT_PUBLIC_*`) และห้าม commit `.env`
 - ตอน deploy backend ให้ตั้งตัวแปรชุดเดียวกันใน host (Railway, Fly, Render ฯลฯ)
 
 ## คำสั่งที่เกี่ยวข้อง

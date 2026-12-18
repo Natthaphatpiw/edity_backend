@@ -79,7 +79,7 @@ create table if not exists public.templates (
   duration       double precision not null,
   slot_count     integer not null,
   spec           jsonb not null,
-  -- Vercel Blob URL, or a path served by the web app (/brand/...)
+  -- address of a stored file, or a path served by the web app (/brand/...)
   cover          text not null,
   preview_video  text,
   -- author can be a user id or a seeded creator id, so no FK
@@ -231,7 +231,7 @@ create table if not exists public.orders (
   auto_at            timestamptz,
   -- [{ at, status, by, note }]
   events             jsonb not null default '[]'::jsonb,
-  -- [{ at, kind: draft|post, link, note }]  link may be a Vercel Blob URL
+  -- [{ at, kind: draft|post, link, note }]  link may be a stored file
   deliveries         jsonb not null default '[]'::jsonb,
   -- [{ id, at, from, text }]
   messages           jsonb not null default '[]'::jsonb,
@@ -410,7 +410,7 @@ create index if not exists usage_counters_day_idx on public.usage_counters (day)
 alter table public.usage_counters enable row level security;
 
 -- ---------------------------------------------------------------- sound library
--- Music and sound effects the editor offers. The files live in Vercel Blob (sounds/<kind>/<id>).
+-- Music and sound effects the editor offers. The files live in the file store (sounds/<kind>/<id>).
 -- A row keeps where to load the file from (a blob URL, or the path /v1/files/… when the store is
 -- private and this API serves it), the licence and the source. Filled by `npm run db:sounds`.
 create table if not exists public.sounds (
@@ -553,7 +553,7 @@ create table if not exists public.saved_creators (
 );
 
 -- ---------------------------------------------------------------- video library (paid plans)
--- Files live in Vercel Blob under <prefix>/videos/<user id>/; this is the list and the sizes
+-- Files live in the file store under <prefix>/videos/<user id>/; this is the list and the sizes
 -- the storage limit is counted from.
 create table if not exists public.creator_videos (
   id          text primary key,

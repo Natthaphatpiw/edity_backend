@@ -321,7 +321,7 @@ export async function orderView(ctx: Ctx, u: User, chat?: number) {
     const [r] = await sql`select contact from creators where id = ${c.id}`;
     reach = (r?.contact ?? {}) as Partial<CreatorContact>;
   }
-  // files in a private Blob store open through signed links that expire
+  // stored files open through signed links that expire
   const folder = blobPath("orders", o.id);
   const deliveries = o.deliveries.map((d) => ({ ...d, link: viewableUrl(d.link, folder) }));
   const projectOpen = !!o.editableProject && (canActAs(ctx, u, "creator") || isApproved(o));

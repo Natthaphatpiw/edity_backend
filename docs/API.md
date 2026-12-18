@@ -34,7 +34,7 @@ The body is not compared: a step name stands for one question within a run, and 
 | POST | `/jobs` | `{ kind, body, step?, projectId? }` → 202 `{ id, status: "queued" }`. With `step` and `X-Edity-Run`, a job that already does this step is answered instead: 200 `{ id, status }`. `kind` is a stage name below (its `body` is that stage's body) or `"upload"` (body `{ blobUrl, name, mimeType }`). 503 when the queue is off or QStash refused the job, 413 over `queueMaxBytes`: run the stage directly instead |
 | GET | `/jobs/:id` | `{ id, kind, status: queued\|running\|done\|failed, result?, error?, errorStatus? }`. `result` is what the direct route would have answered; `error`/`errorStatus` what it would have failed with. Jobs are visible only to the user who started them, for 7 days; after that 404 |
 | DELETE | `/jobs/:id` | Stops a job nobody waits for any more; it ends as `failed` with status 499 |
-| POST | `/upload` | Hands a video to Gemini Files (kept 48h) → `{ name, uri, mimeType, state }`. Either JSON `{ blobUrl, name, mimeType }` for a clip staged in Blob under `${prefix}/ai/` (streamed to Gemini, then deleted from Blob), or multipart `file`, `name`, `mimeType` for clips under 4.5 MB. Waits up to 45 s for processing; if `state` is still `PROCESSING`, poll `/files/:id` |
+| POST | `/upload` | Hands a video to Gemini Files (kept 48h) → `{ name, uri, mimeType, state }`. Either JSON `{ blobUrl, name, mimeType }` for a clip staged in the store under `${prefix}/ai/` (streamed to Gemini, then deleted from Blob), or multipart `file`, `name`, `mimeType` for clips under 4.5 MB. Waits up to 45 s for processing; if `state` is still `PROCESSING`, poll `/files/:id` |
 | GET | `/files/:id` | `{ name, uri, mimeType, state }` for `files/<id>`; use the file once `state` is `ACTIVE`. 422 when Gemini could not process it |
 | POST | `/refine` | `{ prompt, context, styleReference? }` → `{ brief, model }` |
 | POST | `/analyze` | `{ file, assetName, start, end, duration, silences, brief, fps? }` → `{ analysis, model }` |
@@ -115,7 +115,7 @@ What a block does is in `docs/ARCHITECTURE.md`, "Report and block". Needs `supab
 
 Music and sound effects the editor offers on top of its built-in set. Public, read-only. Every
 file is public domain (CC0); each row keeps the licence, the author and the source page. The
-files are in Blob under `${prefix}/sounds/`; on a private store the row holds the path
+files are in the store under `${prefix}/sounds/`; the row holds the path
 (`/v1/files/…`) and this route puts the API's own address in front of it. The rows must point at
 the prefix of the environment that reads them: run the script with that environment's
 `BLOB_PREFIX` (production: `BLOB_PREFIX=edity npm run db:sounds -- --files <folder>`). `data/sounds.json` is
@@ -314,7 +314,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/<pathname>` | Streams a file from a private Blob store; forwards `Range`. Covers (`${prefix}/templates/…`), library sounds (`${prefix}/sounds/…`), profile pictures (`${prefix}/images/…`) and library videos (`${prefix}/videos/…`) are public and cached. Other files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it. A path outside this API's own `BLOB_PREFIX` is a 404, except library sounds (`<any prefix>/sounds/music\|sfx/…`), so a local API reading another environment's rows can still play them |
+| GET | `/<pathname>` | Opens a stored file. Covers (`${prefix}/templates/…`), library sounds (`${prefix}/sounds/…`), profile pictures (`${prefix}/images/…`) and library videos (`${prefix}/videos/…`) are public. Covers, sounds and pictures are streamed (with `Range`) and kept by the CDN; videos and private files answer 302 to a signed link of the store, good for 12 to 24 hours. Private files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it. A path outside this API's own `BLOB_PREFIX` is a 404, except library sounds (`<any prefix>/sounds/music\|sfx/…`), so a local API reading another environment's rows can still play them |
 
 ## Visits: `/v1/events`
 
@@ -369,23 +369,25 @@ The last three write `takedown`, `restore` and `report_chat` rows in `admin_acti
 
 ## File uploads: `/v1/uploads`
 
-Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/blob/client` with `handleUploadUrl` set to this route and the Bearer token (if any) in `headers`. `clientPayload` says what the file is for:
+Files go straight from the browser or phone to the file store (a private Cloudflare R2 bucket), never through this API. Ask for a link, PUT the file to it, then use `url` in the next call. The same for the web and both apps.
 
-- `JSON.stringify({ orderId })`: a draft clip or image for an order (signed in)
-- `JSON.stringify({ kind: "ai" })`: a clip for the AI, then `POST /v1/ai/upload` with the resulting URL as `blobUrl` (signed in, like the AI routes)
-- `JSON.stringify({ kind: "image" })`: a profile picture, cover or poster, under `${prefix}/images/<user id>/` (JPEG, PNG or WebP, up to 5 MB, 80 a day)
-- `JSON.stringify({ kind: "video" })`: a clip for the Creator Hub video library, under `${prefix}/videos/<user id>/` (MP4, MOV or WebM). The token's size limit is the smaller of the plan's file limit and the room left (413, code `storage`, when full). Record it with `POST /v1/hub/videos`
-- `JSON.stringify({ kind: "project" })`: the user's own footage, kept with a project, under `${prefix}/projects/<user id>/` (video, picture or sound; same limits as `video`). Record it with `POST /v1/projects/files`
-- `JSON.stringify({ kind: "preview" })`: the watermarked copy for a review room, under `${prefix}/previews/<user id>/`
-- `JSON.stringify({ kind: "doc" })`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`
+What is stored is `orderId` or `kind`:
 
-Files under `orders/`, `projects/`, `previews/` and `docs/` open only through signed links, and only when the store is private.
+- `orderId`: a draft clip or image for an order (its two parties), up to 500 MB
+- `kind: "ai"`: a clip for the AI, then `POST /v1/ai/upload` with `url` as `blobUrl`
+- `kind: "image"`: a profile picture, cover or poster, under `${prefix}/images/<user id>/` (JPEG, PNG or WebP, up to 5 MB, 80 a day)
+- `kind: "video"`: a clip for the Creator Hub video library, under `${prefix}/videos/<user id>/` (MP4, MOV or WebM). The limit is the smaller of the plan's file limit and the room left (413, code `storage`, when full). Record it with `POST /v1/hub/videos`
+- `kind: "project"`: the user's own footage, kept with a project, under `${prefix}/projects/<user id>/` (video, picture or sound; same limits as `video`). Record it with `POST /v1/projects/files`
+- `kind: "preview"`: the watermarked copy for a review room, under `${prefix}/previews/<user id>/`
+- `kind: "doc"`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`
+
+Files under `orders/`, `projects/`, `previews/` and `docs/` open only through signed links.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/status` | `{ ready, access, maxBytes, prefix }`; `ready` is false until `BLOB_READ_WRITE_TOKEN` is set. Pass `access` (`public` or `private`) to `upload()`: it must match the store |
-| POST 🔒 | `/` | For the phone apps: `{ kind \| orderId, name, contentType, size? }` → `{ method, url, headers }`. The server makes the path; send the file with exactly that request within an hour, and use the `url` it answers. Same rules as below; 400 for a type that is not allowed, 413 over the limit. One request, so for files up to about 50 MB |
-| POST 🔒 | `/` | Vercel Blob `handleUpload` body. The pathname must start with `${prefix}/orders/<orderId>/`, and the user must be the buyer or the creator on that order. Video or image, up to 500 MB. Returns a client token. Submit the resulting URL as the `link` of `submit_draft`. With `{ kind: "ai" }`: pathname under `${prefix}/ai/`, video only, up to 500 MB, expires after 1 day |
+| GET | `/status` | `{ ready, maxBytes }`; `ready` is false until the `R2_*` variables are set |
+| POST 🔒 | `/` | `{ kind \| orderId, name, contentType, size }` → `{ url, put? , parts? }`. Up to 16 MB there is `put: { url, headers }`: one PUT with exactly these headers and the file as the body; 412 means the file is there already. Larger files get `parts: { ticket, partSize, left: [{ n, url }] }`: PUT bytes `(n - 1) * partSize` up to `n * partSize` to each link, no headers needed. Links last an hour and take only a file of the size and type that was asked for. 400 for a type that is not allowed, 413 over the limit |
+| POST 🔒 | `/finish` | `{ ticket }` → `{ url, left }`. Joins the parts. `left` names the parts that are not there, with fresh links; the file is stored once it is empty. Also how an interrupted upload goes on, for a day; 410 when it is too late, start again |
 
 ## Phone apps: `/v1/app`
 

@@ -9,7 +9,7 @@
  *
  * Seven days: long enough to come back to a clip after a weekend or a trip, and past the 48 hours Gemini
  * keeps the footage, after which the missing stages need a new upload anyway. A result is some 10 to 100 KB;
- * a drawn picture is 1 to 2 MB, so its file goes to Blob (`ai-made/<user>/`) and the row keeps where it is.
+ * a drawn picture is 1 to 2 MB, so its file goes to the store (`ai-made/<user>/`) and the row keeps where it is.
  */
 import { randomBytes } from "node:crypto";
 import type { Context } from "hono";
@@ -115,7 +115,7 @@ type Picture = { data?: string; mimeType?: string; file?: string };
 const pictureIn = (result: unknown) => (result as { image?: Picture } | null)?.image;
 const PICTURES = "ai-made";
 
-/** a drawn picture goes to Blob; everything else, or when Blob does not take it, stays in the row as it is */
+/** a drawn picture goes to the file store; everything else, or when the store does not take it, stays in the row as it is */
 async function packed(id: string, result: unknown): Promise<unknown> {
   const image = pictureIn(result);
   if (!image?.data || !blobReady()) return result;

@@ -47,16 +47,22 @@ export const ENV = {
   databaseUrl: process.env.DATABASE_URL || "",
   /** max connections this process opens; keep small on the Supabase pooler */
   dbPoolMax: Number(process.env.DB_POOL_MAX || 5),
-  /** Vercel Blob read-write token; without it uploads are refused (and covers stay inline in dev) */
-  blobToken: process.env.BLOB_READ_WRITE_TOKEN || "",
-  /** folder prefix inside the Blob store, so several environments can share one store */
+  /**
+   * The file store, a private Cloudflare R2 bucket: its "S3 API" address as the dashboard shows it
+   * (https://<account>.r2.cloudflarestorage.com/<bucket>) and a key that may read and write that bucket.
+   * Without them uploads are refused (and covers stay inline in dev).
+   */
+  r2: {
+    url: (process.env.R2_URL || "").trim().replace(/\/+$/, ""),
+    keyId: (process.env.R2_ACCESS_KEY_ID || "").trim(),
+    secret: (process.env.R2_SECRET_ACCESS_KEY || "").trim(),
+  },
+  /** folder inside the bucket, so several environments can share one */
   blobPrefix: (process.env.BLOB_PREFIX || "edity").replace(/^\/+|\/+$/g, ""),
-  /** "public" or "private", as chosen when the store was created; detected when unset */
-  blobAccess: (["public", "private"].includes(process.env.BLOB_ACCESS || "") ? process.env.BLOB_ACCESS : undefined) as "public" | "private" | undefined,
-  /** signs links to private order files; defaults to a key derived from the Blob token */
+  /** signs links to private files; defaults to a key derived from the R2 secret */
   fileSecret: process.env.FILE_URL_SECRET || "",
   /**
-   * This API's own address, for file links it hands out (private stores). On Vercel the
+   * This API's own address, for the file links it hands out. On Vercel the
    * production domain is known automatically; set PUBLIC_URL for a custom domain.
    */
   publicUrl: (

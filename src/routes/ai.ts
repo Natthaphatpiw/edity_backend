@@ -275,8 +275,8 @@ const routes = new Hono<Env>()
 
   /**
    * Hands a video to the Gemini Files API once (kept 48h); later stages reference it by URI.
-   * - JSON `{ blobUrl, name, mimeType }`: a clip the browser staged in Vercel Blob (any size up
-   *   to the upload limit). Streamed to Gemini, then deleted from Blob.
+   * - JSON `{ blobUrl, name, mimeType }`: a clip the browser staged in the file store (any size up
+   *   to the upload limit). Streamed to Gemini, then deleted.
    * - multipart `file`: small clips (Vercel refuses request bodies over 4.5 MB).
    * Answers once Gemini has the bytes; if it is still processing, `state` says so and the
    * browser polls GET /files/:id.

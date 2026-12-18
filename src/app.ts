@@ -86,7 +86,7 @@ export const app = new Hono<Env>()
         blob: blobReady(),
         // web app origins allowed to call this API (CORS_ORIGINS, normalized)
         corsOrigins: ENV.corsOrigins,
-        // where links to files in a private Blob store point (PUBLIC_URL or the Vercel production domain)
+        // where links to stored files point (PUBLIC_URL or the Vercel production domain)
         publicUrl: ENV.publicUrl,
         // AI jobs go through Upstash Workflow (QSTASH_* set); false = stages run directly
         queue: queueReady(),

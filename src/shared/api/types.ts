@@ -2143,8 +2143,6 @@ export interface AppSettings {
 /** GET /v1/uploads/status */
 export interface UploadStatus {
   ready: boolean;
-  access: "private" | "public" | null;
-  prefix: string;
   maxBytes: number;
 }
 
@@ -2378,11 +2376,41 @@ export interface ChannelClipInput {
   shares?: number;
 }
 
-/** POST /v1/uploads {kind | orderId, name, contentType, size?}: one request that stores the file. Send it as it is, with the file as the body */
+/**
+ * POST /v1/uploads {kind | orderId, name, contentType, size}: where one file goes. The file is sent straight to
+ * the store, whole (`put`) or in parts (`parts`), never to the API.
+ */
 export interface UploadTarget {
-  method: string;
+  /** the file's address once it is there: this goes into the profile, the order, the project */
+  url: string;
+  /** one request for the whole file, sent as it is with the file as the body */
+  put?: UploadPut;
+  /** a larger file: PUT each part of it to its own link, then ask POST /v1/uploads/finish */
+  parts?: UploadParts;
+}
+export interface UploadPut {
   url: string;
   headers: Record<string, string>;
+}
+export interface UploadParts {
+  /** names this upload to POST /v1/uploads/finish, for a day */
+  ticket: string;
+  /** bytes in every part but the last */
+  partSize: number;
+  left: UploadPart[];
+}
+/** part `n` is bytes (n - 1) * partSize up to n * partSize of the file */
+export interface UploadPart {
+  n: number;
+  url: string;
+}
+/**
+ * POST /v1/uploads/finish {ticket}: joins the parts. `left` names the ones that are not there, with fresh links;
+ * the file is stored once it is empty. Asking first is also how an interrupted upload goes on.
+ */
+export interface UploadFinish {
+  url: string;
+  left: UploadPart[];
 }
 
 /* POST /v1/edit/*: the steps between the AI stages, run on the server for the apps */

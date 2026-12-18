@@ -1,14 +1,14 @@
 /**
  * Keyed hashes for things this API hands out and checks later: passes to a locked review room and
  * the daily visitor key of a media kit. Each purpose has its own key, all derived from
- * FILE_URL_SECRET (or the Blob token), like the signed file links in blob.ts.
+ * FILE_URL_SECRET (or the R2 secret), like the signed file links in blob.ts.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 import { ENV } from "../env";
 
 // a developer machine without either: a key that lasts until the process restarts
-const root = ENV.fileSecret || ENV.blobToken || randomBytes(32).toString("hex");
+const root = ENV.fileSecret || ENV.r2.secret || randomBytes(32).toString("hex");
 
 export const hmac = (purpose: string, data: string) =>
   createHmac("sha256", createHash("sha256").update(`edity-${purpose}:${root}`).digest()).update(data).digest("base64url");
