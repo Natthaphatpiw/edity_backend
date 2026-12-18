@@ -27,6 +27,7 @@ import {
   stripNulls,
   type OpenAIResponseBody,
 } from "./openai";
+import { geminiBase } from "./provider-url";
 
 export type { ModelTarget, Provider, Stage, Thinking };
 
@@ -42,7 +43,7 @@ let client: GoogleGenAI | null = null;
 export function gemini(): GoogleGenAI | null {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) return null;
-  client ??= new GoogleGenAI({ apiKey: key });
+  client ??= new GoogleGenAI({ apiKey: key, ...(process.env.GEMINI_BASE_URL ? { httpOptions: { baseUrl: geminiBase() } } : {}) });
   return client;
 }
 

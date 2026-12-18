@@ -12,6 +12,7 @@ import { session, type Env } from "./lib/auth";
 import { blobReady } from "./lib/blob";
 import { ai } from "./routes/ai";
 import { QUEUE_PATH, queueReady, workflow } from "./ai/queue";
+import { forgetOldJobs } from "./ai/jobs";
 import { auth } from "./routes/auth";
 import { credits } from "./routes/credits";
 import { CREDITS_PER_USD, OVERDRAFT, PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS } from "./lib/pricing";
@@ -55,7 +56,7 @@ export const app = new Hono<Env>()
     "*",
     cors({
       origin: (origin) => (originAllowed(origin) ? origin : null),
-      allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run", "X-Review-Pass"],
+      allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run", "X-Edity-Step", "X-Edity-Project", "X-Review-Pass"],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
       maxAge: 600,
     }),
@@ -129,7 +130,7 @@ export const app = new Hono<Env>()
   .route("/v1/app", appInfo)
   .route("/v1/style-packs", stylePacks)
   // once a day, by Vercel Cron (scripts/build-vercel.mjs), which sends CRON_SECRET: orders whose 72 hours
-  // ran out while nobody had them open, checkouts nobody paid, and media kit visits older than 400 days
+  // ran out while nobody had them open, checkouts nobody paid, media kit visits older than 400 days, and AI results past their week
   .get("/v1/cron/push", async (c) => {
     const secret = process.env.CRON_SECRET?.trim();
     if (!secret || !sameText(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "unauthorized" }, 401);
@@ -144,7 +145,8 @@ export const app = new Hono<Env>()
     const due = await sql`select id from orders where auto_at is not null and auto_at <= now() order by auto_at limit 500`;
     const orders = await sweepOrders(due.map((r) => String(r.id)));
     await sql`delete from profile_views where created_at < now() - interval '400 days'`;
-    return c.json({ ok: true, orders, payments: await expirePayments() });
+    const aiJobs = await forgetOldJobs().catch(() => 0);
+    return c.json({ ok: true, orders, payments: await expirePayments(), aiJobs });
   })
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))
   .onError((e, c) => {

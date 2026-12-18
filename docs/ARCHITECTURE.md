@@ -29,6 +29,8 @@ With QStash configured (`src/ai/queue.ts`), a stage is a job instead:
 
 The stage logic lives once in `src/ai/stages.ts` and takes the Gemini runner as a parameter, so the direct routes and the jobs cannot drift apart. Workflow code runs again from the top on every step, so the stage code must decide the same way every time: no clocks or random values between Gemini calls.
 
+**After the app was closed.** The apps drive the edit, so a closed app stops after the stage in progress. What was paid for stays in `ai_jobs` for 7 days (`JOB_KEEP_DAYS` in `src/ai/jobs.ts`): long enough to come back after a weekend or a trip, and past the 48 hours Gemini keeps the footage, after which missing stages need a new upload anyway. A row holds its run, its step and its project. An app that comes back asks for the same steps of the same run and gets the stored answers, then goes on with the ones that are missing. A partial unique index (`ai_jobs_step_idx`) allows one live job per step, and the charge carries the job's id, so neither two devices nor a retry can pay twice. Direct stages write the same rows. A job that nothing will finish (its server was cut off, or QStash lost it) is marked failed when somebody looks: after 10 minutes for a direct stage, after an hour for a queued one.
+
 The trade-offs: the Gemini API key travels to Upstash in the `context.call` headers (redacted in the Upstash console, along with prompt bodies); every step is a QStash message (a stage is about 5 messages, a full edit roughly 40 to 80); and a job carries its input in every message, so requests over `AI_QUEUE_MAX_BYTES` run directly. Moving off Vercel later does not change any of this: QStash only needs a public URL for `/v1/workflows/ai`.
 
 ## Shared contracts

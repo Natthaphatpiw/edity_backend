@@ -260,7 +260,8 @@ alter table public.proposals          enable row level security;
 alter table public.orders             enable row level security;
 
 -- ---------------------------------------------------------------- AI jobs (Upstash Workflow queue)
--- One row per queued AI stage. The browser polls it; the API deletes rows older than a day.
+-- One row per AI stage. The app polls it, and finds it again after it was closed (run_id + step).
+-- Results are kept for 7 days (JOB_KEEP_DAYS in src/ai/jobs.ts), then the API deletes them.
 create table if not exists public.ai_jobs (
   id            text primary key,
   user_id       text references public.users (id) on delete cascade,
@@ -272,6 +273,16 @@ create table if not exists public.ai_jobs (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
+-- the edit it belongs to (X-Edity-Run), which part of it, and the editor project it is for
+alter table public.ai_jobs add column if not exists run_id text;
+alter table public.ai_jobs add column if not exists step text;
+alter table public.ai_jobs add column if not exists project_id text;
+-- run inside one request instead of the queue
+alter table public.ai_jobs add column if not exists direct boolean not null default false;
+-- one live job per step of an edit: asking for the same step again finds this one instead of paying twice
+create unique index if not exists ai_jobs_step_idx on public.ai_jobs (user_id, run_id, kind, step)
+  where step is not null and status <> 'failed';
+create index if not exists ai_jobs_user_idx on public.ai_jobs (user_id, created_at desc);
 create index if not exists ai_jobs_created_idx on public.ai_jobs (created_at);
 alter table public.ai_jobs enable row level security;
 

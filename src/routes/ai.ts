@@ -7,6 +7,10 @@
  *             the browser polls GET /v1/ai/jobs/:id (see ai/queue.ts)
  * GET /status says whether the queue is on.
  *
+ * A call that also names its step in the edit (X-Edity-Step, or `step` of POST /jobs) is kept for seven
+ * days and is never done or charged twice: asking again gives the same answer (see ai/jobs.ts). That is how
+ * an app goes on with an edit after it was closed; GET /jobs lists what there is.
+ *
  * Every route except GET /status needs a signed-in user (401, code "signin") with credits left
  * (402, code "credits"). A call that succeeds is priced from the tokens it used and taken from
  * the account (lib/credits.ts); a failed call costs nothing. The web app sends X-Edity-Run so
@@ -22,20 +26,35 @@ import { Meter, allow, charge, nextPreviewAt, runOf, startPreview, tierFor } fro
 import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
-import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
+import { claim, finish, getJob, jobOfStep, listJobs, placeOf, resumable } from "../ai/jobs";
+import { cancelJob, enqueue, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage, type SourceImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
 import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 
+/** the step of the edit this request is for, as an app names it */
+const stepOf = (c: Context<Env>, step: unknown = c.req.header("x-edity-step"), project: unknown = c.req.header("x-edity-project")) => placeOf(runOf(c), step, project);
+
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
+  let jobId: string | undefined;
   try {
     const user = requireUser(c);
     const runId = runOf(c);
+    const place = stepOf(c);
+    const known = await jobOfStep(name, user.id, place);
+    // the app gave up on the queue and runs it here: the queued one must not run as well
+    if (known?.status === "queued") await cancelJob(known.id);
+    else if (known) return await answerOf(c, known.id);
     await allow(user, runId);
     const body = (await c.req.json()) as Record<string, unknown>;
     const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
     body.tier = tier;
+    if (place.step && (await resumable())) {
+      const job = await claim(name, user.id, place, { direct: true });
+      if (!job.fresh) return await answerOf(c, job.id);
+      jobId = job.id;
+    }
     const t0 = Date.now();
     const meter = new Meter();
     const result = await runStage(name, body, {
@@ -48,12 +67,25 @@ const direct = (name: StageName) => async (c: Context<Env>) => {
       // one repair round for revise, if the first answer came back quickly enough
       canRepair: () => Date.now() - t0 <= 45_000,
     });
-    await charge(user.id, { kind: name, meter, runId, tier });
+    // `ref` ties the charge to the job. One that was given up on meanwhile is not charged
+    if (!jobId || (await finish(jobId, { result }))) await charge(user.id, { kind: name, meter, runId, tier, ...(jobId ? { ref: `job:${jobId}` } : {}) });
     return c.json(result as object);
   } catch (e) {
+    if (jobId) {
+      const known = e instanceof AIError || e instanceof HttpError;
+      await finish(jobId, known ? { error: e.message, status: e.status } : { error: "เซิร์ฟเวอร์ขัดข้อง ลองใหม่อีกครั้ง", status: 500 }).catch(() => undefined);
+    }
     return toResponse(e);
   }
 };
+
+/** what a step that was asked for before has to say: its result, or 409 with the job to wait for */
+async function answerOf(c: Context<Env>, id: string) {
+  const job = await getJob(id);
+  if (job?.status === "done") return c.json(job.result as object);
+  if (job?.status === "failed") throw new AIError(job.error ?? "งาน AI ไม่สำเร็จ", job.errorStatus ?? 502);
+  return c.json({ error: "ขั้นนี้กำลังทำอยู่แล้ว", code: "running", id }, 409);
+}
 
 /** a job is visible to whoever started it (jobs from before sign-in was required: whoever has the id) */
 async function ownJob(c: Context<Env>) {
@@ -81,7 +113,7 @@ const signedIn = async (c: Context<Env>, next: () => Promise<void>) => {
 
 const routes = new Hono<Env>()
   .use("*", signedIn)
-  .get("/status", (c) => {
+  .get("/status", async (c) => {
     const providers = configuredProviders();
     const reviewPolicies = reviewByTier();
     return c.json({
@@ -92,6 +124,8 @@ const routes = new Hono<Env>()
       // true: send stages to POST /jobs. Inputs over queueMaxBytes still go direct.
       queue: queueReady(),
       queueMaxBytes: queueMaxBytes(),
+      // true: name each call's step, and an edit can go on after the app was closed
+      resume: await resumable(),
       // what the image tool can do here: free search always, AI pictures per provider key
       images: providersReady(),
       // Backward-compatible flat review policy (reflects default tier) + per-tier policy
@@ -189,16 +223,26 @@ const routes = new Hono<Env>()
     }
   })
 
+  /** my jobs, newest first: `?run=` one edit, `?project=` one editor project, `?before=` the next page, `?limit=` up to 100 */
+  .get("/jobs", async (c) => {
+    try {
+      const q = c.req.query();
+      c.header("cache-control", "no-store");
+      return c.json(await listJobs(requireUser(c).id, { runId: q.run, projectId: q.project, before: q.before, limit: Number(q.limit) || undefined }));
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
   /**
    * Queues a stage (`kind` = a stage name) or the hand-off of a staged clip to Gemini
    * (`kind: "upload"`, body `{ blobUrl, name, mimeType }`). Answers 202 `{ id }`.
+   * With `step` (and X-Edity-Run), a job that already does this step is answered instead: 200 `{ id, status }`.
    */
   .post("/jobs", async (c) => {
     try {
-      if (!queueReady()) throw new AIError("คิวงาน AI ยังไม่เปิด", 503);
       const raw = await c.req.text();
-      if (Buffer.byteLength(raw) > queueMaxBytes()) throw new AIError("งานนี้ใหญ่เกินคิว ส่งตรงแทน", 413);
-      let parsed: { kind?: unknown; body?: unknown };
+      let parsed: { kind?: unknown; body?: unknown; step?: unknown; projectId?: unknown };
       try {
         parsed = JSON.parse(raw) as typeof parsed;
       } catch {
@@ -209,11 +253,17 @@ const routes = new Hono<Env>()
       if (!parsed.body || typeof parsed.body !== "object" || Array.isArray(parsed.body)) throw new AIError("ข้อมูลงานไม่ถูกต้อง", 400);
       const user = requireUser(c);
       const runId = runOf(c);
+      const place = stepOf(c, parsed.step, parsed.projectId);
+      // already paid for or under way: neither the credits nor the queue matter
+      const known = await jobOfStep(kind, user.id, place);
+      if (known) return c.json(known, 200);
+      if (!queueReady()) throw new AIError("คิวงาน AI ยังไม่เปิด", 503);
+      if (Buffer.byteLength(raw) > queueMaxBytes()) throw new AIError("งานนี้ใหญ่เกินคิว ส่งตรงแทน", 413);
       await allow(user, runId);
       const body = parsed.body as Record<string, unknown>;
       if (kind !== "upload") body.tier = await tierFor(user.id, runId, normalizeTier(body.tier));
-      const id = await enqueue(kind as JobKind, body, user.id, runId);
-      return c.json({ id, status: "queued" }, 202);
+      const job = await enqueue(kind as JobKind, body, user.id, place);
+      return c.json({ id: job.id, status: job.status }, job.status === "queued" ? 202 : 200);
     } catch (e) {
       return toResponse(e);
     }

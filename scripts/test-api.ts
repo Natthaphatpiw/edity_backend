@@ -8,12 +8,13 @@
  *   createdb, then run supabase/schema.sql and `npm run db:seed` on it
  *   DATABASE_URL=postgres://postgres:local@localhost:54329/<db> npm run test:api
  *
- * It writes test accounts, so it refuses any database that is not on localhost. No AI is called,
- * and files go to scripts/fake-blob.mjs, never to the real store.
+ * It writes test accounts, so it refuses any database that is not on localhost. No AI is called
+ * (scripts/fake-ai.mjs answers in its place), and files go to scripts/fake-blob.mjs, never to the real store.
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 const db = process.env.DATABASE_URL ?? "";
 if (!/^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1):/.test(db)) {
@@ -22,6 +23,7 @@ if (!/^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1):/.test(db)) {
 }
 const BLOB_PORT = 8797;
 const SLIP_PORT = 8796;
+const AI_PORT = 8794;
 Object.assign(process.env, {
   // .env never overrides what is already set, so nothing here can reach a real service
   BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_local_test",
@@ -31,8 +33,11 @@ Object.assign(process.env, {
   FILE_URL_SECRET: "test-secret",
   PUBLIC_URL: "http://localhost:8787",
   GEMINI_API_KEY: "",
+  GEMINI_BASE_URL: `http://localhost:${AI_PORT}`,
   OPENAI_API_KEY: "",
   QSTASH_TOKEN: "",
+  QSTASH_DEV: "",
+  QSTASH_URL: `http://localhost:${AI_PORT}`,
   PROMPTPAY_ID: "",
   PROMPTPAY_ACCOUNT_NAME: "",
   SLIP_VERIFY_KEY: "",
@@ -560,6 +565,119 @@ try {
   const inTime = await allow(brokeUser, "run_preview_1").then(() => true, () => false);
   await sql`update preview_runs set created_at = now() - interval '3 hours' where run_id = 'run_preview_1'`;
   check("and after two hours, with no way round", inTime && (await allow(brokeUser, "run_preview_1").then(() => "open", (e) => e.status)) === 402);
+
+  section("an edit that goes on after the app was closed");
+  {
+    const { startFakeAI } = await import("./fake-ai.mjs");
+    const ai = startFakeAI(AI_PORT, { delay: 60 });
+    process.env.GEMINI_API_KEY = "local-simulated";
+    const { JOB_KEEP_DAYS } = await import("../src/ai/jobs");
+    const maker = await person("maker", "creator");
+    const other = await person("other", "creator");
+    await Promise.all([maker.get("/v1/auth/me"), other.get("/v1/auth/me")]);
+    const runId = `run_${run}_resume`;
+    const at = (step: string, project = "prj_one", r = runId) => ({ "x-edity-run": r, "x-edity-step": step, "x-edity-project": project });
+    const ask = { prompt: "ตัดช่วงเงียบ", context: {} };
+    const jobsOf = async (p: Person, q = "") => (await p.get(`/v1/ai/jobs${q}`)).body as { jobs: any[]; keepDays: number; nextBefore?: string };
+    const booked = async (p: Person) => Number((await sql`select count(*)::int as n from credit_ledger where user_id = ${p.id} and ref like 'job:%'`)[0].n);
+
+    check("the status says an edit can go on", (await call(null, "GET", "/v1/ai/status")).body.resume === true);
+    const preflight = await app.request("/v1/ai/refine", { method: "OPTIONS", headers: { origin: "http://localhost:3000", "access-control-request-method": "POST", "access-control-request-headers": "x-edity-step,x-edity-project" } });
+    check("a browser may name the step", /x-edity-step/i.test(preflight.headers.get("access-control-allow-headers") ?? "") && /x-edity-project/i.test(preflight.headers.get("access-control-allow-headers") ?? ""));
+
+    const before = await credits(maker);
+    const one = await maker.post("/v1/ai/refine", ask, at("refine"));
+    const paid = before - (await credits(maker));
+    check("a step runs and is booked", one.status === 200 && !!one.body.brief?.refinedPrompt && (await booked(maker)) === 1 && paid > 0, { one, paid });
+    const again = await maker.post("/v1/ai/refine", ask, at("refine"));
+    check("asking again gives the same answer, not a second call", again.status === 200 && isDeepStrictEqual(again.body, one.body) && ai.state.calls.refine === 1, { again: again.status, calls: ai.state.calls });
+    check("and costs nothing more", (await booked(maker)) === 1 && before - (await credits(maker)) === paid);
+
+    const listed = (await jobsOf(maker)).jobs;
+    const job = listed[0];
+    check("my jobs", listed.length === 1 && job.kind === "refine" && job.status === "done" && job.runId === runId && job.step === "refine" && job.projectId === "prj_one" && job.credits === paid && job.free === false && job.resultPath === `/v1/ai/jobs/${job.id}`, listed);
+    check("kept for a week", (await jobsOf(maker)).keepDays === 7 && Date.parse(job.expiresAt) - Date.parse(job.createdAt) === 7 * 86_400_000, job);
+    check("without the result itself", !("result" in job));
+    check("the reference opens it", isDeepStrictEqual((await maker.get(job.resultPath)).body.result, one.body));
+    check("not for anyone else", (await jobsOf(other)).jobs.length === 0 && (await other.get(job.resultPath)).status === 404 && (await other.del(job.resultPath)).status === 404);
+    check("not signed out", (await call(null, "GET", "/v1/ai/jobs")).status === 401);
+    const theirs = await other.post("/v1/ai/refine", ask, at("refine"));
+    check("the same names on another account are another job", theirs.status === 200 && ai.state.calls.refine === 2 && (await jobsOf(maker)).jobs.length === 1);
+
+    const twice = await Promise.all([1, 2, 3].map(() => maker.post("/v1/ai/plan", { brief: {}, understanding: [], project: {} }, at("plan"))));
+    const waits = twice.filter((r) => r.status === 409);
+    check("the same step three times at once runs once", ai.state.calls.plan === 1 && twice.filter((r) => r.status === 200).length === 1 && waits.every((r) => r.body.code === "running" && /^job_/.test(r.body.id)), twice.map((r) => r.status));
+    check("the others find it by its id", waits.length === 2 && (await maker.get(`/v1/ai/jobs/${waits[0].body.id}`)).body.status === "done" && (await booked(maker)) === 2);
+
+    ai.state.fail.review = true;
+    const costBefore = await credits(maker);
+    const bad = await maker.post("/v1/ai/review", { brief: {}, understanding: [], script: {} }, at("review"));
+    ai.state.fail.review = false;
+    const failedJob = (await jobsOf(maker)).jobs[0];
+    check("a failed step is listed and free", bad.status >= 400 && failedJob.status === "failed" && !!failedJob.error && failedJob.errorStatus === bad.status && failedJob.credits === 0 && !failedJob.resultPath && (await credits(maker)) === costBefore, { bad, failedJob });
+    const good = await maker.post("/v1/ai/review", { brief: {}, understanding: [], script: { version: 1 } }, at("review"));
+    check("and can be tried again", good.status === 200 && (await jobsOf(maker)).jobs[0].status === "done" && (await booked(maker)) === 3, good);
+    check("a step without a run is not kept", (await maker.post("/v1/ai/refine", ask, { "x-edity-step": "refine" })).status === 200 && (await jobsOf(maker)).jobs.length === 4);
+
+    // the queue: an app that was closed asks for its steps again
+    const row = async (o: { kind?: string; step?: string | null; status?: string; age?: string; idle?: string; direct?: boolean; r?: string; project?: string }) => {
+      const id = `job_${randomBytes(18).toString("base64url")}`;
+      await sql`insert into ai_jobs (id, user_id, kind, status, run_id, step, project_id, direct, result, created_at, updated_at)
+        values (${id}, ${maker.id}, ${o.kind ?? "analyze"}, ${o.status ?? "done"}, ${o.r ?? runId}, ${o.step ?? null}, ${o.project ?? "prj_two"}, ${!!o.direct}, ${sql.json({ analysis: id })}, now() - ${o.age ?? "0 seconds"}::interval, now() - ${o.idle ?? "0 seconds"}::interval)`;
+      return id;
+    };
+    const queue = (step: string | undefined, kind = "analyze") => maker.post("/v1/ai/jobs", { kind, body: {}, step, projectId: "prj_two" }, { "x-edity-run": runId });
+    const waiting = await row({ step: "analyze:a:0", status: "running" });
+    const found = await queue("analyze:a:0");
+    check("a queued step is found, even with the queue off", found.status === 200 && found.body.id === waiting && found.body.status === "running", found);
+    check("a new one still needs the queue", (await queue("analyze:a:30")).status === 503 && (await queue(undefined)).status === 503);
+    check("an odd step name is left out", (await queue("a b\nc")).status === 503);
+    const held = (await sql`update users set credits = 0 where id = ${maker.id} returning credits`)[0];
+    const zero = [await queue("analyze:a:0"), await maker.post("/v1/ai/refine", ask, at("refine")), await maker.post("/v1/ai/refine", ask, at("refine", "prj_one", `run_${run}_new_one`))];
+    check("what was paid for is there with no credits left", held.credits === 0 && zero[0].body.id === waiting && zero[1].status === 200 && zero[2].status === 402, zero);
+    await sql`update users set credits = 100 where id = ${maker.id}`;
+
+    const stuck = await row({ kind: "synthesize", step: "synthesize", status: "queued" });
+    const direct = await maker.post("/v1/ai/synthesize", { prompt: "", clarify: {}, answers: {} }, at("synthesize"));
+    check("a job nobody picked up is taken over, not run twice", direct.status === 200 && (await maker.get(`/v1/ai/jobs/${stuck}`)).body.status === "failed" && (await booked(maker)) === 4, direct.status);
+
+    const cut = await row({ step: "analyze:b:0", status: "running", direct: true, age: "11 minutes", idle: "11 minutes" });
+    const slow = await row({ step: "analyze:b:30", status: "running", age: "11 minutes", idle: "11 minutes" });
+    const lost = await row({ step: "analyze:b:60", status: "queued", age: "61 minutes", idle: "61 minutes" });
+    const states = Object.fromEntries((await jobsOf(maker, "?project=prj_two")).jobs.map((j) => [j.id, j]));
+    check("a job cut off with its server has failed", states[cut].status === "failed" && states[cut].errorStatus === 504 && states[slow].status === "running" && states[lost].status === "failed", [states[cut], states[slow], states[lost]]);
+
+    const old = await row({ step: "analyze:c:0", age: "7 days 1 minute" });
+    const almost = await row({ step: "analyze:c:30", age: "6 days 23 hours" });
+    const handoff = await row({ kind: "upload", step: "upload:c", age: "47 hours" });
+    const ids = (await jobsOf(maker, "?project=prj_two")).jobs.map((j) => j.id);
+    check("a week later it is gone", !ids.includes(old) && (await maker.get(`/v1/ai/jobs/${old}`)).status === 404 && (await queue("analyze:c:0")).status === 503);
+    check("not a day sooner", ids.includes(almost) && (await queue("analyze:c:30")).body.id === almost);
+    check("a clip is handed over again after two days", ids.includes(handoff) && (await queue("upload:c", "upload")).status === 503);
+    const fresh = await maker.post("/v1/ai/analyze", { file: { uri: "https://x/files/a", mimeType: "video/mp4" }, assetName: "a", start: 0, end: 8, duration: 8, silences: [], brief: {} }, at("analyze:c:0", "prj_two"));
+    check("the step can be done anew then", fresh.status === 200 && fresh.body.analysis.transcript.length > 0, fresh);
+
+    const pages: string[] = [];
+    let next: string | undefined;
+    do {
+      const page = await jobsOf(maker, `?limit=3${next ? `&before=${encodeURIComponent(next)}` : ""}`);
+      pages.push(...page.jobs.map((j) => j.id));
+      next = page.nextBefore;
+    } while (next && pages.length < 100);
+    const all = (await jobsOf(maker, "?limit=100")).jobs.map((j) => j.id);
+    check("page by page, each job once", pages.length === all.length && pages.join() === all.join() && all.length > 8, { pages: pages.length, all: all.length });
+    check("one edit only", (await jobsOf(maker, `?run=${runId}`)).jobs.every((j) => j.runId === runId) && (await jobsOf(maker, "?run=run_nothing_here")).jobs.length === 0);
+    check("odd questions do no harm", (await maker.get("/v1/ai/jobs?before=x&limit=-4")).status === 200 && (await maker.get("/v1/ai/jobs?before=2026-01-01~")).status === 200);
+
+    await row({ age: "8 days" });
+    process.env.CRON_SECRET = "sweep-secret";
+    const swept = await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
+    process.env.CRON_SECRET = "";
+    const [{ n: tooOld }] = await sql`select count(*)::int as n from ai_jobs where created_at < now() - make_interval(days => ${JOB_KEEP_DAYS})`;
+    check("the daily sweep removes old results", swept.body.aiJobs >= 1 && tooOld === 0 && (await maker.get(`/v1/ai/jobs/${almost}`)).status === 200, swept.body);
+    process.env.GEMINI_API_KEY = "";
+    ai.close();
+  }
 
   section("the daily sweep");
   check("closed without a secret", (await call(null, "GET", "/v1/cron/sweep")).status === 503);

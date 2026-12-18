@@ -6,9 +6,9 @@
  * A 500 MB clip never has to fit in memory or on disk.
  */
 import { AIError, gemini } from "./gemini";
+import { geminiBase } from "./provider-url";
 import { blobPath, deleteBlob, openStagedClip } from "../lib/blob";
 
-const UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files";
 /** a multiple of the 256 KiB granularity Gemini requires for every piece but the last */
 const PIECE = 8 * 1024 * 1024;
 
@@ -45,7 +45,7 @@ export async function streamToGemini(src: ReadableStream<Uint8Array>, size: numb
   if (!key) throw new AIError("ยังไม่ได้ตั้งค่า GEMINI_API_KEY", 503);
   if (!(size > 0)) throw new AIError("ไฟล์ว่างเปล่า", 400);
 
-  const start = await fetch(UPLOAD_URL, {
+  const start = await fetch(`${geminiBase()}/upload/v1beta/files`, {
     method: "POST",
     headers: {
       "x-goog-api-key": key,

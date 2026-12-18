@@ -20,7 +20,8 @@
     "db:sounds": "tsx scripts/sounds.ts",
     "db:templates": "tsx scripts/templates.ts",
     "test:api": "tsx scripts/test-api.ts",
-    "fake-blob": "node scripts/fake-blob.mjs"
+    "fake-blob": "node scripts/fake-blob.mjs",
+    "fake-ai": "node scripts/fake-ai.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
