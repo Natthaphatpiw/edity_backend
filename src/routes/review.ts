@@ -210,7 +210,7 @@ export const reviews = new Hono<Env>()
         select: sql`r.*, o.status as order_status,
           (select count(*)::int from review_comments rc where rc.review_id = r.id and not rc.resolved and rc.author_role = 'client') as comment_count`,
         from: sql`review_links r left join orders o on o.id = r.order_id`,
-        where: sql`r.owner_id = ${u.id} ${video ? sql`and r.video_id = ${video}` : sql``} ${order ? sql`and r.order_id = ${order}` : sql``} ${open ? sql`and r.order_id is null and not r.released` : sql``}`,
+        where: sql`r.owner_id = ${u.id} ${video ? sql`and r.video_id = ${video}` : sql``} ${order ? sql`and r.order_id = ${order}` : sql``} ${open ? sql`and r.order_id is null and not r.allow_download` : sql``}`,
         order: [
           { by: sql`r.created_at`, type: "time", desc: true },
           { by: sql`r.id`, type: "text" },

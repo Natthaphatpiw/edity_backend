@@ -1676,6 +1676,8 @@ try {
     await pages("review links", reader, "/v1/reviews/mine", 200, 215, 50);
     await pages("review links of one clip", reader, `/v1/reviews/mine?video=${tag}_vid_2`, 200, 54, 20);
     check("review links of one order", (await reader.get(`/v1/reviews/mine?order=${room}`)).body.total === 21);
+    await sql`update review_links set allow_download = true where id = ${`${tag}_lnk_1`}`;
+    check("review links that can take another round: not an order's, not handed over", (await reader.get("/v1/reviews/mine?open=1")).body.total === 193);
 
     // what a cursor may not be
     const jobCursor = (await call(null, "GET", "/v1/market/jobs?limit=2")).body.nextCursor;
