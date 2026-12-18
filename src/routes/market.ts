@@ -15,7 +15,8 @@ import { Hono, type Context } from "hono";
 import { contains, sql, tx, type Q } from "../db/sql";
 import { byKey, CREATORS, DEAL_INVITES, fromRow, fromRows, insert, JOBS, ORDERS, PROPOSALS, REVIEWS, save, SERVICES, TEMPLATES, type CreatorRow, type DealInviteRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
-import { briefObject, hire, jobView, joinCampaign, packPrice } from "../lib/campaigns";
+import { briefObject, hire, joinCampaign, packPrice } from "../lib/campaigns";
+import { jobCards, jobImages } from "../lib/jobs";
 import { templateOutline } from "../lib/template-view";
 import { creatorCard, creatorPublic, isBoosted } from "../lib/creators";
 import { employerOf, employerPublic, ensureEmployer } from "../lib/employers";
@@ -123,7 +124,7 @@ const chatLimit = (c: Context) => (c.req.query("messages") ? limitOf(c.req.query
 /** proposal with the public bits of its creator */
 const proposalWithCreator = (p: Proposal, cr: CreatorProfile | undefined): Proposal =>
   cr
-    ? { ...p, creator: { id: cr.id, handle: cr.handle, name: cr.name, level: cr.level, verified: cr.verified, platforms: cr.platforms, rating: cr.rating, reviewCount: cr.reviewCount } }
+    ? { ...p, creator: { id: cr.id, handle: cr.handle, name: cr.name, level: cr.level, verified: cr.verified, platforms: cr.platforms, rating: cr.rating, reviewCount: cr.reviewCount, completedOrders: cr.completedOrders, tagline: cr.tagline, ...(cr.avatar ? { avatar: cr.avatar } : {}) } }
     : p;
 
 /* ---------------- routes ---------------- */
@@ -277,7 +278,7 @@ export const market = new Hono<Env>()
       const services = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} ${mine ? sql`` : sql`and ${listed()}`} order by s.created_at`;
       const { items: reviews, ...reviewsPage } = await reviewsOf(cr.id, u);
       const authors = cr.userId ? [cr.id, cr.userId] : [cr.id];
-      const templates = await sql`select * from templates where status = 'published' and author_id in ${sql(authors)} order by uses desc`;
+      const templates = await sql`select * from templates where status = 'published' and removed_at is null and author_id in ${sql(authors)} order by uses desc`;
       return c.json({
         creator: creatorPublic(cr),
         services: services.map(card),
@@ -608,7 +609,7 @@ export const market = new Hono<Env>()
         ${platform && platform in PLATFORMS ? sql`and platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${q ? sql`and concat_ws(' ', title, body, brand_name) ilike ${contains(q)}` : sql``}`,
       });
-      return c.json({ items: fromRows(JOBS, rows).map(jobView), ...more });
+      return c.json({ items: await jobCards(sql, fromRows(JOBS, rows), c.get("user")), ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -617,11 +618,10 @@ export const market = new Hono<Env>()
   .get("/jobs/mine", async (c) => {
     try {
       const u = requireUser(c);
-      const posted = (
-        await sql`
-          select j.*, (select count(*)::int from proposals p join creators c on c.id = p.creator_id where p.job_id = j.id and not ${unblocked(u, sql`c.user_id`)}) as hidden
-          from jobs j where owner_id = ${u.id} order by created_at desc`
-      ).map((r) => withoutHidden(jobView(fromRow(JOBS, r)), Number(r.hidden)));
+      const rows = await sql`
+        select j.*, (select count(*)::int from proposals p join creators c on c.id = p.creator_id where p.job_id = j.id and not ${unblocked(u, sql`c.user_id`)}) as hidden
+        from jobs j where owner_id = ${u.id} order by created_at desc`;
+      const posted = (await jobCards(sql, fromRows(JOBS, rows), u)).map((j, i) => withoutHidden(j, Number(rows[i].hidden)));
       const offered = u.creatorId
         ? (
             await sql`
@@ -660,7 +660,7 @@ export const market = new Hono<Env>()
       );
       const emp = await employerOf(sql, j.ownerId);
       const fixed = await packPrice(sql, j.campaignId);
-      return c.json({ job: { ...withoutHidden(jobView(j), rows.length - shown.length), ...(fixed ? { fixedPrice: fixed } : {}) }, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
+      return c.json({ job: { ...withoutHidden((await jobCards(sql, [j], u))[0], rows.length - shown.length), ...(fixed ? { fixedPrice: fixed } : {}) }, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -678,6 +678,7 @@ export const market = new Hono<Env>()
       const budgetMax = Math.max(budgetMin, int(b.budgetMax, budgetMin));
       const platforms = (b.platforms ?? []).filter((p): p is Platform => p in PLATFORMS).slice(0, 4);
       const referenceUrl = str(b.referenceUrl, 300);
+      const images = jobImages(b.images, u.id);
       const j = await tx(async (q) => {
         // a first post also starts the employer profile; later posts go out under its name
         const emp = await ensureEmployer(q, u, str(b.brandName, 60));
@@ -697,6 +698,7 @@ export const market = new Hono<Env>()
           status: "open",
           proposalCount: 0,
           createdAt: now(),
+          images,
           dealType: b.dealType && b.dealType in DEAL_TYPES ? b.dealType : "paid",
           ...(/^https?:\/\/[^\s<>"']+$/i.test(referenceUrl) ? { referenceUrl } : {}),
           creatorsWanted: Math.min(50, Math.max(1, int(b.creatorsWanted, 1))),
@@ -712,7 +714,7 @@ export const market = new Hono<Env>()
         };
         return insert(q, JOBS, j);
       });
-      return c.json({ job: j });
+      return c.json({ job: (await jobCards(sql, [j], u))[0] });
     } catch (e) {
       return toResponse(e);
     }
@@ -752,7 +754,6 @@ export const market = new Hono<Env>()
         if (j.ownerId === u.id) throw bad("ยื่นข้อเสนอให้งานของตัวเองไม่ได้");
         const [dup] = await q`select 1 from proposals where job_id = ${j.id} and creator_id = ${creatorId}`;
         if (dup) throw bad("คุณยื่นข้อเสนองานนี้แล้ว");
-        if (message.length < 30) throw bad("เล่าว่าจะทำงานนี้ยังไงอย่างน้อย 30 ตัวอักษร");
         const fixed = await packPrice(q, j.campaignId);
         if (fixed && price !== fixed) throw bad(`งานนี้แบรนด์จ่ายล่วงหน้าไว้แล้ว ค่าจ้างคนละ ${fixed.toLocaleString()} บาท ต่อรองราคาไม่ได้`);
         // a product-for-a-post job may have no fee at all

@@ -2,7 +2,8 @@
  * Style packs (/v1/style-packs): a creator puts one of their own saved styles on sale (or gives it
  * away). Whoever gets it keeps a copy in their own styles, outside the free plan's style limit.
  * Paid packs are bought through /v1/payments (kind "style_pack"); Edity keeps FEES.stylePackPct.
- * A pack someone bought can be taken off sale but not deleted.
+ * A pack someone bought can be taken off sale but not deleted. One the Edity team took down
+ * (lib/takedown.ts) is left to its author and to whoever has it.
  */
 import { Hono } from "hono";
 import { contains, sql, tx } from "../db/sql";
@@ -12,6 +13,7 @@ import { blobPath, servedUrl } from "../lib/blob";
 import { bad, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { asked, page } from "../lib/page";
 import { addPackStyle } from "../lib/payments";
+import { removedWork } from "../lib/takedown";
 import { MARKET_CATEGORIES, STYLE_PACK_PRICE, type StylePack, type User } from "../shared/api/types";
 
 const MAX_PACKS = 50;
@@ -85,7 +87,7 @@ export const stylePacks = new Hono<Env>()
           { by: sql`created_at`, type: "time", desc: true },
           { by: sql`id`, type: "text" },
         ],
-        where: sql`status = 'published'
+        where: sql`status = 'published' and removed_at is null
         ${category ? sql`and category = ${category}` : sql``}
         ${others ? sql`and author_id <> ${others}` : sql``}
         ${usable ? sql`and (price <= 0 ${uid ? sql`or author_id = ${uid} or exists (select 1 from style_pack_purchases p where p.user_id = ${uid} and p.pack_id = style_packs.id)` : sql``})` : sql``}
@@ -117,7 +119,7 @@ export const stylePacks = new Hono<Env>()
       const uid = c.get("user")?.id;
       const p = await byKey(sql, STYLE_PACKS, c.req.param("id"));
       const owned = !!p && !!uid && (p.authorId === uid || (await ownedBy(uid)).has(p.id));
-      if (!p || (p.status !== "published" && !owned)) throw notFound("สไตล์นี้");
+      if (!p || ((p.status !== "published" || p.removedAt) && !owned)) throw notFound("สไตล์นี้");
       return c.json({ pack: card(p, owned) });
     } catch (e) {
       return toResponse(e);
@@ -166,6 +168,7 @@ export const stylePacks = new Hono<Env>()
       const pack = await tx(async (q) => {
         const p = await byKey(q, STYLE_PACKS, c.req.param("id"), true);
         if (!p || p.authorId !== u.id) throw notFound("Style Pack");
+        if (p.removedAt) throw removedWork(" Style Pack ");
         apply(p, b, u);
         return save(q, STYLE_PACKS, p);
       });
@@ -181,7 +184,7 @@ export const stylePacks = new Hono<Env>()
       const u = requireUser(c);
       const pack = await tx(async (q) => {
         const p = await byKey(q, STYLE_PACKS, c.req.param("id"), true);
-        if (!p || p.status !== "published") throw notFound("Style Pack");
+        if (!p || p.status !== "published" || p.removedAt) throw notFound("Style Pack");
         if (p.authorId === u.id) throw bad("นี่คือสไตล์ของคุณเอง");
         if (p.price > 0) throw bad("Style Pack นี้ต้องชำระเงินก่อน");
         const got = await q`

@@ -16,6 +16,9 @@
  *   POST /v1/hub/videos then records it (and checks the real size again).
  * - `{ kind: "preview" }`: the watermarked copy of a draft for a review room, under
  *   `${prefix}/previews/<user id>/`. Opens only through signed links.
+ * - `{ kind: "project" }`: the user's own footage, kept with a project, under
+ *   `${prefix}/projects/<user id>/`. Counts against the plan's storage like the video library;
+ *   POST /v1/projects/files then records it. Opens only through signed links.
  * - `{ kind: "doc" }`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`. Same.
  *
  * The phone apps have no Blob SDK. They send `{ kind | orderId, name, contentType, size? }` to the same
@@ -38,7 +41,7 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 /** pictures one account may upload in a day */
 const IMAGES_PER_DAY = 80;
 
-/** room left in the creator's video library, and the largest file the plan takes */
+/** room left in the account's storage (video library and project files), and the largest file the plan takes */
 export async function videoRoom(u: { id: string; plan: "free" | "pro" }) {
   const info = planOf(u as never);
   const { usedBytes } = await storageUsed(u.id);
@@ -80,6 +83,17 @@ async function rulesFor(u: User, pathname: string, { orderId, kind }: { orderId?
       tokenPayload: JSON.stringify({ userId: u.id, kind }),
     };
   }
+  if (kind === "project") {
+    if (!pathname.startsWith(`${blobPath("projects", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
+    const room = await videoRoom(u);
+    if (room.left <= 0) throw new HttpError(413, "พื้นที่เก็บไฟล์เต็มแล้ว ลบคลิปหรือโปรเจกต์เก่า หรือเพิ่มพื้นที่ด้วย Pro", "storage");
+    return {
+      allowedContentTypes: ["video/*", "image/*", "audio/*"],
+      maximumSizeInBytes: Math.min(room.maxFile, room.left),
+      addRandomSuffix: true,
+      tokenPayload: JSON.stringify({ userId: u.id, kind }),
+    };
+  }
   if (kind === "preview") {
     if (!pathname.startsWith(`${blobPath("previews", u.id)}/`)) throw bad("ตำแหน่งไฟล์ไม่ถูกต้อง");
     if (!(await underDailyLimit(u.id, "preview-upload", 40))) throw new HttpError(429, "วันนี้สร้างลิงก์ตรวจงานครบจำนวนแล้ว ลองใหม่พรุ่งนี้");
@@ -115,7 +129,7 @@ async function rulesFor(u: User, pathname: string, { orderId, kind }: { orderId?
   };
 }
 
-const KINDS = ["ai", "image", "video", "preview", "doc"];
+const KINDS = ["ai", "image", "video", "project", "preview", "doc"];
 
 /** one request that stores one file: what the Blob SDK (2.9) would send, written out */
 async function uploadTarget(u: User, b: Record<string, unknown>, host: string): Promise<UploadTarget> {
@@ -125,7 +139,7 @@ async function uploadTarget(u: User, b: Record<string, unknown>, host: string): 
   const name = str(b.name, 200);
   const ext = /\.[a-z0-9]{1,5}$/i.exec(name)?.[0].toLowerCase() ?? "";
   const stem = name.slice(0, name.length - ext.length).replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-  const folder = orderId ? blobPath("orders", orderId) : kind === "ai" ? blobPath("ai") : blobPath({ image: "images", video: "videos", preview: "previews", doc: "docs" }[kind]!, u.id);
+  const folder = orderId ? blobPath("orders", orderId) : kind === "ai" ? blobPath("ai") : blobPath({ image: "images", video: "videos", project: "projects", preview: "previews", doc: "docs" }[kind]!, u.id);
   const pathname = `${folder}/${stem || "file"}${ext}`;
   const contentType = str(b.contentType, 100).toLowerCase();
   const rules = await rulesFor(u, pathname, orderId ? { orderId } : { kind });

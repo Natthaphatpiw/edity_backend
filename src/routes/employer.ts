@@ -100,6 +100,7 @@ function jobOfCampaign(camp: Campaign, brandName: string): JobPost {
     status: "open",
     proposalCount: 0,
     createdAt: now(),
+    images: [],
     dealType: camp.goal === "barter" ? "barter" : camp.goal === "affiliate" ? "affiliate" : "paid",
     creatorsWanted: camp.creatorsWanted,
     // ad rights have their own field (sparkAdsDays); this one is for other uses
@@ -455,7 +456,7 @@ export const employer = new Hono<Env>()
           if (job) {
             if (job.removedAt && open) throw removedPost();
             const next = jobOfCampaign(camp, emp?.name ?? u.name);
-            await save(q, JOBS, { ...next, createdAt: job.createdAt, proposalCount: job.proposalCount, featuredUntil: job.featuredUntil, removedAt: job.removedAt, status: open === undefined ? job.status : open ? "open" : "closed" });
+            await save(q, JOBS, { ...next, createdAt: job.createdAt, images: job.images, proposalCount: job.proposalCount, featuredUntil: job.featuredUntil, removedAt: job.removedAt, status: open === undefined ? job.status : open ? "open" : "closed" });
           }
         } else if (open) camp.jobId = (await insert(q, JOBS, jobOfCampaign(camp, emp?.name ?? u.name))).id;
         return { campaign: await save(q, CAMPAIGNS, camp), askedAgain: await askAgain(q, cur, camp) };

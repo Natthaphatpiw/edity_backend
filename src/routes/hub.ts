@@ -7,6 +7,7 @@
  *   /videos      the video library: clips kept in Edity's storage, with the project behind them
  *   /plan        the Creator Hub plan and storage used
  *   /planner     content calendar, deals (CRM) and income the creator tracks themself
+ *   /channel     the numbers of their own TikTok channel (routes/channel.ts)
  *   /finance     the year's income, tax withheld, who still owes, and what Edity owes them
  *   /invites     campaigns that asked this creator to join
  *   /overview    what needs attention now
@@ -23,7 +24,7 @@ import { createCreatorFor, freeHandle, missingFor } from "../lib/creators";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { creatorNet } from "../lib/orders";
 import { asked, page, type Asked } from "../lib/page";
-import { grantPlanCredits, planOf, planState, SELF_SERVE, switchPlan, withPlan } from "../lib/plans";
+import { grantPlanCredits, planOf, planState, SELF_SERVE, storageUsed, switchPlan, withPlan } from "../lib/plans";
 import { areBlocked, unblocked } from "../lib/safety";
 import { hiring, madeFromRemoved, postRemoved, removedService } from "../lib/takedown";
 import {
@@ -43,6 +44,7 @@ import {
   type CrmStage,
   type DealType,
   type FinanceSummary,
+  type HandleCheck,
   type HubOverview,
   type HubProfile,
   type Paged,
@@ -106,6 +108,13 @@ async function mine(q: Q, userId: string, create: boolean): Promise<{ user: User
     await q`update users set creator_id = ${creator.id}, updated_at = now() where id = ${user.id}`;
   }
   return { user, creator };
+}
+
+const handleFrom = (v: unknown) => str(v, 24).toLowerCase().replace(/^@/, "");
+/** why a link name cannot be used by this profile; "" when it can */
+async function handleProblem(q: Q, handle: string, creatorId?: string): Promise<string> {
+  if (!/^[a-z0-9][a-z0-9._]{2,23}$/.test(handle)) return "ชื่อลิงก์ใช้ได้เฉพาะ a-z ตัวเลข จุด และขีดล่าง ยาว 3 ถึง 24 ตัว";
+  return (await freeHandle(q, handle, creatorId)) === handle ? "" : "ชื่อลิงก์นี้มีคนใช้แล้ว";
 }
 
 async function contactOf(q: Q, creatorId: string | undefined): Promise<CreatorContact> {
@@ -278,6 +287,31 @@ async function payoutsOf(userId: string, year: number | undefined, ask: Asked = 
   return { items: fromRows(PAYOUTS, rows).map(({ userId: _u, ...p }) => p), ...more };
 }
 
+/** the jobs this person is doing or did for others, on the planner's calendar, newest first */
+async function plannerOrders(userId: string, ask: Asked = {}): Promise<Paged<PlannerOrder>> {
+  const { rows, ...more } = await page(ask, {
+    name: "planner.orders",
+    max: 200,
+    select: sql`o.id, o.title, o.buyer_name, o.status, o.created_at, o.due_at, o.days, o.price, o.creator_fee, o.editable_handoff`,
+    from: sql`orders o join creators cr on cr.id = o.creator_id`,
+    where: sql`cr.user_id = ${userId} and o.status not in ('awaiting_payment', 'cancelled', 'refunded')`,
+    order: [
+      { by: sql`o.created_at`, type: "time", desc: true },
+      { by: sql`o.id`, type: "text" },
+    ],
+  });
+  const items = rows.map((r) => ({
+    id: r.id as string,
+    title: r.title as string,
+    brand: r.buyer_name as string,
+    status: r.status as PlannerOrder["status"],
+    date: thaiDay(r.due_at ? new Date(r.due_at as string).toISOString() : new Date(new Date(r.created_at as string).getTime() + Number(r.days) * DAY).toISOString()),
+    net: creatorNet({ price: Number(r.price), creatorFee: Number(r.creator_fee), editableHandoff: !!r.editable_handoff }),
+    paid: r.status === "completed",
+  }));
+  return { items, ...more };
+}
+
 export const hub = new Hono<Env>()
   /* ---- overview ---- */
   .get("/overview", async (c) => {
@@ -358,12 +392,10 @@ export const hub = new Hono<Env>()
           cr.name = name;
         }
         if (b.handle !== undefined) {
-          const handle = str(b.handle, 24).toLowerCase().replace(/^@/, "");
-          if (!/^[a-z0-9][a-z0-9._]{2,23}$/.test(handle)) throw bad("ชื่อลิงก์ใช้ได้เฉพาะ a-z ตัวเลข จุด และขีดล่าง ยาว 3 ถึง 24 ตัว");
-          if (handle !== cr.handle) {
-            if ((await freeHandle(q, handle, cr.id)) !== handle) throw bad("ชื่อลิงก์นี้มีคนใช้แล้ว");
-            cr.handle = handle;
-          }
+          const handle = handleFrom(b.handle);
+          const wrong = await handleProblem(q, handle, cr.id);
+          if (wrong) throw bad(wrong);
+          cr.handle = handle;
         }
         if (b.tagline !== undefined) cr.tagline = str(b.tagline, 80);
         if (b.bio !== undefined) cr.bio = str(b.bio, 600);
@@ -406,6 +438,18 @@ export const hub = new Hono<Env>()
         return profileOut(q, cr);
       });
       return c.json(out);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** while typing: may this link name be used? The save checks again */
+  .get("/handle", async (c) => {
+    try {
+      const u = requireUser(c);
+      const message = await handleProblem(sql, handleFrom(c.req.query("value")), u.creatorId);
+      c.header("cache-control", "no-store");
+      return c.json({ ok: !message, ...(message ? { message } : {}) } satisfies HandleCheck);
     } catch (e) {
       return toResponse(e);
     }
@@ -594,9 +638,9 @@ export const hub = new Hono<Env>()
         await q`select 1 from users where id = ${u.id} for update`;
         const [dup] = await q`select 1 from creator_videos where user_id = ${u.id} and url = ${url}`;
         if (dup) throw bad("คลิปนี้อยู่ในคลังแล้ว");
-        const [t] = await q`select coalesce(sum(bytes), 0)::float8 as used, count(*)::int as n from creator_videos where user_id = ${u.id}`;
-        if (t.n >= maxClips) return "count" as const;
-        if (Number(t.used) + meta.size > info.storageBytes || meta.size > info.maxVideoBytes) return "full" as const;
+        const t = await storageUsed(u.id, q);
+        if (t.videos >= maxClips) return "count" as const;
+        if (t.usedBytes + meta.size > info.storageBytes || meta.size > info.maxVideoBytes) return "full" as const;
         const thumb = b.thumb ? servedUrl(str(b.thumb, 600), blobPath("images", u.id)) : null;
         const v: VideoRow = {
           id: id("vid"),
@@ -707,22 +751,17 @@ export const hub = new Hono<Env>()
     try {
       const u = requireUser(c);
       const items = fromRows(PLANNER, await sql`select * from planner_items where user_id = ${u.id} order by date nulls last, time nulls last, created_at limit ${MAX_PLANNER_ITEMS}`).map(plannerOut);
-      const rows = await sql`
-        select o.id, o.title, o.buyer_name, o.status, o.created_at, o.due_at, o.days, o.price, o.creator_fee, o.editable_handoff
-        from orders o join creators cr on cr.id = o.creator_id
-        where cr.user_id = ${u.id} and o.status not in ('awaiting_payment', 'cancelled', 'refunded')
-        order by o.created_at desc limit 200`;
-      const orders: PlannerOrder[] = rows.map((r) => ({
-        id: r.id as string,
-        title: r.title as string,
-        brand: r.buyer_name as string,
-        status: r.status as PlannerOrder["status"],
-        date: thaiDay(r.due_at ? new Date(r.due_at as string).toISOString() : new Date(new Date(r.created_at as string).getTime() + Number(r.days) * DAY).toISOString()),
-        net: creatorNet({ price: Number(r.price), creatorFee: Number(r.creator_fee), editableHandoff: !!r.editable_handoff }),
-        paid: r.status === "completed",
-      }));
+      const { items: orders, ...ordersPage } = await plannerOrders(u.id);
       c.header("cache-control", "no-store");
-      return c.json({ items, orders } satisfies PlannerData);
+      return c.json({ items, orders, ordersPage } satisfies PlannerData);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+  .get("/planner/orders", async (c) => {
+    try {
+      c.header("cache-control", "no-store");
+      return c.json(await plannerOrders(requireUser(c).id, asked(c)));
     } catch (e) {
       return toResponse(e);
     }

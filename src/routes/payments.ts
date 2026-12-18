@@ -3,7 +3,7 @@
  *
  *   GET  /v1/payments/catalog    what is on sale, and whether this server takes money at all
  *   POST /v1/payments/checkout   { kind, itemId } → a payment with its QR (the open one is reused)
- *   GET  /v1/payments            the account's payments
+ *   GET  /v1/payments            the account's payments, in pages (`payments` is the same list as `items`, for older apps)
  *   GET  /v1/payments/:id        one of them (the checkout window polls it while an admin checks)
  *   POST /v1/payments/:id/slip   { slipUrl } an uploaded slip (POST /v1/uploads with kind "doc")
  *   POST /v1/payments/:id/test   test mode only: counts as paid, nothing is charged
@@ -14,6 +14,7 @@ import { fromRows, PAYMENTS, type PaymentRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
 import { forbidden, str, toResponse } from "../lib/http";
 import { ADDONS, myPayment, openPayment, paymentView, settle, submitSlip } from "../lib/payments";
+import { asked, page } from "../lib/page";
 import { EMPLOYER_PLANS, PLANS, UGC_PACKS } from "../lib/plans";
 import { CREDIT_PACKS } from "../lib/pricing";
 import { mobileDigitalSales, paymentConfig, taxInvoiceReady } from "../lib/promptpay";
@@ -69,8 +70,19 @@ export const payments = new Hono<Env>()
   .get("/", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`select * from payment_orders where user_id = ${u.id} and status not in ('pending', 'expired') order by created_at desc limit 50`;
-      return c.json({ payments: fromRows(PAYMENTS, rows).map((p) => paymentView(p)) });
+      const { rows, ...more } = await page(asked(c), {
+        name: "payments",
+        max: 50,
+        select: sql`*`,
+        from: sql`payment_orders`,
+        where: sql`user_id = ${u.id} and status not in ('pending', 'expired')`,
+        order: [
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+      });
+      const items = fromRows(PAYMENTS, rows).map((p) => paymentView(p));
+      return c.json({ items, payments: items, ...more });
     } catch (e) {
       return toResponse(e);
     }

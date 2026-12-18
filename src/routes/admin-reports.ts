@@ -3,7 +3,7 @@
  *
  *   GET  /?status=open|resolved&limit=&offset=   open ones oldest first, so nothing waits forever; resolved ones newest first
  *   POST /:id/resolve   { outcome: "action_taken" | "no_action", note? }
- *   POST /:id/takedown  takes the reported message, job, service or review down (lib/takedown.ts)
+ *   POST /:id/takedown  takes the reported thing down (lib/takedown.ts) and tells its owner (lib/notices.ts)
  *   POST /:id/restore   puts it back. Both work before and after the report is resolved, and for every report on the same thing
  *   GET  /:id/chat      the messages around a reported one
  *
@@ -15,9 +15,10 @@ import { sql, tx, type Q } from "../db/sql";
 import { requireAdmin } from "../lib/admin";
 import type { Env } from "../lib/auth";
 import { bad, HttpError, int, notFound, str, toResponse } from "../lib/http";
+import { tellOwner } from "../lib/notices";
 import { loadCtx } from "../lib/orders";
 import { setRemoved } from "../lib/takedown";
-import { REPORT_NOTE_MAX, REPORT_OUTCOMES, type AdminReport, type AdminReportChat, type AdminReports, type RemovableTarget, type ReportOutcome, type UserStatus } from "../shared/api/types";
+import { REPORT_NOTE_MAX, REPORT_OUTCOMES, type AdminReport, type AdminReportChat, type AdminReports, type RemovableTarget, type ReportOutcome, type ReportReason, type UserStatus } from "../shared/api/types";
 
 /** how many messages an admin sees on each side of the reported one */
 const CHAT_AROUND = 10;
@@ -25,7 +26,7 @@ const CHAT_AROUND = 10;
 const iso = (v: unknown) => new Date(v as string).toISOString();
 
 function view(r: Record<string, unknown>): AdminReport {
-  const content = (r.content ?? {}) as { title?: string; text?: string; path?: string };
+  const content = (r.content ?? {}) as { title?: string; text?: string; path?: string; images?: string[] };
   const stands = r.stands as { removedAt: string | null } | null;
   return {
     id: String(r.id),
@@ -33,7 +34,7 @@ function view(r: Record<string, unknown>): AdminReport {
     target: r.target as AdminReport["target"],
     reason: r.reason as AdminReport["reason"],
     note: String(r.note),
-    content: { title: content.title ?? "", text: content.text ?? "" },
+    content: { title: content.title ?? "", text: content.text ?? "", ...(content.images?.length ? { images: content.images } : {}) },
     ...(content.path ? { path: content.path } : {}),
     ...(r.order_id ? { orderId: String(r.order_id) } : {}),
     reporter: r.reporter_id ? { id: String(r.reporter_id), name: String(r.reporter_name), email: String(r.reporter_email) } : null,
@@ -57,6 +58,8 @@ const reportsWith = (q: Q, where: ReturnType<typeof sql>, rest: ReturnType<typeo
     case r.target
       when 'job' then (select jsonb_build_object('removedAt', j.removed_at) from jobs j where j.id = r.target_id)
       when 'service' then (select jsonb_build_object('removedAt', s.removed_at) from services s where s.id = r.target_id)
+      when 'template' then (select jsonb_build_object('removedAt', x.removed_at) from templates x where x.id = r.target_id)
+      when 'style_pack' then (select jsonb_build_object('removedAt', x.removed_at) from style_packs x where x.id = r.target_id)
       when 'review' then (select jsonb_build_object('removedAt', v.removed_at) from reviews v where v.id = r.target_id)
       when 'message' then (select jsonb_build_object('removedAt', m->>'removedAt') from orders o, jsonb_array_elements(o.messages) m where o.id = r.order_id and m->>'id' = r.target_id limit 1)
     end as stands
@@ -80,8 +83,11 @@ const decide = (adminId: string, reportId: string, down: boolean) =>
     if (!r) throw notFound("รายงาน");
     if (r.target === "user") throw bad("รายงานนี้เป็นเรื่องของคน ไม่มีเนื้อหาให้นำออก พักบัญชีได้ที่หน้าบัญชี");
     const orderId = (r.order_id as string | null) ?? undefined;
-    if (await setRemoved(q, { target: r.target as RemovableTarget, id: String(r.target_id), orderId }, down))
-      await log(q, adminId, r, down ? "takedown" : "restore", { id: String(r.target_id), ...(orderId ? { order: orderId } : {}) });
+    const what = { target: r.target as RemovableTarget, id: String(r.target_id), orderId };
+    if (await setRemoved(q, what, down)) {
+      await log(q, adminId, r, down ? "takedown" : "restore", { id: what.id, ...(orderId ? { order: orderId } : {}) });
+      await tellOwner(q, r.reported_user_id as string | null, what, down, r.reason as ReportReason);
+    }
     const [row] = await reportsWith(q, sql`r.id = ${reportId}`, sql``);
     return view(row);
   });

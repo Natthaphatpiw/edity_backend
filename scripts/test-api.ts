@@ -25,6 +25,7 @@ if (!/^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1):/.test(db)) {
 const BLOB_PORT = Number(process.env.TEST_BLOB_PORT || 8797);
 const SLIP_PORT = Number(process.env.TEST_SLIP_PORT || 8796);
 const AI_PORT = Number(process.env.TEST_AI_PORT || 8794);
+const TIKTOK_PORT = Number(process.env.TEST_TIKTOK_PORT || 8793);
 Object.assign(process.env, {
   // .env never overrides what is already set, so nothing here can reach a real service
   BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_local_test",
@@ -45,6 +46,12 @@ Object.assign(process.env, {
   SLIP_VERIFY_URL: `http://localhost:${SLIP_PORT}/verify`,
   PAYMENTS_SIMULATED: "",
   COMPANY_VAT_REGISTERED: "",
+  TIKTOK_API_BASE: `http://localhost:${TIKTOK_PORT}`,
+  TIKTOK_CLIENT_KEY: "",
+  TIKTOK_CLIENT_SECRET: "",
+  TIKTOK_REDIRECT_URI: "https://edity.example/hub/channel/connected",
+  TIKTOK_TOKEN_KEY: "",
+  PLAN_FREE_MAX_PROJECTS: "3",
   CRON_SECRET: "",
   VERCEL: "",
   CORS_ORIGINS: "http://localhost:3000",
@@ -1768,6 +1775,320 @@ try {
     await sql`delete from orders where id like ${`${tag}\\_%`}`;
   }
 
+  section("job posts: pictures, who is hiring, and an offer without a letter");
+  {
+    const shop = await person("jshop", "brand");
+    const maker = await person("jmaker", "creator");
+    const makerCr = await publishCreator(maker, `j${run}`);
+    const pic = (p: Person) => file(`edity/images/${p.id}/${randomBytes(4).toString("hex")}.png`, "image/png");
+    const post = (images: unknown, o: object = {}) =>
+      shop.post("/v1/market/jobs", { title: "หาคนรีวิวเซรั่มวิตามินซี", body: "ใช้จริง 7 วัน\nเล่าผลที่เห็น ห้ามเคลมเกินจริง", category: "beauty", platforms: ["tiktok"], deliverables: ["คลิป 1 คลิป"], budgetMin: 1000, budgetMax: 2000, brandName: "ร้านทดสอบ", images, ...o });
+    const mine = await pic(shop);
+    const made = await post([mine, mine]);
+    check("a post keeps its own pictures, each once", made.status === 200 && made.body.job.images.length === 1, made.body);
+    check("not somebody else's, not from outside, not five", (await Promise.all([post([await pic(maker)]), post(["https://evil.example/x.png"]), post(await Promise.all([1, 2, 3, 4, 5].map(() => pic(shop))))])).every((r) => r.status === 400));
+    const jobId = made.body.job.id;
+    await shop.put("/v1/employer/profile", { name: "ร้านทดสอบ", about: "ร้านสกินแคร์", logo: await pic(shop) });
+    const card = async (p: Person | null) => (await call(p?.token ?? null, "GET", "/v1/market/jobs")).body.items.find((j: any) => j.id === jobId);
+    const seen = await card(maker);
+    check("the card says who is hiring", seen.employer?.name === "ร้านทดสอบ" && !!seen.employer.logo && seen.employer.verified === false && !("applied" in seen), seen);
+    check("and is the same signed out", (await card(null)).employer?.id === seen.employer.id && (await card(null)).images.length === 1);
+    const offer = await maker.post(`/v1/market/jobs/${jobId}/proposals`, { message: "", price: 1500, days: 5 });
+    check("an offer needs no letter", offer.status === 200, offer.body);
+    check("but a price and a number of days", (await maker.post(`/v1/market/jobs/${jobId}/proposals`, { message: "สนใจ", price: 0, days: 0 })).status === 400);
+    check("the card and the page say it was sent", (await card(maker)).applied === true && (await maker.get(`/v1/market/jobs/${jobId}`)).body.job.applied === true && !("applied" in (await card(null))));
+    const inbox = (await shop.get(`/v1/market/jobs/${jobId}`)).body.proposals[0];
+    check("the poster sees the profile with it", inbox.creator.id === makerCr && inbox.creator.completedOrders === 0 && typeof inbox.creator.tagline === "string", inbox.creator);
+    // a post of an agency's client carries neither its logo nor its badge
+    await sql`update jobs set campaign_id = ${`cmp_${run}x`}, brand_name = 'แบรนด์ลูกค้า' where id = ${jobId}`;
+    const client = await card(maker);
+    check("a client's post does not wear the agency's logo", client.employer.id === seen.employer.id && !client.employer.logo && client.brandName === "แบรนด์ลูกค้า", client.employer);
+    await sql`update jobs set campaign_id = null, brand_name = 'ร้านทดสอบ' where id = ${jobId}`;
+
+    const { startFakeAI } = await import("./fake-ai.mjs" as string);
+    const ai = startFakeAI(AI_PORT, { delay: 0 });
+    process.env.GEMINI_API_KEY = "local-simulated";
+    try {
+      await sql`update users set credits = 500 where id = ${shop.id}`;
+      const text = "ตามหาคนรีวิวเซรั่ม 3 คน\nงบคนละ 1,500 บาท ลง TikTok 1 คลิป มีส่งสินค้าให้";
+      const ask = () => shop.post("/v1/ai-tools/job-from-text", { text }, { "x-edity-run": `run_${run}_jt`, "x-edity-step": "job" });
+      const draft = await ask();
+      const d = draft.body.draft;
+      check("an old post becomes a draft", draft.status === 200 && d.budgetMin === 1500 && d.budgetMax === 1500 && d.creatorsWanted === 3 && d.platforms[0] === "tiktok" && d.sendsProduct === true && d.dealType === "paid", draft.body);
+      check("what it did not say stays out", !("due" in d) && !("followerMin" in d), d);
+      const paid = await credits(shop);
+      const again = await ask();
+      check("asked again it is the same answer, paid once", paid < 500 && (await credits(shop)) === paid && again.body.draft?.title === d.title && ai.state.calls.jobText === 1, { paid, again: again.body, calls: ai.state.calls });
+      const bare = (await shop.post("/v1/ai-tools/job-from-text", { text: "หาครีเอเตอร์สายบิวตี้มาทำคอนเทนต์ด้วยกัน ทักมาได้เลย" })).body.draft;
+      check("a post without a budget gets none", bare && !("budgetMin" in bare) && !("creatorsWanted" in bare) && !("sendsProduct" in bare), bare);
+      check("too little text", (await shop.post("/v1/ai-tools/job-from-text", { text: "หาคน" })).status === 400);
+    } finally {
+      ai.close();
+      process.env.GEMINI_API_KEY = "";
+    }
+  }
+
+  section("templates and style packs taken down, and telling their owner");
+  {
+    openPayments("manual");
+    const maker = await person("tmaker", "creator");
+    const reader = await person("treader", "creator");
+    const buyer = await person("tbuyer", "creator");
+    await publishCreator(maker, `t${run}`);
+    await sql`update users set credits = 1000 where id in ${sql([buyer.id, reader.id])}`;
+    const [t0] = await sql`select id from templates where status = 'published' order by uses desc limit 1`;
+    const tplId = `tpl_td${run}`;
+    await sql`insert into templates select (jsonb_populate_record(t, ${sql.json({ id: tplId, author_id: maker.id, author_name: "tmaker", title: "เทมเพลตทดสอบ", price: 29, credit_price: 20, status: "published" })})).* from templates t where id = ${t0.id}`;
+    const [p0] = await sql`select id from style_packs limit 1`;
+    const packId = `sp_td${run}`;
+    await sql`insert into style_packs select (jsonb_populate_record(p, ${sql.json({ id: packId, author_id: maker.id, author_name: "tmaker", title: "แพ็กทดสอบ", price_thb: 0, status: "published" })})).* from style_packs p where id = ${p0.id}`;
+    check("someone opens it with credits", (await buyer.post(`/v1/templates/${tplId}/unlock-credits`)).status === 200);
+    const has = async (p: Person | null) => ({ page: (await call(p?.token ?? null, "GET", `/v1/templates/${tplId}`)).status === 200, list: (await call(p?.token ?? null, "GET", "/v1/templates?limit=100")).body.items.some((x: any) => x.id === tplId), packs: (await call(p?.token ?? null, "GET", "/v1/style-packs?limit=100")).body.items.some((x: any) => x.id === packId), pack: (await call(p?.token ?? null, "GET", `/v1/style-packs/${packId}`)).status === 200 });
+    check("before: everyone finds them", Object.values(await has(null)).every(Boolean), await has(null));
+    await reader.post(`/v1/templates/${tplId}/save`);
+    const tell = async (target: string, id: string) => (await reader.post("/v1/safety/reports", { target, id, reason: "fake", detail: "ลอกมา" })).status;
+    check("both can be reported", (await tell("template", tplId)) === 200 && (await tell("style_pack", packId)) === 200);
+    const queue = (await admin.get("/v1/admin/reports?status=open&limit=100")).body.items as any[];
+    const rt = queue.find((x) => x.target === "template" && x.path?.endsWith(tplId));
+    const rp = queue.find((x) => x.target === "style_pack" && x.content.title.startsWith("แพ็กทดสอบ"));
+    check("the admin sees them standing", rt?.state === "shown" && rp?.state === "shown", { rt, rp });
+    const notices = async (p: Person) => (await p.get("/v1/me/notices")).body;
+    const waiting = async (p: Person) => (await p.get("/v1/me/waiting")).body.notices;
+    check("nothing to tell yet", (await notices(maker)).items.length === 0 && (await waiting(maker)) === 0);
+    const down = [await admin.post(`/v1/admin/reports/${rt.id}/takedown`), await admin.post(`/v1/admin/reports/${rp.id}/takedown`)];
+    check("an admin takes them down", down.every((r) => r.body.report?.state === "removed"), down.map((r) => r.body));
+    check("nobody finds them", Object.values(await has(null)).every((x) => !x) && Object.values(await has(reader)).every((x) => !x), await has(reader));
+    check("who opened it keeps it, and so does its author", (await has(buyer)).page && (await has(maker)).page && !!(await maker.get(`/v1/templates/${tplId}`)).body.template.removedAt, [await buyer.get(`/v1/templates/${tplId}`), (await maker.get(`/v1/templates/${tplId}`)).body.template]);
+    check("nobody opens or takes them any more", (await reader.post(`/v1/templates/${tplId}/unlock-credits`)).status === 404 && (await reader.post(`/v1/style-packs/${packId}/claim`)).status === 404 && (await reader.post("/v1/payments/checkout", { kind: "style_pack", itemId: packId })).status === 404);
+    check("the author cannot change them", [await maker.patch(`/v1/templates/${tplId}`, { title: "ชื่อใหม่" }), await maker.patch(`/v1/style-packs/${packId}`, { title: "ชื่อใหม่" })].every((r) => r.status === 403 && r.body.code === "removed"));
+    check("a saved one is off the saved list, and can be let go", !(await reader.get("/v1/templates/mine")).body.saved.some((x: any) => x.id === tplId) && (await reader.post(`/v1/templates/${tplId}/save`)).status === 200);
+    const told = await notices(maker);
+    check("the author is told, with the reason", told.total === 2 && (await waiting(maker)) === 2 && told.items.every((n: any) => n.kind === "takedown" && n.reason === "fake") && told.items.some((n: any) => n.target === "template" && n.title === "เทมเพลตทดสอบ" && n.path === `/templates/${tplId}`), told);
+    check("and nobody else", (await notices(reader)).total === 0);
+    const nt = told.items.find((n: any) => n.target === "template");
+    check("only they can put it away", (await reader.post(`/v1/me/notices/${nt.id}/read`)).status === 404 && (await maker.post(`/v1/me/notices/${nt.id}/read`)).status === 200 && (await waiting(maker)) === 1);
+    await admin.post(`/v1/admin/reports/${rt.id}/restore`);
+    await admin.post(`/v1/admin/reports/${rp.id}/restore`);
+    const after = await notices(maker);
+    check("put back: told when they had read it, and silent when they had not", after.total === 1 && after.items[0].kind === "restore" && after.items[0].target === "template" && !("reason" in after.items[0]), after);
+    check("everyone finds them again", Object.values(await has(null)).every(Boolean));
+    await maker.del(`/v1/templates/${tplId}`);
+  }
+
+  section("money that arrives after the service was taken down");
+  {
+    openPayments("manual");
+    const seller = await person("lseller", "creator");
+    const shop = await person("lshop", "brand");
+    const admin2 = admin;
+    await publishCreator(seller, `l${run}`);
+    const svc = (await addService(seller)).service.id;
+    const buy = async () => {
+      const order = (await shop.post("/v1/market/orders", { serviceId: svc })).body.order;
+      const pay = (await shop.post("/v1/payments/checkout", { kind: "order", itemId: order.id })).body.payment;
+      await shop.post(`/v1/payments/${pay.id}/slip`, { slipUrl: await slip(shop) });
+      return { order, pay };
+    };
+    const one = await buy();
+    await sql`update services set removed_at = now() where id = ${svc}`;
+    const done = await admin2.post(`/v1/admin/money/payments/${one.pay.id}/confirm`, { bankRef: `late1${run}` });
+    const late = (await shop.get(`/v1/market/orders/${one.order.id}`)).body.order;
+    check("the work does not start, and the order is closed", done.status === 200 && late.status === "cancelled" && late.messages.at(-1).text.includes("โอนเงินคืน"), { done: done.body, late: late.status });
+    const due = (await admin2.get("/v1/admin/money")).body.recent.find((p: any) => p.id === one.pay.id);
+    check("and the whole amount is due back", due?.refundThb === one.pay.amountThb && due.refundedThb === 0, due);
+    await sql`update services set removed_at = null where id = ${svc}`;
+    const two = await buy();
+    await admin2.post(`/v1/admin/money/payments/${two.pay.id}/confirm`, { bankRef: `late2${run}` });
+    check("without a takedown it starts as before", ["paid", "in_progress"].includes((await shop.get(`/v1/market/orders/${two.order.id}`)).body.order.status));
+    const three = await buy();
+    await seller.post("/v1/safety/blocks", { id: shop.id });
+    await admin2.post(`/v1/admin/money/payments/${three.pay.id}/confirm`, { bankRef: `late3${run}` });
+    check("nor after one side blocked the other", (await sql`select status from orders where id = ${three.order.id}`)[0].status === "cancelled", (await sql`select status from orders where id = ${three.order.id}`)[0]);
+  }
+
+  section("the last long lists");
+  {
+    const maker = await person("plong", "creator");
+    const cr = await publishCreator(maker, `pl${run}`);
+    const all = async (p: Person, path: string, first?: { items: any[]; nextCursor?: string }) => {
+      const items: any[] = [...(first?.items ?? [])];
+      let cursor = first?.nextCursor;
+      let pages = first ? 1 : 0;
+      while ((cursor || !pages) && pages < 50) {
+        const r = (await p.get(`${path}${path.includes("?") ? "&" : "?"}${cursor ? `cursor=${encodeURIComponent(cursor)}` : ""}`)).body;
+        items.push(...r.items);
+        cursor = r.nextCursor;
+        pages++;
+      }
+      return { items, pages };
+    };
+    const [o0] = await sql`select id from orders limit 1`;
+    await sql`
+      insert into orders select (jsonb_populate_record(o, jsonb_build_object('id', ${`ord_${run}_`} || n, 'creator_id', ${cr}::text, 'status', 'completed', 'created_at', now() - make_interval(mins => n), 'payment_id', null))).*
+      from orders o, generate_series(1, 230) n where o.id = ${o0.id}`;
+    const planner = (await maker.get("/v1/hub/planner")).body;
+    const jobs = await all(maker, "/v1/hub/planner/orders", { items: planner.orders, nextCursor: planner.ordersPage.nextCursor });
+    check("the planner's calendar goes past 200 jobs", planner.orders.length === 200 && planner.ordersPage.total === 230 && jobs.items.length === 230 && new Set(jobs.items.map((x) => x.id)).size === 230, { n: jobs.items.length, page: planner.ordersPage });
+    await sql`delete from orders where id like ${`ord_${run}_%`}`;
+    const [pay0] = await sql`select id from payment_orders where status = 'paid' limit 1`;
+    await sql`
+      insert into payment_orders select (jsonb_populate_record(p, jsonb_build_object('id', ${`pay_${run}_`} || n, 'user_id', ${maker.id}::text, 'status', case when n <= 70 then 'paid' else 'review' end, 'amount_thb', 10, 'refund_thb', 0, 'refunded_thb', 0, 'slip_ref', null, 'slip_hash', null, 'paid_at', now() - make_interval(mins => n), 'created_at', now() - make_interval(mins => n), 'slip_at', now() - make_interval(mins => n)))).*
+      from payment_orders p, generate_series(1, 300) n where p.id = ${pay0.id}`;
+    const first = (await maker.get("/v1/payments")).body;
+    const pays = await all(maker, "/v1/payments");
+    check("payments go past 50, and older apps still read them", first.payments.length === 50 && first.total === 300 && pays.items.length === 300, { n: pays.items.length, total: first.total });
+    const money = (await admin.get("/v1/admin/money")).body;
+    const review = await all(admin, "/v1/admin/money/list/review", { items: money.review, nextCursor: money.pages.review.nextCursor });
+    const [sum] = await sql`select count(*)::int as n, sum(amount_thb)::int as thb from payment_orders where status = 'review'`;
+    check("so does what waits for an admin, and the sum counts all of it", money.review.length === 200 && review.items.length === sum.n && money.pages.review.total === sum.n && money.totals.reviewThb === sum.thb, { n: review.items.length, sum, totals: money.totals });
+    const times = review.items.map((x) => x.slipAt ?? x.createdAt);
+    check("oldest slip first, all the way down", times.every((x, i) => !i || x >= times[i - 1]));
+    for (const name of ["recent", "unpaid", "payouts", "disputes"]) {
+      const list = await all(admin, `/v1/admin/money/list/${name}`, { items: money[name], nextCursor: money.pages[name].nextCursor });
+      check(`the list "${name}" is whole`, list.items.length === money.pages[name].total && new Set(list.items.map((x) => x.id)).size === list.items.length, { n: list.items.length, page: money.pages[name] });
+    }
+    check("only those lists, and only for an admin", (await admin.get("/v1/admin/money/list/users")).status === 404 && (await maker.get("/v1/admin/money/list/review")).status === 403);
+    await sql`delete from payment_orders where id like ${`pay_${run}_%`}`;
+  }
+
+  section("projects in the account");
+  {
+    const me = await person("sync", "creator");
+    const other = await person("sync2", "creator");
+    const asset = (id: string, source = "upload") => ({ id, kind: "video", name: `${id}.mp4`, url: source === "upload" ? "blob:http://x/1" : "https://cdn.example/a.mp4", duration: 10, source, thumbnail: "data:image/png;base64,AAAA", gemini: { uri: "x" } });
+    const project = (id: string, o: object = {}) => ({ id, name: "งานแรก", aspectRatio: "9:16", fps: 30, background: "#000", tracks: [{ id: "t1", kind: "video" }], clips: [{ id: "c1", trackId: "t1", start: 2, duration: 6.5, assetId: "a1" }], assets: [asset("a1"), asset("a2"), asset("lib1", "library")], ...o });
+    const put = (p: Person, id: string, o: Record<string, unknown> = {}) => p.put(`/v1/projects/${id}`, { baseVersion: 0, saveId: randomBytes(6).toString("hex"), device: "Chrome บน Mac", data: project(id), ...o });
+    const keep = (p: Person, assetId: string, text: string, type = "video/mp4", owner = p) => file(`edity/projects/${owner.id}/${assetId}-${randomBytes(3).toString("hex")}.mp4`, type, text).then((url) => p.post("/v1/projects/files", { assetId, url, name: `${assetId}.mp4` }));
+    const stored = async () => ((await (await fetch(`http://localhost:${BLOB_PORT}/?prefix=${encodeURIComponent(`edity/projects/${me.id}/`)}`)).json()) as { blobs: unknown[] }).blobs.length;
+
+    const a = await put(me, "p1", { saveId: "s1" });
+    check("a project is saved", a.status === 200 && a.body.project.version === 1 && a.body.project.duration === 8.5 && a.body.project.files === 2 && a.body.missing.length === 0 && a.body.project.keepFiles === false, a.body);
+    check("the same save again changes nothing", (await put(me, "p1", { saveId: "s1" })).body.project?.version === 1);
+    const opened = (await me.get("/v1/projects/p1")).body;
+    check("it opens elsewhere, without what belongs to one device", opened.data.assets[0].url === "" && !("thumbnail" in opened.data.assets[0]) && !("gemini" in opened.data.assets[0]) && opened.data.assets[2].url !== "" && opened.data.clips.length === 1 && opened.files.length === 0, opened);
+    check("nobody else opens, changes or deletes it", (await other.get("/v1/projects/p1")).status === 404 && (await other.del("/v1/projects/p1")).status === 200 && (await me.get("/v1/projects/p1")).status === 200 && (await call(null, "GET", "/v1/projects")).status === 401);
+    const b = await put(me, "p1", { baseVersion: 1, saveId: "s2", device: "iPhone", data: project("p1", { name: "แก้จากโทรศัพท์" }) });
+    check("the next save is the next version", b.body.project?.version === 2 && b.body.project.name === "แก้จากโทรศัพท์" && b.body.project.device === "iPhone", b.body);
+    const clash = await put(me, "p1", { baseVersion: 1, saveId: "s3" });
+    check("an older one is refused, with what is there", clash.status === 409 && clash.body.code === "conflict" && clash.body.project.version === 2 && clash.body.project.device === "iPhone", clash.body);
+    check("broken ones are refused", (await Promise.all([put(me, "p9", { data: project("p8") }), put(me, "p9", { data: { id: "p9" } }), put(me, "p9", { data: null }), put(me, "p9", { data: project("p9", { aspectRatio: "7:1" }) })])).every((r) => r.status === 400));
+    check("and one that is too large", (await put(me, "p9", { data: project("p9", { background: "x".repeat(3_600_000) }) })).status === 413);
+    check("one that was deleted does not come back by itself", (await put(me, "p7", { baseVersion: 4 })).body.code === "deleted");
+
+    await put(me, "p2");
+    await put(me, "p3");
+    const full = await put(me, "p4");
+    check("the plan's number of projects", full.status === 402 && full.body.code === "plan", full.body);
+    const list = (await me.get("/v1/projects")).body;
+    check("the list, newest change first", list.max === 3 && list.total === 3 && list.items[0].id === "p3" && list.items[2].id === "p1" && !("data" in list.items[0]), list);
+
+    const on = await put(me, "p1", { baseVersion: 2, keepFiles: true });
+    check("keeping the files says which are missing", on.body.project?.keepFiles === true && on.body.missing.join() === "a1,a2", on.body);
+    const k1 = await keep(me, "a1", "first file");
+    check("a file is kept", k1.status === 200 && k1.body.file.bytes === 10 && /sig=/.test(k1.body.file.url), k1.body);
+    const again = await keep(me, "a1", "second copy");
+    check("the same one from another device is not kept twice", again.body.file?.bytes === 10 && (await stored()) === 1, again.body);
+    check("only their own upload, and only media", (await keep(me, "a2", "x", "video/mp4", other)).status === 404 && (await keep(me, "a2", "x", "application/zip")).status === 400 && (await stored()) === 1);
+    const now1 = (await me.get("/v1/projects/p1")).body;
+    check("the project counts it and links to it", now1.project.filesKept === 1 && now1.files.length === 1 && now1.files[0].assetId === "a1");
+    const link = new URL(now1.files[0].url);
+    const got = await app.request(link.pathname + link.search);
+    check("the link opens, and no other does", got.status === 200 && (await got.text()) === "first file" && (await app.request(link.pathname)).status >= 400);
+    const state = (await me.get("/v1/auth/me")).body;
+    const plan = (await me.get("/v1/payments/plan")).body?.storage ?? state.plan?.storage ?? state.storage;
+    check("it counts against the plan's storage", !plan || plan.projectBytes === 10, plan);
+    await sql`insert into creator_videos (id, user_id, title, url, bytes) values (${`vid_${run}`}, ${me.id}, 'ใหญ่', 'https://x.example/v', ${300 * 1024 ** 4})`;
+    const noRoom = await keep(me, "a2", "no room");
+    check("no room: refused, and the file is not left behind", noRoom.status === 413 && noRoom.body.code === "storage" && (await stored()) === 1, noRoom.body);
+    await sql`delete from creator_videos where id = ${`vid_${run}`}`;
+    const token = (await me.post("/v1/uploads", { type: "blob.generate-client-token", payload: { pathname: `edity/projects/${me.id}/a2.mp4`, callbackUrl: "", clientPayload: JSON.stringify({ kind: "project" }), multipart: false } })).status;
+    const wrong = (await me.post("/v1/uploads", { type: "blob.generate-client-token", payload: { pathname: `edity/projects/${other.id}/a2.mp4`, callbackUrl: "", clientPayload: JSON.stringify({ kind: "project" }), multipart: false } })).status;
+    check("uploads go to their own folder only", token === 200 && wrong === 400, { token, wrong });
+
+    await put(me, "p2", { baseVersion: 1, keepFiles: true });
+    await me.del("/v1/projects/p1");
+    check("deleted: a file another project uses stays", (await stored()) === 1 && (await me.get("/v1/projects/p1")).body.code === "deleted" && (await me.del("/v1/projects/p1")).status === 200);
+    const off = await put(me, "p2", { baseVersion: 2, keepFiles: false });
+    check("turned off, its files go", off.body.project?.keepFiles === false && (await stored()) === 0, off.body);
+    await put(me, "p2", { baseVersion: 3, keepFiles: true });
+    await keep(me, "a1", "kept");
+    await put(me, "p2", { baseVersion: 4, data: project("p2", { assets: [asset("a2")] }) });
+    await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
+    check("a file taken out of the timeline waits a day, for an undo", (await stored()) === 1);
+    await sql`update project_media set created_at = now() - interval '2 days' where user_id = ${me.id}`;
+    const swept = await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
+    check("and then goes", swept.body.projectFiles === 1 && (await stored()) === 0, swept.body);
+  }
+
+  section("the numbers of their own channel");
+  {
+    const me = await person("chan", "creator");
+    const other = await person("chan2", "creator");
+    await publishCreator(me, `ch${run}`);
+    const ch = async (p = me) => (await p.get("/v1/hub/channel")).body;
+    const empty = await ch();
+    check("nothing yet, and no keys", empty.source === "none" && empty.canConnect === false && empty.days.length === 0 && empty.profile.followers === 12000, empty);
+    check("without keys it does not connect", (await me.post("/v1/hub/channel/connect")).status === 503);
+    const typed = await me.put("/v1/hub/channel", { account: "https://www.tiktok.com/@My.Name?lang=th", followers: 1200, likes: 30_000 });
+    check("typed in, with a link to the profile", typed.body.source === "manual" && typed.body.handle === "my.name" && typed.body.url === "https://www.tiktok.com/@my.name" && typed.body.latest.followers === 1200 && !("videos" in typed.body.latest), typed.body);
+    check("changed the same day: one day, and what was left out stays", (await me.put("/v1/hub/channel", { followers: 1250 })).body.days.length === 1 && (await ch()).latest.followers === 1250 && (await ch()).latest.likes === 30_000);
+    check("no other address, and no wrong number", [await me.put("/v1/hub/channel", { account: "https://evil.example/@a" }), await me.put("/v1/hub/channel", { followers: -4 }), await me.put("/v1/hub/channel/clips", { url: "https://www.youtube.com/watch?v=1" })].every((r) => r.status === 400));
+    const { startFakeTikTok } = await import("./fake-tiktok.mjs" as string);
+    const tt = startFakeTikTok(TIKTOK_PORT);
+    const clip = await me.put("/v1/hub/channel/clips", { url: "https://www.tiktok.com/@my.name/video/7301234567890123456?is_from=1", views: 2000, likes: 150, comments: 30, shares: 20, postedAt: "2026-12-01" });
+    check("a clip by its link, with its title and engagement", clip.body.clips[0].engagementPct === 10 && clip.body.clips[0].title === "ชื่อคลิปจาก TikTok" && clip.body.avgViews === 2000 && !clip.body.clips[0].url.includes("?"), clip.body);
+    check("the same clip again is the same clip", (await me.put("/v1/hub/channel/clips", { url: "https://www.tiktok.com/@my.name/video/7301234567890123456", views: 4000 })).body.clips.length === 1 && (await ch()).clips[0].likes === 150);
+    check("a short link too, and they can be taken out", (await me.put("/v1/hub/channel/clips", { url: "https://vt.tiktok.com/ZSabc123/" })).body.clips.length === 2 && (await me.del("/v1/hub/channel/clips/s_ZSabc123")).body.clips.length === 1);
+    check("nobody else sees them", (await ch(other)).source === "none" && (await call(null, "GET", "/v1/hub/channel")).status === 401);
+
+    Object.assign(process.env, { TIKTOK_CLIENT_KEY: "local", TIKTOK_CLIENT_SECRET: "local", TIKTOK_TOKEN_KEY: randomBytes(32).toString("base64") });
+    try {
+      const link = async (p: Person, client = "web") => new URL((await p.post("/v1/hub/channel/connect", { client })).body.url);
+      const page = await link(me);
+      check("with keys it does", (await ch()).canConnect && page.pathname === "/v2/auth/authorize/" && page.searchParams.get("redirect_uri") === "https://edity.example/hub/channel/connected" && page.searchParams.get("state")!.startsWith("web."), page.href);
+      const state = page.searchParams.get("state")!;
+      check("an answer only counts for who asked", (await other.post("/v1/hub/channel/connected", { code: "test-code", state })).status === 403 && (await me.post("/v1/hub/channel/connected", { code: "test-code", state: "web.1.x.y" })).status === 403);
+      check("a code TikTok does not know", (await me.post("/v1/hub/channel/connected", { code: "nope", state })).status === 400);
+      const on = await me.post("/v1/hub/channel/connected", { code: "test-code", state });
+      check("connected: TikTok's numbers, the newest 50 clips at most", on.body.source === "tiktok" && on.body.handle === "edity.test" && on.body.latest.followers === 12_500 && on.body.clips.length === 45 && on.body.clips[0].views === 10_000 && !!on.body.syncedAt, { ...on.body, clips: on.body.clips?.length });
+      check("the other channel's numbers are not in its history", on.body.days.length === 1 && on.body.days[0].source === "tiktok");
+      const kept = JSON.stringify(await sql`select * from channels where user_id = ${me.id}`);
+      check("the keys to it are not kept in the clear", !/act\.|rft\./.test(kept));
+      check("numbers are not typed in beside TikTok's", (await me.put("/v1/hub/channel", { followers: 1 })).body.code === "connected" && (await me.del(`/v1/hub/channel/clips/${on.body.clips[0].id}`)).status === 400);
+      const second = await link(other);
+      check("one channel, one account", (await other.post("/v1/hub/channel/connected", { code: "test-code", state: second.searchParams.get("state") })).status === 400 && (await ch(other)).source === "none");
+      const again = await link(me);
+      await me.post("/v1/hub/channel/connected", { code: "test-code", state: again.searchParams.get("state") });
+
+      tt.state.followers = 13_000;
+      check("looked at soon after: as it was", (await ch()).latest.followers === 12_500);
+      await sql`update channels set synced_at = now() - interval '7 hours', token_until = now() - interval '1 hour' where user_id = ${me.id}`;
+      const asks = await Promise.all([ch(), ch(), ch()]);
+      check("hours later: read again, and an old key is changed once", asks.every((x) => x.latest.followers === 13_000 && !x.expired) && tt.state.refreshes === 1, { refreshes: tt.state.refreshes, got: asks.map((x) => x.latest) });
+      await sql`update channel_days set day = day - 1 where user_id = ${me.id}`;
+      await sql`update channels set synced_at = now() - interval '1 day' where user_id = ${me.id}`;
+      tt.state.followers = 13_400;
+      const swept = await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
+      check("the daily reading adds a day", swept.body.channels === 1 && (await ch()).days.map((d: any) => d.followers).join() === "13000,13400", swept.body);
+      tt.state.down = true;
+      check("TikTok does not answer: said so, and nothing is lost", (await me.post("/v1/hub/channel/refresh")).status === 502 && (await ch()).latest.followers === 13_400);
+      tt.state.down = false;
+      tt.state.revoked = true;
+      const cut = await me.post("/v1/hub/channel/refresh");
+      check("taken away on TikTok's side: connect again, the history stays", cut.status === 200 && cut.body.expired === true && cut.body.days.length === 2, cut.body);
+      tt.state.scope = "user.info.basic";
+      check("not every permission given", (await me.post("/v1/hub/channel/connected", { code: "test-code", state: (await link(me)).searchParams.get("state") })).body.code === "scope");
+      tt.state.scope = "user.info.basic,user.info.profile,user.info.stats,video.list";
+      await me.post("/v1/hub/channel/connected", { code: "test-code", state: (await link(me, "app")).searchParams.get("state") });
+      const bye = await me.del("/v1/hub/channel");
+      const rows = await sql`select (select count(*) from channel_days where user_id = ${me.id})::int + (select count(*) from channel_clips where user_id = ${me.id})::int + (select count(*) from channels where user_id = ${me.id})::int as n`;
+      check("disconnected: handed back to TikTok, and nothing is kept", bye.body.source === "none" && tt.state.revoked && rows[0].n === 0, bye.body);
+    } finally {
+      tt.close();
+      Object.assign(process.env, { TIKTOK_CLIENT_KEY: "", TIKTOK_CLIENT_SECRET: "", TIKTOK_TOKEN_KEY: "" });
+    }
+  }
+
   section("deleting an account");
   /** every row in the database that still holds this text */
   const traces = async (text: string) => {
@@ -1793,6 +2114,9 @@ try {
   await sql`update users set name = ${`ชื่อจริง${run}`} where id = ${creator.id}`;
   await sql`update creators set name = ${`ชื่อจริง${run}`}, contact = ${sql.json({ phone: `08${run}` })}, tax_info = ${sql.json({ taxId: `tax${run}` })} where id = ${creatorId}`;
   await sql`update orders set creator_name = ${`ชื่อจริง${run}`} where creator_id = ${creatorId}`;
+  await creator.put("/v1/hub/channel", { account: `@${`n${run}`}`, followers: 10 });
+  await sql`insert into projects (user_id, id, name, aspect_ratio, data) values (${creator.id}, 'bye', ${`ชื่อจริง${run}`}, '9:16', ${sql.json({ name: `ชื่อจริง${run}` })})`;
+  await sql`insert into project_media (user_id, asset_id, url, name, content_type, bytes) values (${creator.id}, 'a1', ${await file(`edity/projects/${creator.id}/a1.mp4`, "video/mp4")}, ${`ชื่อจริง${run}.mp4`}, 'video/mp4', 80)`;
   const ownClips = (await blobs(`edity/videos/${creator.id}/`)).length;
   const roomsOfBuyers = await sql`select r.video_url from review_links r join orders o on o.id = r.order_id where r.owner_id = ${creator.id}`;
   const gone = await bye(creator);
@@ -1806,6 +2130,7 @@ try {
   check("orders, payments, payouts and reviews stay", JSON.stringify(afterBye) === JSON.stringify(beforeBye), { beforeBye, afterBye });
   const left = await blobs(`edity/videos/${creator.id}/`);
   check("the clips are gone, but for those a buyer paid for", ownClips > 3 && left.length === new Set(roomsOfBuyers.map((r) => r.video_url)).size && roomsOfBuyers.length > 0, { ownClips, left });
+  check("so are the projects and their files, and the channel's numbers", (await blobs(`edity/projects/${creator.id}/`)).length === 0 && !(await traces(`n${run}`)).length);
   check("and so are the pictures", (await blobs(`edity/images/${creator.id}/`)).length === 0);
   const theirs = await brand.get(`/v1/market/orders/${o.id}`);
   check("the buyer still opens the order", theirs.status === 200 && theirs.body.order.creatorName === "ผู้ใช้ที่ลบบัญชี", theirs.body);

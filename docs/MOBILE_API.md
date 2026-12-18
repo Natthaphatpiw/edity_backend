@@ -265,7 +265,7 @@ Paths on the left are the web routes. "Device" means work with no server call (s
 | Home | `/` | `GET /v1/templates?sort=popular`, `GET /v1/market/services?sort=recommended`, `GET /v1/market/jobs` |
 | Studio | `/studio` | `GET /v1/ai/status`, `GET /v1/credits`, `GET /v1/ai/preview`, `GET /v1/me/memory`, then section 5. After: `GET /v1/credits?run=`, `POST /v1/me/memory/edits`, `POST /v1/me/memory/styles` |
 | Image studio | `/images` | `GET /v1/ai/status`, `POST /v1/ai/image` |
-| Editor | `/editor` | Device, `GET /v1/sounds`, `POST /v1/ai/image`, chat edits through `POST /v1/ai/revise`, save through `POST /v1/hub/videos` |
+| Editor | `/editor` | Device, `GET/PUT/DELETE /v1/projects`, `GET /v1/sounds`, `POST /v1/ai/image`, chat edits through `POST /v1/ai/revise`, save through `POST /v1/hub/videos` |
 | Templates | `/templates`, `/templates/[id]`, `/templates/new` | `GET /v1/templates`, `GET /v1/templates/:id`, `/use`, `/unlock-credits`, `/save`, `/export`; new: `POST /v1/ai/template`, `POST /v1/templates`. Style tab: `GET /v1/style-packs`, `/mine`, `POST /:id/claim` |
 | Jobs | `/jobs`, `/jobs/[id]`, `/jobs/new` | `GET /v1/market/jobs`, `/jobs/:id`, `POST …/proposals`, `…/accept`, `…/close`, `POST /v1/ai-tools/proposal-coach`; new: `GET /v1/employer/profile`, `/plan`, `POST /v1/ai-tools/smart-brief`, `POST /v1/market/jobs` |
 | Hire | `/hire`, `/hire/services/[id]`, `/hire/creators/[id]`, `/for-brands`, `/for-creators` | `GET /v1/market/services`, `/services/:id`, `/creators`, `/creators/:id`, `PUT /v1/employer/saved/:id`, `POST /v1/market/orders` |
@@ -281,6 +281,7 @@ Paths on the left are the web routes. "Device" means work with no server call (s
 | Hub services | `/hub/services`, `/new`, `/[id]` | `GET/POST/PUT/DELETE /v1/hub/services` |
 | Hub deals | `/hub/deals` | `GET /v1/hub/invites`, `POST /v1/hub/invites/:id`, `GET /v1/market/orders`, `GET/POST /v1/market/deals`, `…/cancel` |
 | Hub media kit | `/hub/mediakit` | `GET /v1/mediakit/hub/radar`, `PUT /v1/mediakit/hub/config`, `PATCH /v1/mediakit/hub/inquiries/:id`, `GET /v1/mediakit/:handle` |
+| Hub channel | `/hub/channel` | `GET/PUT/DELETE /v1/hub/channel`, `/clips`, `/days/:day`, `/connect`, `/connected`, `/refresh` |
 | Hub finance | `/hub/finance` | `GET /v1/hub/finance/summary`, `PUT /v1/hub/finance/tax-info`, planner items, `POST /v1/ai-tools/bio-coach` |
 | Hub plan | `/hub/plan` | `GET /v1/hub/plan`, `GET /v1/referrals/me`, checkout |
 | Employer home | `/employer` | `GET /v1/employer/overview`, `/profile`, `/campaigns` |
@@ -294,7 +295,7 @@ Paths on the left are the web routes. "Device" means work with no server call (s
 
 **Badges.** Remote delivery is optional (7.1). The app still refreshes badge counts independently. `GET /v1/me/waiting` (4.20) answers all counts at once; ask when a screen opens, at most once a minute. (The web still reads the two overviews: `HubOverview.ordersToDo`, and `EmployerOverview.ordersToDo + proposalsNew`.)
 
-**Reports.** People, messages, jobs, services and reviews: 4.21. There is no endpoint to report a template (gap 4). A problem with an order is raised with the `dispute` action.
+**Reports.** People, messages, jobs, services, reviews, templates and style packs: 4.21. A problem with an order is raised with the `dispute` action.
 
 Header names, for the same words in the tab bar: `หน้าแรก` home, `ตัดคลิป` studio, `สร้างภาพ` images, `เทมเพลต` templates, `งาน` jobs, `จ้างครีเอเตอร์` hire, `งานของฉัน` hub, `พื้นที่นายจ้าง` employer, `ตัดต่อเองใน Editor` editor.
 
@@ -426,7 +427,7 @@ Errors: 400 input, 404 nothing found, 413 source too large, 422 blocked by the p
 | Call | Body → answer |
 |---|---|
 | (open) `GET /v1/uploads/status` | → `{ready: boolean, access: "public"\|"private"\|null, maxBytes: 524288000, prefix: string}` |
-| (auth) `POST /v1/uploads` | `{kind \| orderId, name, contentType, size?}` → `UploadTarget` `{method, url, headers}` (new), or a token for an upload in parts. Both in 5.3 |
+| (auth) `POST /v1/uploads` | `{kind \| orderId, name, contentType, size?}` (`kind`: `ai`, `image`, `video`, `project`, `preview`, `doc`) → `UploadTarget` `{method, url, headers}` (new), or a token for an upload in parts. Both in 5.3 |
 | (open) `GET /v1/files/*` | The file itself (1.5) |
 | (open) `GET /v1/sounds?kind=music\|sfx&category=&q=` | → `Paged<Sound>`, pages of ≤400, plus `categories: string[]`, the ones that have sounds. Search (label, title, tags, author, Thai name of the category) and category are for the server: a page is not the library. `url` can be relative. Categories: A.1 |
 | (open) `POST /v1/events` | `{kind: "view"\|"editor_open"\|"export"\|"template_use", path, visitor: 8–64 chars}` → 204. Anonymous usage count. The web keeps `v_<20 hex>` per install and sends nothing when the browser asks not to be tracked |
@@ -535,7 +536,7 @@ Money: the buyer pays `price + buyerFee + 300 (editable handoff)`; the creator g
 | (open) `GET /:id` | → `{job: JobPost & {fixedPrice?: number}, isOwner: boolean, proposals: Proposal[], employer?: EmployerPublic}`. All proposals for the owner, only the own one for a creator |
 | (auth) `POST /` | below → `{job}` |
 | (auth) `POST /:id/close` | → `{job}` |
-| (auth) `POST /:id/proposals` | `{message 30–2000, price ≥100, days 1–90}` → `{proposal}`. `price` must equal `fixedPrice` when the job has one; 0 is allowed for `barter`. 403 `profile` without a published creator profile. One per job |
+| (auth) `POST /:id/proposals` | `{message? ≤2000, price ≥100, days 1–90}` → `{proposal}`. The creator's profile goes with it, so a message is not needed. `price` must equal `fixedPrice` when the job has one; 0 is allowed for `barter`. 403 `profile` without a published creator profile. One per job |
 | (auth) `POST /:id/proposals/:pid/accept` | → `OrderView` |
 
 ```ts
@@ -560,7 +561,11 @@ interface NewJob {
   editableHandoff?: boolean;
   agreementText?: string;           // ≤4000
   brandName?: string;               // creates the employer profile when there is none yet
+  images?: string[];                // ≤4, uploaded first with kind "image" (4.5)
 }
+
+// Every JobPost of /jobs, /jobs/mine and /jobs/:id carries `images`, `employer` (who posted it, for the head of the card;
+// no logo when an agency posts for a client) and, for a creator who already sent an offer, `applied: true`.
 
 /** stored as a free object (keys \w{1,40}, ≤20 keys, strings ≤2000, lists ≤20 × ≤300); older rows can miss keys */
 interface StructuredBrief {
@@ -685,6 +690,23 @@ interface PlannerInput {            // POST and PATCH /v1/hub/planner/items
 ```
 
 Planner rules the server applies: an amount with `pay: "none"` becomes `waiting`; `content` items have no amount; `pay: "paid"` sets `paidAt`; status `posted` sets `postedAt`; an `income` item without a status is `posted`; a time without a date is dropped; something paid or posted without a date gets that day. So show the item from the answer, not the one that was sent.
+
+#### The numbers of their own channel `/v1/hub/channel`
+
+| Call | Body → answer |
+|---|---|
+| (auth) `GET /` | → `ChannelStats`. Reads TikTok again first when it is connected and the last reading is older than 5 hours |
+| (auth) `PUT /` | `ChannelInput`: today's numbers, typed in → `ChannelStats`. Fields left out keep what they were |
+| (auth) `PUT /clips` | `ChannelClipInput`: one clip by its link; the same link again changes it → `ChannelStats` |
+| (auth) `DELETE /clips/:id`, `DELETE /days/:day` | → `ChannelStats` |
+| (auth) `POST /connect` | `{client: "app"}` → `{url}`: TikTok's page. 503 while the keys are not set: look at `canConnect` first |
+| (auth) `POST /connected` | `{code, state}` → `ChannelStats`. 403 when the state is older than 15 minutes or another account's; 400 `scope` when a permission was left out |
+| (auth) `POST /refresh` | → `ChannelStats`. 20 a day |
+| (auth) `DELETE /` | Disconnects and deletes every number kept → `ChannelStats` |
+
+Only the owner sees any of this. While `source` is `"tiktok"`, typed numbers are refused (400 `connected`). `expired: true` means TikTok no longer lets us read: show the history and a button to connect again. `thumb` of a clip from TikTok works for 6 hours, so load it again with the list and do not keep it.
+
+**Connecting from an app.** Open `url` in the system's sign-in browser (`ASWebAuthenticationSession`, Custom Tabs). TikTok returns to the web page `/hub/channel/connected`, which hands `code` and `state` to `edity://hub/channel/connected` when the state starts with `app.`. The app then posts both with its own session; the code is worth nothing to anybody else, because the state only counts for the account that asked.
 
 ### 4.13 AI helpers `/v1/ai-tools`
 
@@ -888,6 +910,8 @@ A 404 from this call means the backend is older than the app: use the built-in d
 | Call | Body → answer |
 |---|---|
 | (auth) `GET /v1/me/waiting` | → `WaitingCounts` |
+| (auth) `GET /v1/me/notices` | → `Paged<Notice>`, the ones not read yet, newest first (4.21) |
+| (auth) `POST /v1/me/notices/:id/read` | → `{ok: true}` |
 | (auth) `POST /v1/me/delete` | `{confirm: "DELETE"}` → `{ok: true}` |
 
 ```ts
@@ -898,6 +922,7 @@ interface WaitingCounts {
   employerOffers: number;   // offers on open jobs with no answer yet
   invites: number;          // open invites from employers
   inquiries: number;        // new messages from the media kit
+  notices: number;          // what the Edity team told them and they have not read (4.21)
 }
 ```
 
@@ -919,6 +944,30 @@ Blocks in both directions are deleted. Reports stay for the admins: the ones thi
 
 After the commit the files go: pictures, videos, review copies, documents and template covers. A new account with the same address gets no welcome credits, no invite bonus, and no free preview within 30 days of the last one: the emptied row keeps a one-way mark of the address.
 
+### 4.22 Projects in the account `/v1/projects` (new)
+
+| Call | Body → answer |
+|---|---|
+| (auth) `GET /` | → `CloudProjects` (`Paged<CloudProject> & {max}`), newest change first, pages of ≤100 |
+| (auth) `GET /:id` | → `CloudProjectDetail`: the timeline and links to the files that are kept. 404 `deleted` |
+| (auth) `PUT /:id` | `SaveProjectRequest` → `SavedProject` |
+| (auth) `DELETE /:id` | → `{ok: true}`, also when it was gone already |
+| (auth) `POST /files` | `KeepFileRequest` → `{file: ProjectFile}`: records a file just uploaded with kind `project` |
+
+**Saving.** `id` is the project's own id, made on the device that created it. Send `baseVersion`, the version this copy came from (0 for one that was never saved), and a new `saveId` for each save; when the answer gets lost, send the same body again and nothing happens twice. Save a few seconds after the last change, when the editor closes and when the app goes to the background, not on every stroke.
+
+| Answer | What to do |
+|---|---|
+| 200 | Keep `project.version`. `missing` lists the files still to upload while `keepFiles` is on |
+| 409 `conflict`, with `project` | Another device saved a newer one. Take that one, and keep this device's as a new project named "… (สำเนาจากเครื่องนี้)". Nothing is merged and nothing is thrown away |
+| 404 `deleted` | It was deleted on another device. Keep the local one, not synced, and offer to save it again (as `baseVersion: 0`) |
+| 402 `plan` | The plan's number of projects (`max`) is used up. The project stays on this device |
+| 413 | Over 3.5 MB of timeline |
+
+**Files.** They are matched by `asset.id`, so an id never changes once the project was saved. For each id in `missing`: upload the original with kind `project` (4.5, 5.3), then `POST /files`. When another device was first the answer is its file, and the second copy is deleted. On phones do this on Wi-Fi unless the user allows mobile data. On the other device load `files[].url` when it is needed (the links work for 12 to 24 hours; ask for the project again after that) and put the file in the local store under the same asset id. An imported asset with no file there and none here is a gap: show which clip it is and let the user pick the file on this device.
+
+`url`, `thumbnail` and `gemini` of imported assets (`source: "upload"`) are taken out before a project is kept: they belong to the device that made them. Turning `keepFiles` off or deleting the project deletes the files no other project uses; a file that was only cut out of the timeline stays a day, for an undo.
+
 ### 4.21 Report and block `/v1/safety` (new, 18 Dec 2026)
 
 | Call | Body → answer |
@@ -930,7 +979,7 @@ After the commit the files go: pictures, videos, review copies, documents and te
 
 ```ts
 interface ReportRequest {
-  target: "user" | "message" | "job" | "service" | "review";
+  target: "user" | "message" | "job" | "service" | "review" | "template" | "style_pack";
   id: string;          // user: Order.creatorId, Order.buyerId, CreatorCard.id or JobPost.ownerId. message: OrderMessage.id
   orderId?: string;    // needed for "message"; with "user" it tells the admin which chat it was about
   reason: "scam" | "harassment" | "sexual" | "danger" | "fake" | "copyright" | "spam" | "other";
@@ -954,8 +1003,24 @@ The words for `target` and `reason` are in the catalog: `REPORT_TARGETS`, `REPOR
 | `JobPost` | whoever posted it | `/market/jobs/mine`, `/market/jobs/:id`. No accept, no promotion. `Campaign.jobRemoved` says the same on the campaign |
 | `OrderMessage` | whoever wrote it | `Order.messages`, in the order and in the list |
 | `Review`, `Order.review` | the buyer who wrote it | `/market/services/:id`, `/market/creators/:id`, the order. Leave it out of any average worked out from the list |
+| `Template` | its author, and whoever opened it with credits | `/templates/mine`, `/templates/:id`. The author cannot edit it (403 `removed`); delete still works. `/use` goes on for those two |
+| `StylePack` | its author, and whoever has it | `/style-packs/mine`, `/style-packs/:id`. No edit (403 `removed`), no claim, no sale |
 
 For everyone else it is missing or answers 404. An order that is not paid yet and came from such a service or post has `sourceRemoved: true`: show it like an order stopped by a block, with cancel as the only button. Paid orders never have it. Everything comes back when the admin restores it.
+
+**Telling the owner.** Whoever posted it gets a `Notice` (types below): one when it is taken down, with the reason, and one when it is put back after they had read the first. Show the newest at the top of the hub (creator) or the employer's home with "รับทราบ", which posts `/read`. The words for `reason` are `REPORT_REASONS`, for `target` `REPORT_TARGETS`.
+
+```ts
+interface Notice {
+  id: string;
+  at: string;
+  kind: "takedown" | "restore";
+  target: Exclude<ReportRequest["target"], "user">;
+  title: string;              // the job, service, template or pack; for a message or a review, the order
+  reason?: ReportRequest["reason"];   // only on a takedown
+  path?: string;              // where its owner finds it: the web path, the same as a deep link
+}
+```
 
 ---
 
@@ -1282,9 +1347,9 @@ Text: the 8 families in A.3 are free Google Fonts. **Bundle the files**; a phone
 
 For client review (kind `preview`) and the free try-out: slanted rows of text drifting slowly, opacity 0.26, IBM Plex Sans Thai 700, turned −0.42 rad. The server cannot check that a copy is marked, so the app must never offer "unprotected" as the default.
 
-### 6.5 Projects are per device
+### 6.5 Projects on more than one device
 
-Nothing syncs editor projects. `POST /v1/hub/videos` stores a snapshot without the footage (`assets[].url` empty for imported files). A clip cut on the phone opens on the web as the finished video, not as an editable project with sources, and the other way round. The only full handover is `handoff_project` in an order, where the files are uploaded with it.
+See 4.22. A signed-in user's timelines are kept in the account by themselves; the footage only when they switch on "เก็บไฟล์บนคลาวด์" for a project. Drafts of somebody who is not signed in stay on the device. `POST /v1/hub/videos` still stores its own snapshot with a finished clip, and `handoff_project` still sends a project to the employer of an order.
 
 ---
 ## 7. Push and pending features
@@ -1331,6 +1396,8 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | 11 | Labels lived in the web code | 4.19, the catalog. `src/shared/market/labels.ts`, `words.ts` |
 | 12 | Two badge counts cost two calls | 4.20 |
 | 14 | `POST /v1/hub/videos` dropped a large project silently | `projectSaved: false` in the answer (4.12) |
+| 4 | Templates and style packs could not be reported or taken down | 4.21 (18 Dec 2026) |
+| 13 | Projects and footage did not sync | 4.22, 6.5 (18 Dec 2026). `2026-12-18-plan-dev.sql` |
 | 15 | 3 sign-ins per 10 s for everyone behind one carrier address | 2.1: more room per address, and wrong passwords count per account |
 
 **Open.** Size: **small** up to a day, **medium** some days, **large** a week or more. Schema changes are run by the owner by hand, so the last column matters.
@@ -1338,10 +1405,8 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | # | Gap | Needed for | Size | Files | Schema change |
 |---|---|---|---|---|---|
 | 3 | **Buying digital goods.** Checkout is PromptPay + slip. Credits, Pro, Employer Pro, paid templates, style packs, boosts count as digital goods in the store rules and normally have to go through Apple's and Google's own billing. Paying a creator for work on an order is a service by a person and may stay outside | Selling anything in the app | large (medium to leave it out of version 1) | `src/lib/payments.ts`, `src/routes/payments.ts`, `src/lib/plans.ts`, new `src/lib/store-billing.ts` | **Yes, one line**: the check on `payment_orders.provider` allows only `promptpay_slip`, `manual`, `simulated`. `slip_ref` (unique) can hold the store's transaction id. Avoidable only by booking store sales as `manual`, which spoils the revenue report |
-| 4 | Report, block and takedown exist for people, messages, jobs, services and reviews (4.21). **Not for templates and style packs** | App Store rule 1.2 and Google Play's user content policy | small | `src/routes/safety.ts`, `templates.ts`, `style-packs.ts`, `admin-reports.ts` | `2026-12-18-report-block.sql`, then `2026-12-18-report-takedown.sql`; two more values in the check on `reports.target` |
 | 6 | Push implemented, real delivery pending (7.1) | Confirm receipt on QA devices | external | `src/lib/push*.ts` and native settings | `2026-12-16-mobile-push.sql` |
 | 10 | Templates come with the full spec, in a list too. (Lists have pages since 2026-12-18, 1.6) | Speed on mobile data | low | `src/routes/templates.ts`: `?view=card` without `spec` | **No** |
-| 13 | **Projects and footage do not sync** between devices (6.5) | Start on the phone, finish on the web | large | New routes and storage; not proposed for version 1 | Yes |
 
 **Nothing depends on CORS.** The API answers calls without an `Origin`. Cookies and `Origin` matter only on the sign-in host (2.4).
 
@@ -1685,6 +1750,8 @@ export interface PlanInfo {
   reviewLinksPerMonth?: number;
   /** AI script + compliance checks per month (-1 = unlimited) */
   scriptsPerMonth?: number;
+  /** editor projects kept in the account (/v1/projects) */
+  maxProjects?: number;
 }
 
 /** GET /v1/hub/plan */
@@ -1692,7 +1759,8 @@ export interface PlanState {
   plan: PlanId;
   until?: string;
   plans: Record<PlanId, PlanInfo>;
-  storage: { usedBytes: number; limitBytes: number; videos: number; maxVideos?: number };
+  /** `usedBytes` is everything that counts: the video library, and `projectBytes` of files kept with projects */
+  storage: { usedBytes: number; limitBytes: number; videos: number; maxVideos?: number; projectBytes?: number; projects?: number; maxProjects?: number };
   /** when the next monthly credits arrive (paid plans) */
   nextCreditsAt?: string;
   /** this server lets an account switch plans without paying (test mode); otherwise use PromptPay checkout */
@@ -1825,6 +1893,8 @@ export interface Template {
   /** credit cost for Free users to unlock a paid template without Pro */
   creditPrice?: number;
   createdAt: string;
+  /** the Edity team took it down: its author, and whoever opened it with credits before, still get it */
+  removedAt?: string;
 }
 
 /** recommended: Edity's own templates first (newest first), then the rest by uses */
@@ -1962,6 +2032,13 @@ export interface HubProfile {
   contact: CreatorContact;
   /** fields still needed before publishing: "name" | "bio" | "categories" | "platforms" */
   missing: string[];
+}
+
+/** GET /v1/hub/handle?value=: may this link name be used? */
+export interface HandleCheck {
+  ok: boolean;
+  /** why not, in words to show beside the field */
+  message?: string;
 }
 
 /** GET /v1/hub/overview: what needs the creator's attention */
@@ -2120,6 +2197,8 @@ export interface PlannerOrder {
 export interface PlannerData {
   items: PlannerItem[];
   orders: PlannerOrder[];
+  /** more orders than these: go on with GET /v1/hub/planner/orders?cursor= (Paged<PlannerOrder>) */
+  ordersPage?: PageInfo;
 }
 
 export type EmployerKind = "shop" | "brand" | "agency" | "person";
@@ -2270,6 +2349,12 @@ export interface JobPost {
   status: "open" | "closed";
   proposalCount: number;
   createdAt: string;
+  /** pictures of the post, up to JOB_IMAGES_MAX, in the order the poster put them (POST /v1/uploads kind "image") */
+  images: string[];
+  /** who is hiring, for the head of the post */
+  employer?: Pick<EmployerPublic, "id" | "name" | "logo" | "kind" | "verified">;
+  /** the signed-in creator already sent an offer */
+  applied?: boolean;
   dealType: DealType;
   /** a clip showing the kind of work wanted */
   referenceUrl?: string;
@@ -2296,11 +2381,32 @@ export interface JobPost {
   removedAt?: string;
 }
 
+/** pictures one job post may carry */
+export const JOB_IMAGES_MAX = 4;
+
+/** POST /v1/ai-tools/job-from-text: an old post read into the fields of a job. What the text does not say is missing */
+export interface JobTextDraft {
+  title: string;
+  body: string;
+  category?: MarketCategory;
+  platforms: Platform[];
+  deliverables: string[];
+  budgetMin?: number;
+  budgetMax?: number;
+  creatorsWanted?: number;
+  followerMin?: number;
+  /** YYYY-MM-DD */
+  due?: string;
+  dealType?: DealType;
+  sendsProduct?: boolean;
+}
+
 export interface Proposal {
   id: string;
   jobId: string;
   creatorId: string;
-  creator?: Pick<CreatorProfile, "id" | "handle" | "name" | "level" | "verified" | "platforms" | "rating" | "reviewCount">;
+  creator?: Pick<CreatorProfile, "id" | "handle" | "name" | "avatar" | "tagline" | "level" | "verified" | "platforms" | "rating" | "reviewCount" | "completedOrders">;
+  /** may be empty: the creator's profile goes along with every offer */
   message: string;
   price: number;
   days: number;
@@ -2905,6 +3011,8 @@ export interface StylePack {
   status: "draft" | "published";
   createdAt: string;
   owned?: boolean;
+  /** the Edity team took it down: its author and whoever has it already still get it */
+  removedAt?: string;
 }
 
 export const STYLE_PACK_PRICE = { min: 99, max: 299 };
@@ -3125,6 +3233,171 @@ export interface WaitingCounts {
   invites: number;
   /** new messages from the media kit */
   inquiries: number;
+  /** what the Edity team told them and they have not read: GET /v1/me/notices */
+  notices: number;
+}
+
+/* ---------------- projects kept in the account (/v1/projects) ---------------- */
+
+/**
+ * An editor project as the account keeps it. Its timeline is kept for every project; its own footage
+ * only when `keepFiles` is on. One device writes over another only when it had the latest version.
+ */
+export interface CloudProject {
+  /** the project's own id */
+  id: string;
+  name: string;
+  aspectRatio: AspectRatio;
+  /** seconds */
+  duration: number;
+  /** a small picture (data URL) for lists */
+  thumb?: string;
+  /** goes up by one with every save */
+  version: number;
+  /** the device that saved it last, e.g. "iPhone" */
+  device: string;
+  keepFiles: boolean;
+  /** the user's own files it uses, and how many of them are kept here */
+  files: number;
+  filesKept: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /v1/projects, newest change first */
+export interface CloudProjects extends Paged<CloudProject> {
+  /** how many the plan keeps */
+  max: number;
+}
+
+/** one file of the account, by the id its asset has in the project. The same file serves every project that uses it */
+export interface ProjectFile {
+  assetId: string;
+  name: string;
+  contentType: string;
+  bytes: number;
+  /** opens for 12 to 24 hours, reads by Range */
+  url: string;
+}
+
+/** GET /v1/projects/:id */
+export interface CloudProjectDetail {
+  project: CloudProject;
+  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it */
+  data: Project;
+  files: ProjectFile[];
+}
+
+/** PUT /v1/projects/:id */
+export interface SaveProjectRequest {
+  /** 0 for one that was never saved here, otherwise the version this device had */
+  baseVersion: number;
+  data: Project;
+  device: string;
+  thumb?: string;
+  keepFiles?: boolean;
+  /** made new for every save: sending the same save again changes nothing */
+  saveId: string;
+}
+
+/**
+ * The answer to a save. 409 with code "conflict" = another device saved a newer version (keep this one as a copy with an id
+ * of its own); 404 with code "deleted" = it was deleted on another device; 402 with code "plan" = no room for another project.
+ */
+export interface SavedProject {
+  project: CloudProject;
+  /** asset ids whose files are not kept here yet; empty when `keepFiles` is off */
+  missing: string[];
+}
+
+/** POST /v1/projects/files, after the upload (POST /v1/uploads kind "project") */
+export interface KeepFileRequest {
+  assetId: string;
+  /** the address the upload answered with */
+  url: string;
+  name?: string;
+}
+
+/* ---------------- channel statistics (/v1/hub/channel) ---------------- */
+
+/** the numbers of one day; what was not given is missing */
+export interface ChannelDay {
+  /** YYYY-MM-DD, Thai time */
+  day: string;
+  followers?: number;
+  /** likes of all clips together */
+  likes?: number;
+  videos?: number;
+  /** manual: typed in by the creator. tiktok: read from TikTok with their permission */
+  source: "manual" | "tiktok";
+}
+
+export interface ChannelClip {
+  id: string;
+  title: string;
+  url: string;
+  thumb?: string;
+  /** when it was posted */
+  postedAt?: string;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  /** likes, comments and shares of every 100 views; missing without views */
+  engagementPct?: number;
+  source: "manual" | "tiktok";
+}
+
+/** GET /v1/hub/channel: only its owner ever gets it. Nothing in it is used to rank or match creators */
+export interface ChannelStats {
+  /** none: nothing given yet. manual: the creator types the numbers. tiktok: connected */
+  source: "none" | "manual" | "tiktok";
+  /** this server has the keys to connect a TikTok account */
+  canConnect: boolean;
+  /** without the @ */
+  handle?: string;
+  url?: string;
+  /** the newest numbers, whichever day they are from */
+  latest?: ChannelDay;
+  /** one row for each day that has numbers, oldest first, a year at most */
+  days: ChannelDay[];
+  /** newest first, 50 at most */
+  clips: ChannelClip[];
+  /** of the clips above */
+  avgViews?: number;
+  engagementPct?: number;
+  /** when TikTok was last read */
+  syncedAt?: string;
+  /** TikTok no longer answers for this account: connect it again */
+  expired?: boolean;
+  /** what the creator profile says about TikTok, to start the form with */
+  profile?: { url?: string; followers?: number };
+}
+
+/** POST /v1/hub/channel/connect { client: "web" | "app" }: the TikTok page that asks for permission. It comes back to the web app with ?code= and ?state=, and whoever asked sends both to POST /v1/hub/channel/connected */
+export interface ChannelConnect {
+  url: string;
+}
+
+/** PUT /v1/hub/channel: today's numbers, typed in. A missing field keeps what today already has */
+export interface ChannelInput {
+  /** a profile link or a handle */
+  account?: string;
+  followers?: number;
+  likes?: number;
+  videos?: number;
+}
+
+/** PUT /v1/hub/channel/clips: adds a clip by its link, or changes the numbers of one that is there */
+export interface ChannelClipInput {
+  url: string;
+  title?: string;
+  /** YYYY-MM-DD */
+  postedAt?: string;
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
 }
 
 /** POST /v1/uploads {kind | orderId, name, contentType, size?}: one request that stores the file. Send it as it is, with the file as the body */

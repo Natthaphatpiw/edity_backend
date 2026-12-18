@@ -707,6 +707,7 @@ function jobs(): JobPost[] {
     sendsProduct: true,
     status: "open",
     proposalCount: 0,
+    images: [],
     createdAt: ago(postedDays),
   });
   return [

@@ -66,7 +66,9 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | GET 🔒 | `/v1/credits` | `?run=<id>` optional → `{ credits, status, free, typical, runSpent? }`. `runSpent` is what that edit has used; on a trial account it is what the edit would have cost |
 | GET 🔒 | `/v1/credits/history` | → `{ items: [{ id, at, what, credits, free, note? }], nextCursor, total }`, newest first, one entry per edit (`entries` holds the same rows, for apps from before pages). `what` is `clip`, `template`, `revise`, `image`, `style`, `match`, `grant` or `other` |
 
-| GET 🔒 | `/v1/me/waiting` | → `{ hub, employer, employerOrders, employerOffers, invites, inquiries }`: what needs an answer from this person, in one call. `employer` is the two after it together |
+| GET 🔒 | `/v1/me/waiting` | → `{ hub, employer, employerOrders, employerOffers, invites, inquiries, notices }`: what needs an answer from this person, in one call. `employer` is the two after it together |
+| GET 🔒 | `/v1/me/notices` | `Paged<Notice>`, not read yet, newest first: something they posted was taken down, or put back |
+| POST 🔒 | `/v1/me/notices/:id/read` | |
 | POST 🔒 | `/v1/me/delete` | `{ confirm: "DELETE" }` → `{ ok }`. Deletes the account for good (`src/lib/delete-account.ts`). 400 with code `orders` while an order is open on either side, `money` while a payout, a slip check or a refund is pending. The `users` and `creators` rows stay, emptied, because orders, reviews and payments hang on them; the address can sign up again, without a second welcome bonus, invite bonus or early free preview |
 
 ## Creator memory: `/v1/me/memory` 🔒
@@ -87,7 +89,7 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/reports` | `ReportRequest` → `{ ok, blocked }`. `target` is `user`, `message` (also send `orderId`), `job`, `service` or `review`; `reason` is a key of `REPORT_REASONS`; `note` up to 1,000 characters; `block: true` also blocks the person behind it. What was reported is copied as it is at that moment. Reporting the same thing again while the first report is open updates it. 40 a day |
+| POST | `/reports` | `ReportRequest` → `{ ok, blocked }`. `target` is `user`, `message` (also send `orderId`), `job`, `service`, `review`, `template` or `style_pack`; `reason` is a key of `REPORT_REASONS`; `note` up to 1,000 characters; `block: true` also blocks the person behind it. What was reported is copied as it is at that moment. Reporting the same thing again while the first report is open updates it. 40 a day |
 | GET | `/blocks` | `{ items: BlockedPerson[], total }`, newest first, not capped |
 | POST | `/blocks` | `{ id }`: a creator profile's id (`Order.creatorId`, `CreatorCard.id`) or an account's id (`Order.buyerId`, `JobPost.ownerId`) → `{ block }`. 400 for a sample profile, which has no account |
 | DELETE | `/blocks/:id` | The block's own id → `{ ok }` |
@@ -100,7 +102,7 @@ What a block does is in `docs/ARCHITECTURE.md`, "Report and block". Needs `supab
 | --- | --- | --- |
 | GET | `/?category&q&sort=recommended\|popular\|new\|free\|paid` | `{ items, total }`. `recommended` (the default) lists Edity's own templates first, newest first, then the rest by uses |
 | GET 🔒 | `/mine` | `{ made, saved, bought, earnings }` |
-| GET | `/:id` | `{ template, related }`. A paid template the caller has not opened comes as an outline, here and in every list: shots, words on screen and song, without the timing, motion, text styles, effects and stickers |
+| GET | `/:id` | `{ template, related }`. One that was taken down (`removedAt`) or unpublished opens for its author and for accounts that unlocked it with credits, and 404 for the rest. A paid template the caller has not opened comes as an outline, here and in every list: shots, words on screen and song, without the timing, motion, text styles, effects and stickers |
 | POST 🔒 | `/` | `{ spec, title?, description?, price?, cover?, publish?, fromAI? }` |
 | PATCH 🔒 | `/:id` | Author only |
 | DELETE 🔒 | `/:id` | Author only |
@@ -145,12 +147,12 @@ the list, and `npm run db:sounds` (see `scripts/sounds.ts`) stores the files and
 | POST 🔒 | `/orders/:id/actions` | `{ action, note?, link? }`, where `action` is one of `pay` (sample creators and test mode only; real orders are paid through `/v1/payments`), `accept_terms`, `set_tracking` (`trackingNo`, `carrier`), `confirm_received`, `submit_draft`, `request_revision`, `approve_draft`, `submit_post`, `confirm_post`, `submit_spark_code` (`sparkCode`), `handoff_project` (`editableProject`), `cancel`, `dispute` |
 | POST 🔒 | `/orders/:id/messages` | `{ text, as?: "creator" }` |
 | POST 🔒 | `/orders/:id/review` | `{ scores: {response, service, skill, value}, text }`; buyer only, after completion |
-| GET | `/jobs?q&category&platform` | Open jobs |
+| GET | `/jobs?q&category&platform` | Open jobs. Every job carries `images`, `employer` (`id, name, logo, kind, verified` of who posted it) and `applied` when this creator already sent an offer (`src/lib/jobs.ts`) |
 | GET 🔒 | `/jobs/mine` | `{ posted, offered }` |
 | GET | `/jobs/:id` | `{ job, isOwner, proposals, employer? }`; offers are visible to the poster, or to the creator who sent them. `employer` is the poster's public profile (`EmployerPublic`, no contact details). `job.fixedPrice` is set when the post belongs to a campaign paid from a pack |
-| POST 🔒 | `/jobs` | Post a job: the earlier fields plus `dealType`, `referenceUrl?`, `creatorsWanted` (1–50), `usageRights`, `sendsProduct`. The first post creates the account's employer profile from `brandName`; after that the name comes from the profile |
+| POST 🔒 | `/jobs` | Post a job: the earlier fields plus `dealType`, `referenceUrl?`, `creatorsWanted` (1–50), `usageRights`, `sendsProduct`, `images` (up to 4, uploaded with kind `image`). The first post creates the account's employer profile from `brandName`; after that the name comes from the profile |
 | POST 🔒 | `/jobs/:id/close` | |
-| POST 🔒 | `/jobs/:id/proposals` | `{ message, price, days }` (days 1 to 90). On a pack campaign the price must be the pack's. Needs a published creator profile (403, code `profile`); the account's `role` no longer matters |
+| POST 🔒 | `/jobs/:id/proposals` | `{ message?, price, days }` (days 1 to 90; the profile goes with it, so a message is optional). On a pack campaign the price must be the pack's. Needs a published creator profile (403, code `profile`); the account's `role` no longer matters |
 | POST 🔒 | `/jobs/:id/proposals/:pid/accept` | Poster only; creates an order. Works on a closed post too: closing stops new offers, not the choice among those already sent |
 
 ## Creator Hub: `/v1/hub` 🔒
@@ -164,6 +166,7 @@ side it started on.
 | GET | `/overview` | `HubOverview`: profile status and what is missing, services published and in draft, offers waiting, orders in progress and waiting on the creator, open jobs in the creator's categories |
 | GET | `/profile` | `{ creator?, contact, missing }` (`HubProfile`). `missing` lists what stops publishing: `name`, `bio` (40+ characters), `categories`, `platforms` |
 | PUT | `/profile` | Any of `name, handle, tagline, bio, city, avatar, categories` (≤ 4)`, styles` (≤ 4)`, dealTypes, rateFrom, availability, platforms[{ platform, followers, avgViews, url? }], audience{ femalePct, ages, note }, contact{ line, phone, email }, publish?` → `HubProfile`. `publish: true` with something missing is 400, code `incomplete`. A profile saved without a required field goes back to draft. Pictures must be files uploaded through `/v1/uploads` (`kind: "image"`), a `/brand/…` path, or the sign-in picture |
+| GET | `/handle?value=` | `HandleCheck`: whether a page address can be used, while it is typed |
 | PUT | `/portfolio` | `{ items: PortfolioItem[] }` (≤ 12) → `HubProfile`. `videoUrl` must be a clip in the account's video library |
 | GET | `/services` | `{ items: Service[] }`, drafts and paused ones included |
 | POST | `/services` | Service fields + `publish?` → `{ service }`. Up to 12; title ≥ 8 characters, description ≥ 30, 1–3 packages (price 100–1,000,000, 1–90 days, 0–10 revisions, at least one deliverable). Published only when the profile is published |
@@ -176,7 +179,8 @@ side it started on.
 | DELETE | `/videos/:id` | Deletes the file and its poster, and a portfolio piece that played it keeps its title and link. Refused while a review link or a style pack uses it |
 | GET | `/plan` | `PlanState`: the plan, when it ends, every plan's limits and price, storage used, the next monthly credits, and `selfServe` |
 | POST | `/plan` | `{ plan: "pro" \| "free" }` → `PlanState & { creditsAdded, credits }`. 403 unless `PLANS_SELF_SERVE=1`, which a Vercel deployment ignores (see CREDITS.md) |
-| GET | `/planner` | `{ items: PlannerItem[], orders: PlannerOrder[] }`. `orders` are the creator's marketplace orders, read-only, with the due date and the net amount |
+| GET | `/planner` | `{ items: PlannerItem[], orders: PlannerOrder[], ordersPage }`. `orders` are the creator's marketplace orders, read-only, newest 200, with the due date and the net amount |
+| GET | `/planner/orders?cursor=` | `Paged<PlannerOrder>`; goes on from `ordersPage.nextCursor` |
 | POST | `/planner/items` | Any `PlannerItem` fields; `title` is required → `{ item }` |
 | PATCH | `/planner/items/:id` | Only the keys sent change; `null` clears `date`, `time`, `dealType`, `draftUrl`, `postUrl` or `views` → `{ item }`. Clearing the date clears the time, and an item of kind `content` holds no amount (money is tracked on `job` and `income` items) |
 | DELETE | `/planner/items/:id` | |
@@ -206,6 +210,33 @@ side it started on.
 | POST | `/campaigns/:id/members/:mid/hire` | The creator's yes becomes an order. 402 (`plan`) past the plan's limit; a pack campaign is limited by its clips |
 | DELETE | `/campaigns/:id/members/:mid` | Only before hiring |
 
+### Their own channel: `/v1/hub/channel`
+
+`src/lib/channel.ts`, `src/lib/tiktok.ts`. A creator links their TikTok and types the numbers, or connects it (Display API) and Edity reads them, here and once a day. Only the owner sees them, and no ranking, search or AI match uses them.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` | `ChannelStats`. `canConnect` is false until the four `TIKTOK_*` variables are set. A connected channel is read again when the last reading is over 5 hours old |
+| PUT | `/` | `ChannelInput`: today's numbers (Thai day). 400 `connected` while TikTok gives them |
+| PUT | `/clips` | `ChannelClipInput`: one clip by its TikTok link, up to 50. Without a title we ask TikTok's oEmbed |
+| DELETE | `/clips/:id`, `/days/:day` | |
+| POST | `/connect` | `{ client: "web" \| "app" }` → `{ url }` |
+| POST | `/connected` | `{ code, state }` from the redirect. The state is signed for the account that asked and lasts 15 minutes |
+| POST | `/refresh` | Reads TikTok now, 20 a day |
+| DELETE | `/` | Hands the permission back to TikTok and deletes every number |
+
+## Projects in the account: `/v1/projects` 🔒
+
+`src/routes/projects.ts`. The timeline of a signed-in user's project, so it opens on another device; their footage only with `keepFiles`. Rules for a client: `docs/MOBILE_API.md` 4.22.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` | `CloudProjects`: `Paged<CloudProject> & { max }` |
+| GET | `/:id` | `{ project, data, files }`; `files[].url` is signed |
+| PUT | `/:id` | `SaveProjectRequest` → `{ project, missing }`. 409 `conflict` when the account has a newer version, 404 `deleted`, 402 `plan` over the plan's number (10 free, 200 Pro), 413 over 3.5 MB |
+| DELETE | `/:id` | With the files no other project uses |
+| POST | `/files` | `KeepFileRequest` → `{ file }`. Counts against the plan's storage together with the video library (413 `storage`) |
+
 ## Payments: `/v1/payments`
 
 PromptPay and a slip; the rules are in `src/lib/payments.ts`. The server sets every price: a client only names what it wants.
@@ -214,7 +245,7 @@ PromptPay and a slip; the rules are in `src/lib/payments.ts`. The server sets ev
 | --- | --- | --- |
 | GET | `/catalog` | What is on sale, and `mode`: `auto` (slips are checked with the bank), `manual` (an admin checks), `test` or `closed` |
 | POST 🔒 | `/checkout` | `{ kind, itemId? }` → `{ payment }` with its QR, good for 30 minutes; the slip is taken for 3 days. `kind`: `credits`, `pro_plan`, `employer_pro`, `agency_plan`, `ugc_pack`, `style_pack`, `order`, `campaign` (every unpaid hire at once), `job_featured`, `profile_boost` |
-| GET 🔒 | `/`, `/:id` | The account's payments, or one |
+| GET 🔒 | `/`, `/:id` | `Paged<PaymentOrder>` (`payments` holds the same rows, for apps from before pages), or one |
 | POST 🔒 | `/:id/slip` | `{ slipUrl }`, a picture uploaded with kind `doc` → `paid`, `review` (an admin will look) or 400 with the reason. 409 (`slip`) when the transfer was used before |
 | POST 🔒 | `/:id/test` | Test mode only |
 
@@ -258,6 +289,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 | POST | `/hooks` | Three openings picked from a finished clip's own lines (flat price). With `X-Edity-Run` and `X-Edity-Step` the picks are kept and charged once, like a stage |
 | POST | `/lemon8` | Cover title, caption and tags for the 3:4 version (flat price) |
 | POST | `/smart-brief` | A first draft of a hiring brief |
+| POST | `/job-from-text` | `{ text }`, an old post (20 to 6,000 characters) → `{ draft: JobTextDraft }`. Only what the post says; the rest stays out. One AI call, kept and charged once with `X-Edity-Run` and `X-Edity-Step` |
 | POST | `/proposal-coach` | `{ jobId, angle? }` → a first draft of an offer |
 | POST | `/bio-coach` | A starting rate card (a formula) and, with `useAi`, a bio |
 
@@ -311,7 +343,7 @@ Every route needs an account with `users.is_admin` (403 otherwise). Days are Ban
 | --- | --- | --- |
 | GET | `/?status=open\|resolved&limit=&offset=` | `AdminReports`: open ones oldest first, resolved ones newest first; `open` is the number waiting whatever the filter |
 | POST | `/:id/resolve` | `{ outcome: "action_taken" \| "no_action", note? }`. Records the decision here and in `admin_actions`; by itself it changes nothing about the account or the content |
-| POST | `/:id/takedown` | → `{ report }`. Takes the reported message, job, service or review down for everyone but its owner. Works on open and resolved reports; every report on the same thing then shows `state: "removed"`. 400 when the report is about a person, 404 when the owner deleted the thing |
+| POST | `/:id/takedown` | → `{ report }`. Takes the reported message, job, service, review, template or style pack down for everyone but its owner (and whoever opened or bought a template or pack before), and leaves the owner a notice (`/v1/me/notices`). Works on open and resolved reports; every report on the same thing then shows `state: "removed"`. 400 when the report is about a person, 404 when the owner deleted the thing |
 | POST | `/:id/restore` | → `{ report }`. Puts it back as its owner left it. Doing either twice changes nothing |
 | GET | `/:id/chat` | `AdminReportChat`: up to 10 messages before and 10 after a reported message, nothing hidden. 400 for any other report. Read-only |
 
@@ -321,7 +353,8 @@ The last three write `takedown`, `restore` and `report_chat` rows in `admin_acti
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/` | Slips to check, payments with no slip, payouts to make, refunds due, disputes |
+| GET | `/` | Slips to check, payments with no slip, payouts to make, refunds due, disputes: the first page of each, with `pages` and totals over everything |
+| GET | `/list/:name?cursor=` | The rest of one of them: `review`, `recent`, `unpaid`, `payouts`, `disputes` |
 | GET | `/orders/:id` | One order as both sides see it. Read-only, and every look is logged |
 | POST | `/payments/:id/confirm` | `{ bankRef }`: the money is in the account. The number on the slip is needed unless the slip service already read it, and one number pays for one thing (409) |
 | POST | `/payments/:id/reject` | `{ note }`, which the buyer sees |
@@ -342,10 +375,11 @@ Files go straight from the browser to Vercel Blob. Use `upload()` from `@vercel/
 - `JSON.stringify({ kind: "ai" })`: a clip for the AI, then `POST /v1/ai/upload` with the resulting URL as `blobUrl` (signed in, like the AI routes)
 - `JSON.stringify({ kind: "image" })`: a profile picture, cover or poster, under `${prefix}/images/<user id>/` (JPEG, PNG or WebP, up to 5 MB, 80 a day)
 - `JSON.stringify({ kind: "video" })`: a clip for the Creator Hub video library, under `${prefix}/videos/<user id>/` (MP4, MOV or WebM). The token's size limit is the smaller of the plan's file limit and the room left (413, code `storage`, when full). Record it with `POST /v1/hub/videos`
+- `JSON.stringify({ kind: "project" })`: the user's own footage, kept with a project, under `${prefix}/projects/<user id>/` (video, picture or sound; same limits as `video`). Record it with `POST /v1/projects/files`
 - `JSON.stringify({ kind: "preview" })`: the watermarked copy for a review room, under `${prefix}/previews/<user id>/`
 - `JSON.stringify({ kind: "doc" })`: a payment slip or a tax paper, under `${prefix}/docs/<user id>/`
 
-Files under `orders/`, `previews/` and `docs/` open only through signed links, and only when the store is private.
+Files under `orders/`, `projects/`, `previews/` and `docs/` open only through signed links, and only when the store is private.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -379,4 +413,4 @@ What the web app does in the browser between the AI stages, run here from the sa
 
 ## Daily sweep: `GET /v1/cron/sweep`
 
-Called by Vercel Cron with `Authorization: Bearer <CRON_SECRET>`. Moves on the orders whose 72 hours are over, ends payments nobody paid, and deletes `profile_views` older than 400 days. Orders also move on whenever someone reads them, so a missed day loses nothing.
+Called by Vercel Cron with `Authorization: Bearer <CRON_SECRET>`. Moves on the orders whose 72 hours are over, ends payments nobody paid, and deletes `profile_views` older than 400 days, AI results past their week and project files that no project has used for a day. Last, for up to a minute, it reads the connected TikTok channels that were not read in the last 12 hours. Orders also move on whenever someone reads them, so a missed day loses nothing.

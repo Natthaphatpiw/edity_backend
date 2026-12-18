@@ -2,6 +2,7 @@
  * /v1/admin/money/*: everything about money that a person has to decide. Admins only.
  *
  *   GET   /                          slips to check, payments with no slip, payouts to transfer, refunds, disputes
+ *   GET   /list/:name?cursor=        the rest of one of those lists: review, recent, unpaid, payouts, disputes
  *   GET   /orders/:id                one order as both sides see it (read-only, logged)
  *   POST  /payments/:id/confirm      { bankRef? }  the money is in the account: hands over what was bought
  *   POST  /payments/:id/reject       { note }      the buyer sees the note and may send another slip
@@ -25,9 +26,10 @@ import { returnPackClip } from "../lib/campaigns";
 import { bad, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { changeOrder, loadCtx, orderView, payable, settleDispute } from "../lib/orders";
 import { bankRef, isPictureRef, paymentView, rejectPayment, settle } from "../lib/payments";
+import { asked, page, type Asked, type Key, type PageQuery, type Piece } from "../lib/page";
 import { paymentConfig } from "../lib/promptpay";
 import { readHeld } from "../lib/revenue";
-import { FEES, type AdminMoney, type AdminOrder, type AdminPayment, type AdminPayout, type AdminRoyalties, type CreatorTaxInfo } from "../shared/api/types";
+import { FEES, type AdminDispute, type AdminMoney, type AdminMoneyList, type AdminOrder, type AdminPayment, type AdminPayout, type AdminRoyalties, type CreatorTaxInfo } from "../shared/api/types";
 
 type Row = Record<string, unknown>;
 
@@ -54,14 +56,80 @@ function payoutRow(r: Row): AdminPayout {
   return { ...p, user: person(r), account: (r.tax_info as CreatorTaxInfo | null) ?? null };
 }
 
-const paymentsWith = (where: ReturnType<typeof sql>, order: ReturnType<typeof sql>, limit: number) => sql`
-  select p.*, u.name as u_name, u.email as u_email from payment_orders p left join users u on u.id = p.user_id
-  where ${where} order by ${order} limit ${limit}`;
-
 async function onePayment(paymentId: string): Promise<AdminPayment> {
-  const [r] = await paymentsWith(sql`p.id = ${paymentId}`, sql`p.created_at`, 1);
+  const [r] = await sql`select p.*, u.name as u_name, u.email as u_email from payment_orders p left join users u on u.id = p.user_id where p.id = ${paymentId}`;
   if (!r) throw notFound("รายการชำระเงิน");
   return paymentRow(r);
+}
+
+function disputeRow(r: Row): AdminDispute {
+  const last = [...((r.events as { at: string; status: string; note?: string }[]) ?? [])].reverse().find((e) => e.status === "disputed");
+  return {
+    id: String(r.id),
+    title: String(r.title),
+    buyerName: String(r.buyer_name),
+    creatorName: String(r.creator_name),
+    amountThb: Number(r.price) + Number(r.buyer_fee) + (r.editable_handoff ? FEES.editableHandoffThb : 0),
+    note: last?.note ?? "",
+    at: last?.at ?? new Date(r.created_at as string).toISOString(),
+    ...(r.payment_id ? { paymentId: String(r.payment_id) } : {}),
+  };
+}
+
+const paymentList = (where: Piece, max: number, order: Key[]) => ({
+  query: {
+    max,
+    select: sql`p.*, u.name as u_name, u.email as u_email`,
+    from: sql`payment_orders p left join users u on u.id = p.user_id`,
+    where,
+    order: [...order, { by: sql`p.id`, type: "text" } satisfies Key],
+  },
+  row: paymentRow as (r: Row) => AdminPayment | AdminPayout | AdminDispute,
+});
+
+/** the five lists of the money page; each goes on at GET /list/:name?cursor= */
+const LISTS: Record<AdminMoneyList, { query: Omit<PageQuery, "name">; row: (r: Row) => AdminPayment | AdminPayout | AdminDispute }> = {
+  review: paymentList(sql`p.status = 'review'`, 200, [{ by: sql`coalesce(p.slip_at, p.created_at)`, type: "time" }]),
+  // a refund that is still due stays on top
+  recent: paymentList(sql`(p.status in ('paid', 'rejected') or p.refund_thb > p.refunded_thb)`, 60, [
+    { by: sql`(p.refund_thb > p.refunded_thb)`, type: "bool", desc: true },
+    { by: sql`coalesce(p.paid_at, p.created_at)`, type: "time", desc: true },
+  ]),
+  // opened in the last two weeks and never answered with a slip: the money may still have come in
+  unpaid: paymentList(sql`p.status in ('pending', 'expired') and p.provider <> 'simulated' and p.created_at > now() - interval '14 days'`, 60, [{ by: sql`p.created_at`, type: "time", desc: true }]),
+  payouts: {
+    query: {
+      max: 200,
+      select: sql`y.*, u.name as u_name, u.email as u_email, cr.tax_info`,
+      from: sql`payouts y left join users u on u.id = y.user_id left join creators cr on cr.id = u.creator_id`,
+      order: [
+        { by: sql`(y.status = 'pending')`, type: "bool", desc: true },
+        // what waits longest first, then what was closed last
+        { by: sql`(case when y.status = 'pending' then 1 else -1 end * extract(epoch from y.created_at))::float8`, type: "number" },
+        { by: sql`y.id`, type: "text" },
+      ],
+    },
+    row: payoutRow,
+  },
+  disputes: {
+    query: {
+      max: 100,
+      select: sql`o.*`,
+      from: sql`orders o join creators cr on cr.id = o.creator_id`,
+      where: sql`o.status = 'disputed' and not (cr.demo and cr.user_id is null)`,
+      order: [
+        { by: sql`o.created_at`, type: "time" },
+        { by: sql`o.id`, type: "text" },
+      ],
+    },
+    row: disputeRow,
+  },
+};
+
+async function listOf(name: AdminMoneyList, ask: Asked = {}) {
+  const { query, row } = LISTS[name];
+  const { rows, ...more } = await page(ask, { name: `money.${name}`, ...query });
+  return { items: rows.map(row), ...more };
 }
 
 const MONTH = /^20\d{2}-(0[1-9]|1[0-2])$/;
@@ -103,44 +171,37 @@ export const adminMoney = new Hono<Env>()
   .get("/", async (c) => {
     try {
       await requireAdmin(c);
-      const review = await paymentsWith(sql`p.status = 'review'`, sql`p.slip_at nulls first, p.created_at`, 200);
-      const recent = await paymentsWith(sql`p.status in ('paid', 'rejected') or p.refund_thb > p.refunded_thb`, sql`(p.refund_thb > p.refunded_thb) desc, coalesce(p.paid_at, p.created_at) desc`, 60);
-      // opened in the last two weeks and never answered with a slip: the money may still have come in
-      const unpaid = await paymentsWith(sql`p.status in ('pending', 'expired') and p.provider <> 'simulated' and p.created_at > now() - interval '14 days'`, sql`p.created_at desc`, 60);
-      const payouts = await sql`
-        select y.*, u.name as u_name, u.email as u_email, cr.tax_info
-        from payouts y left join users u on u.id = y.user_id left join creators cr on cr.id = u.creator_id
-        order by (y.status = 'pending') desc, case when y.status = 'pending' then y.created_at end, y.created_at desc limit 200`;
-      const disputes = await sql`
-        select o.* from orders o join creators cr on cr.id = o.creator_id
-        where o.status = 'disputed' and not (cr.demo and cr.user_id is null) order by o.created_at limit 100`;
+      const first = await Promise.all((Object.keys(LISTS) as AdminMoneyList[]).map(async (name) => [name, await listOf(name)] as const));
+      const lists = Object.fromEntries(first) as Record<AdminMoneyList, Awaited<ReturnType<typeof listOf>>>;
+      const items = <T>(name: AdminMoneyList) => lists[name].items as T[];
+      // over everything that waits, not only over what is on screen
+      const [sum] = await sql`
+        select (select coalesce(sum(amount_thb), 0)::int from payment_orders where status = 'review') as review,
+               (select coalesce(sum(net_thb), 0)::int from payouts where status = 'pending') as payouts`;
       const out: AdminMoney = {
         mode: paymentConfig().mode,
-        review: review.map(paymentRow),
-        recent: recent.map(paymentRow),
-        unpaid: unpaid.map(paymentRow),
-        payouts: payouts.map(payoutRow),
-        disputes: disputes.map((r) => {
-          const last = [...((r.events as { at: string; status: string; note?: string }[]) ?? [])].reverse().find((e) => e.status === "disputed");
-          return {
-            id: String(r.id),
-            title: String(r.title),
-            buyerName: String(r.buyer_name),
-            creatorName: String(r.creator_name),
-            amountThb: Number(r.price) + Number(r.buyer_fee) + (r.editable_handoff ? FEES.editableHandoffThb : 0),
-            note: last?.note ?? "",
-            at: last?.at ?? new Date(r.created_at as string).toISOString(),
-            ...(r.payment_id ? { paymentId: String(r.payment_id) } : {}),
-          };
-        }),
-        totals: {
-          reviewThb: review.reduce((s, r) => s + Number(r.amount_thb), 0),
-          payoutsThb: payouts.filter((r) => r.status === "pending").reduce((s, r) => s + Number(r.net_thb), 0),
-          heldThb: await readHeld(),
-        },
+        review: items<AdminPayment>("review"),
+        recent: items<AdminPayment>("recent"),
+        unpaid: items<AdminPayment>("unpaid"),
+        payouts: items<AdminPayout>("payouts"),
+        disputes: items<AdminDispute>("disputes"),
+        pages: Object.fromEntries(first.map(([name, { items: _i, ...info }]) => [name, info])) as AdminMoney["pages"],
+        totals: { reviewThb: sum.review, payoutsThb: sum.payouts, heldThb: await readHeld() },
       };
       c.header("cache-control", "no-store");
       return c.json(out);
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  .get("/list/:name", async (c) => {
+    try {
+      await requireAdmin(c);
+      const name = c.req.param("name");
+      if (!Object.hasOwn(LISTS, name)) throw notFound("รายการนี้");
+      c.header("cache-control", "no-store");
+      return c.json(await listOf(name as AdminMoneyList, asked(c)));
     } catch (e) {
       return toResponse(e);
     }

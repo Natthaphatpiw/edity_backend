@@ -37,6 +37,7 @@ export const PLANS: Record<PlanId, PlanInfo> = {
     proAiDiscountPct: 0,
     reviewLinksPerMonth: 1,
     scriptsPerMonth: 3,
+    maxProjects: Math.round(num("PLAN_FREE_MAX_PROJECTS", 10)),
   },
   pro: {
     id: "pro",
@@ -51,6 +52,7 @@ export const PLANS: Record<PlanId, PlanInfo> = {
     proAiDiscountPct: PRO_PLAN_DISCOUNT_PCT,
     reviewLinksPerMonth: -1,
     scriptsPerMonth: -1,
+    maxProjects: Math.round(num("PLAN_PRO_MAX_PROJECTS", 200)),
   },
 };
 
@@ -147,9 +149,14 @@ export function activeEmployerPlan(plan?: string | null, planUntil?: string | nu
 
 export const planOf = (u: User): PlanInfo => PLANS[u.plan] ?? PLANS.free;
 
-export async function storageUsed(userId: string): Promise<{ usedBytes: number; videos: number }> {
-  const [r] = await sql`select coalesce(sum(bytes), 0)::float8 as used, count(*)::int as n from creator_videos where user_id = ${userId}`;
-  return { usedBytes: Number(r?.used ?? 0), videos: Number(r?.n ?? 0) };
+/** what the account's storage holds: the video library and the footage kept with projects count together */
+export async function storageUsed(userId: string, q: Q = sql): Promise<{ usedBytes: number; videos: number; projectBytes: number; projects: number }> {
+  const [r] = await q`
+    select (select coalesce(sum(bytes), 0)::float8 from creator_videos where user_id = ${userId}) as clips,
+           (select count(*)::int from creator_videos where user_id = ${userId}) as n,
+           (select coalesce(sum(bytes), 0)::float8 from project_media where user_id = ${userId}) as media,
+           (select count(*)::int from projects where user_id = ${userId}) as projects`;
+  return { usedBytes: r.clips + r.media, videos: r.n, projectBytes: r.media, projects: r.projects };
 }
 
 /**
@@ -176,7 +183,7 @@ export async function grantPlanCredits(userId: string, q?: Q): Promise<number> {
 export async function planState(user: User): Promise<PlanState> {
   const [r] = await sql`select plan_credits_at from users where id = ${user.id}`;
   const info = planOf(user);
-  const { usedBytes, videos } = await storageUsed(user.id);
+  const { usedBytes, videos, projectBytes, projects } = await storageUsed(user.id);
   const last = r?.plan_credits_at ? new Date(r.plan_credits_at as string).getTime() : null;
   const next = user.plan === "pro" && last && info.monthlyCredits > 0 ? last + PERIOD_DAYS * DAY : null;
   // work of the last 30 days: what the lower Pro fee would have saved on it (own clients pay the same fee on either plan)
@@ -194,7 +201,7 @@ export async function planState(user: User): Promise<PlanState> {
     plan: user.plan,
     ...(user.plan !== "free" && user.planUntil ? { until: user.planUntil } : {}),
     plans: PLANS,
-    storage: { usedBytes, limitBytes: info.storageBytes, videos, maxVideos: info.maxVideos },
+    storage: { usedBytes, limitBytes: info.storageBytes, videos, maxVideos: info.maxVideos, projectBytes, projects, maxProjects: info.maxProjects },
     ...(next && (!user.planUntil || next < Date.parse(user.planUntil)) ? { nextCreditsAt: new Date(next).toISOString() } : {}),
     selfServe: SELF_SERVE,
     proDiscountPct: PRO_PLAN_DISCOUNT_PCT,

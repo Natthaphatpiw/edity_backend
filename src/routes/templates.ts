@@ -11,12 +11,19 @@ import { requireUser, type Env } from "../lib/auth";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { asked, page, type Key } from "../lib/page";
 import { withPlan } from "../lib/plans";
+import { removedWork } from "../lib/takedown";
 import { templateOutline } from "../lib/template-view";
 import type { Template, TemplateSort } from "../shared/api/types";
 import { TEMPLATE_CATEGORIES, normalizeTemplateSpec, templateDuration, type TemplateCategory, type TemplateSpec } from "../shared/ai/template-spec";
 import { logMemoryEvent } from "./memory";
 
-const visible = (t: Template, userId?: string) => t.status === "published" || t.author.id === userId;
+/** SQL: a template anyone may open */
+const open = sql`(status = 'published' and removed_at is null)`;
+/** one that was taken down, or taken back by its author, still opens for its author and for whoever opened it with credits */
+async function visible(t: Template, userId?: string): Promise<boolean> {
+  if ((t.status === "published" && !t.removedAt) || t.author.id === userId) return true;
+  return !!userId && (await sql`select 1 from template_purchases where user_id = ${userId} and template_id = ${t.id}`).length > 0;
+}
 
 const MAX_COVER = 400_000;
 /** a template's own folder in the store; its cover is only ever read from or deleted in here */
@@ -104,7 +111,7 @@ export const templates = new Hono<Env>()
           }[by],
           { by: sql`id`, type: "text" },
         ],
-        where: sql`status = 'published'
+        where: sql`${open}
         ${category && category in TEMPLATE_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${q ? sql`and concat_ws(' ', title, description, tags::text, author_name) ilike ${contains(q)}` : sql``}
         ${sort === "free" ? sql`and price = 0` : sort === "paid" ? sql`and price > 0` : sql``}
@@ -123,7 +130,9 @@ export const templates = new Hono<Env>()
       const made = await sql`select * from templates where author_id = ${u.id} order by created_at desc`;
       const saved = await sql`
         select t.* from saved_templates s join templates t on t.id = s.template_id
-        where s.user_id = ${u.id} order by s.created_at desc`;
+        where s.user_id = ${u.id} and (t.author_id = ${u.id} or (t.status = 'published' and t.removed_at is null)
+          or exists (select 1 from template_purchases p where p.user_id = ${u.id} and p.template_id = t.id))
+        order by s.created_at desc`;
       const bought = await sql`
         select t.* from template_purchases p join templates t on t.id = p.template_id
         where p.user_id = ${u.id} order by p.created_at desc`;
@@ -147,10 +156,10 @@ export const templates = new Hono<Env>()
     try {
       const uid = c.get("user")?.id;
       const t = await byKey(sql, TEMPLATES, c.req.param("id"));
-      if (!t || !visible(t, uid)) throw notFound("เทมเพลต");
+      if (!t || !(await visible(t, uid))) throw notFound("เทมเพลต");
       const related = await sql`
         select * from templates
-        where id <> ${t.id} and status = 'published' and (category = ${t.category} or author_id = ${t.author.id})
+        where id <> ${t.id} and ${open} and (category = ${t.category} or author_id = ${t.author.id})
         order by uses desc, id
         limit 6`;
       const view = await viewer(sql, uid);
@@ -220,6 +229,7 @@ export const templates = new Hono<Env>()
         const t = await byKey(q, TEMPLATES, tid, true);
         if (!t) throw notFound("เทมเพลต");
         if (t.author.id !== u.id) throw forbidden();
+        if (t.removedAt) throw removedWork("เทมเพลต");
         if (b.spec) {
           t.spec = normalizeTemplateSpec(b.spec);
           t.duration = Math.round(templateDuration(t.spec) * 10) / 10;
@@ -267,7 +277,7 @@ export const templates = new Hono<Env>()
       const u = c.get("user");
       const uid = u?.id;
       const t = await byKey(sql, TEMPLATES, c.req.param("id"));
-      if (!t || !visible(t, uid)) throw notFound("เทมเพลต");
+      if (!t || !(await visible(t, uid))) throw notFound("เทมเพลต");
       if (t.price > 0 && !(await owns(sql, t, uid))) {
         throw new HttpError(402, `เทมเพลตนี้อยู่ในแพ็กเกจ Pro หรือปลดล็อกเฉพาะชิ้นนี้ด้วย ${unlockPrice(t)} เครดิต`, "plan");
       }
@@ -283,7 +293,7 @@ export const templates = new Hono<Env>()
     try {
       const u = requireUser(c);
       const t = await byKey(sql, TEMPLATES, c.req.param("id"));
-      if (t && t.price > 0 && u.plan === "pro" && t.author.id !== u.id)
+      if (t && !t.removedAt && t.price > 0 && u.plan === "pro" && t.author.id !== u.id)
         await tx(async (q) => {
           const added = await q`
             insert into template_exports (template_id, user_id, month) values (${t.id}, ${u.id}, to_char(now() at time zone 'Asia/Bangkok', 'YYYY-MM'))
@@ -301,7 +311,7 @@ export const templates = new Hono<Env>()
       const u = requireUser(c);
       const tid = c.req.param("id");
       const t = await byKey(sql, TEMPLATES, tid);
-      if (!t || t.status !== "published") throw notFound("เทมเพลต");
+      if (!t || t.status !== "published" || t.removedAt) throw notFound("เทมเพลต");
       if (await owns(sql, t, u.id)) return c.json({ template: (await viewer(sql, u.id))(t), credits: u.credits });
       const cost = unlockPrice(t);
       const newBalance = await tx(async (q) => {
@@ -333,6 +343,7 @@ export const templates = new Hono<Env>()
         const t = await byKey(q, TEMPLATES, tid, true);
         if (!t) throw notFound("เทมเพลต");
         const removed = await q`delete from saved_templates where user_id = ${u.id} and template_id = ${t.id} returning 1`;
+        if (!removed.length && !(await visible(t, u.id))) throw notFound("เทมเพลต");
         if (!removed.length) await q`insert into saved_templates (user_id, template_id) values (${u.id}, ${t.id})`;
         const [r] = await q`
           update templates set saves = greatest(0, saves + ${removed.length ? -1 : 1})

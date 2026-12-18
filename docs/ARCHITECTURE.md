@@ -153,14 +153,25 @@ Anyone signed in can report a person, a chat message, a job, a service or a revi
 - **Goes on:** an order that is already paid. Its money is held, so both sides still see the order and press its steps, with the notes that belong to them; a dispute is open to both.
 - **Undone:** only by the person who blocked. Nothing was deleted, so the chat, offers and invites come back.
 
+## Projects in the account
+
+`src/routes/projects.ts`, tables `projects` and `project_media`. The timeline of every project of a signed-in user is kept (up to 3.5 MB, without file addresses and thumbnails, which belong to one device). Their footage is kept only when they ask for it on that project, lives under `${BLOB_PREFIX}/projects/<user id>/`, opens only through signed links and counts against the plan's storage together with the video library.
+
+- **One writer at a time, by version.** A save names the version it was made from; an older one gets 409 and changes nothing. Nothing is ever merged: the device keeps its own as a copy. `save_id` makes a repeated save harmless.
+- **Files belong to the account, not to a project**, keyed by the asset id. A file goes when the last project with `keep_files` that uses it goes. One that was cut out of a timeline goes in the daily sweep after a day.
+
+## Their own channel
+
+`src/lib/channel.ts`, `src/lib/tiktok.ts`, tables `channels`, `channel_days`, `channel_clips`. Numbers typed in by the creator, or read from TikTok's Display API with their permission: when they open the page, and once a day for the graph. The tokens are sealed with AES-256-GCM (`TIKTOK_TOKEN_KEY`); a refresh token works once, so the row is locked while it is changed. Only the owner sees any of it, and it must stay out of `/hire`, search and AI match. Disconnecting deletes everything.
+
 ## Taking content down
 
-An admin can take down a reported job, service, message or review from `/admin/reports`, and put it back (`src/lib/takedown.ts`, `src/routes/admin-reports.ts`). Nothing is deleted. `services`, `jobs` and `reviews` have `removed_at`; a message has `removedAt` inside `orders.messages`, and a removed review has it in `orders.review` too. The owner's own status is not touched, so a restore brings the thing back the way they left it.
+An admin can take down a reported job, service, message, review, template or style pack from `/admin/reports`, and put it back (`src/lib/takedown.ts`, `src/routes/admin-reports.ts`). Nothing is deleted. `services`, `jobs`, `reviews`, `templates` and `style_packs` have `removed_at`; a message has `removedAt` inside `orders.messages`, and a removed review has it in `orders.review` too. The owner's own status is not touched, so a restore brings the thing back the way they left it.
 
 - **Hidden from everyone else:** lists, pages, counts, the media kit, saved creators and AI match leave it out, and its page reads as "not found". The other side of a chat stops getting the message; the creator stops getting the review, and its stars leave the averages. Any new query over `services`, `jobs` or `reviews` has to use `listed`, `hiring` or `reviewStands`, not `status` alone.
-- **Its owner** still gets it with `removedAt` and can delete it, but not edit, publish or promote it.
+- **Its owner** still gets it with `removedAt` and can delete it, but not edit, publish or promote it. A template also stays open for whoever unlocked it with credits, and a style pack for whoever has it. The owner gets a row in `notices` (`src/lib/notices.ts`), and another when it is put back after they had read the first.
 - **Stopped:** new orders, offers and hires from it. An order made from it that is not paid yet cannot be paid and carries `sourceRemoved`; it is not cancelled, because a restore has to bring it back. When it is a campaign's public post, the campaign stops inviting and hiring too, also when a prepaid pack pays for it.
-- **Goes on:** every order that is already paid, with its brief and its steps. Money that arrives for an order whose source came down meanwhile starts the work, as it does after a block.
+- **Goes on:** every order that is already paid, with its brief and its steps. Money that arrives for an order whose source came down meanwhile, or whose two sides are blocked by then, does **not** start the work: the order is cancelled with the reason in its chat, and the amount waits as a refund in `/admin/money` (`startPaidOrder` in `src/lib/payments.ts`).
 - **Logged:** `takedown`, `restore` and `report_chat` (an admin read the chat around a reported message) in `admin_actions`.
 
 ## Money

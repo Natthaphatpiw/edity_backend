@@ -10,7 +10,7 @@
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
-import { byKey, CREATORS, fromRow, JOBS, REVIEWS, SERVICES, type CreatorRow } from "../db/tables";
+import { byKey, CREATORS, fromRow, JOBS, REVIEWS, SERVICES, STYLE_PACKS, TEMPLATES, type CreatorRow } from "../db/tables";
 import { requireUser, type Env } from "../lib/auth";
 import { employerOf } from "../lib/employers";
 import { bad, HttpError, id, notFound, str, toResponse } from "../lib/http";
@@ -32,6 +32,12 @@ async function personOf(q: Q, key: string): Promise<{ userId?: string; seenAs: S
   if (!u) throw notFound("ผู้ใช้");
   const emp = await employerOf(q, String(u.id));
   return { userId: String(u.id), seenAs: "employer", name: emp?.name || String(u.name), text: emp?.about ?? "" };
+}
+
+/** the account that made it; undefined for Edity's own and for samples, which have no account */
+async function authorOf(q: Q, userId: string | undefined): Promise<string | undefined> {
+  const [u] = userId ? await q`select id from users where id = ${userId}` : [];
+  return u ? String(u.id) : undefined;
 }
 
 interface Found {
@@ -73,13 +79,27 @@ async function find(q: Q, me: User, b: ReportRequest): Promise<Found> {
     case "job": {
       const j = await byKey(q, JOBS, key);
       if (!j || j.removedAt) throw notFound("ประกาศงาน");
-      return { userId: j.ownerId, seenAs: "employer", content: { title: `${j.title} (${j.brandName})`, text: j.body, path: `/jobs/${j.id}` } };
+      return { userId: j.ownerId, seenAs: "employer", content: { title: `${j.title} (${j.brandName})`, text: j.body, path: `/jobs/${j.id}`, ...(j.images.length ? { images: j.images } : {}) } };
     }
     case "service": {
       const s = await byKey(q, SERVICES, key);
       const cr = s && (await byKey(q, CREATORS, s.creatorId));
       if (!s || s.removedAt || !cr) throw notFound("บริการ");
       return { userId: cr.userId, seenAs: "creator", content: { title: `${s.title} (${cr.name})`, text: s.description, path: `/hire/services/${s.id}` } };
+    }
+    case "template": {
+      const t = await byKey(q, TEMPLATES, key);
+      if (!t || t.status !== "published" || t.removedAt) throw notFound("เทมเพลต");
+      return {
+        userId: await authorOf(q, t.author.id),
+        seenAs: "creator",
+        content: { title: `${t.title} (${t.author.name})`, text: t.description, path: `/templates/${t.id}`, ...(/^https?:/.test(t.cover) ? { images: [t.cover] } : {}) },
+      };
+    }
+    case "style_pack": {
+      const p = await byKey(q, STYLE_PACKS, key);
+      if (!p || p.status !== "published" || p.removedAt) throw notFound("Style Pack");
+      return { userId: await authorOf(q, p.authorId), seenAs: "creator", content: { title: `${p.title} (${p.authorName})`, text: p.description } };
     }
     case "review": {
       const r = await byKey(q, REVIEWS, key);

@@ -43,6 +43,7 @@ function stageOf(schema, text) {
   if (has("bestStart")) return "overlays";
   if (has("textRoles")) return "style";
   if (has("picks")) return "hooks";
+  if (has("creatorsWanted")) return "jobText";
   return "template";
 }
 
@@ -147,6 +148,24 @@ const answers = {
       /* no lines: words over the clip's own opening */
     }
     return { picks: ["ผลลัพธ์", "ปัญหา", "คำถาม"].map((label, i) => ({ label, reason: "ประโยคนี้บอกเรื่องได้ทันที", from: lines[i]?.from ?? 0, to: lines[i]?.to ?? 0, headline: (lines[i]?.text ?? "ของดีที่อยากบอกต่อ").slice(0, 32) })) };
+  },
+  jobText: (v, text) => {
+    const post = jsonAfter(`\n${text}`, "\n")?.post ?? "";
+    const baht = /(\d[\d,]*)\s*บาท/.exec(post);
+    const people = /(\d+)\s*คน/.exec(post);
+    return {
+      ...v,
+      title: post.split("\n")[0].slice(0, 80),
+      body: post,
+      category: "beauty",
+      platforms: /tiktok/i.test(post) ? ["tiktok"] : [],
+      deliverables: /คลิป/.test(post) ? ["คลิปรีวิว 1 คลิป"] : [],
+      budgetMin: baht ? Number(baht[1].replaceAll(",", "")) : 0,
+      budgetMax: baht ? Number(baht[1].replaceAll(",", "")) : 0,
+      creatorsWanted: people ? Number(people[1]) : 0,
+      dealType: baht ? "paid" : "",
+      sendsProduct: /ส่งสินค้า/.test(post) ? "yes" : "unknown",
+    };
   },
   template: (v, _text, schema) => ({
     ...v,

@@ -10,6 +10,7 @@
  * ledger, and the review rooms of finished orders (that is where the buyer opens the clip they paid for).
  */
 import { blobPath, blobPathname, deleteFolder } from "./blob";
+import { forgetChannel, handIn } from "./channel";
 import { sql, tx, type Q } from "../db/sql";
 import { HttpError } from "./http";
 import { hmac } from "./secret";
@@ -27,7 +28,7 @@ export async function formerAccounts(q: Q, email: string): Promise<string[]> {
 }
 
 export async function deleteAccount(me: User): Promise<void> {
-  const { templates, keep } = await tx(async (q) => {
+  const { templates, keep, tiktok } = await tx(async (q) => {
     const [u] = await q`select email, email_verified, creator_id, credits from users where id = ${me.id} for update`;
     if (!u) throw new HttpError(401, "กรุณาเข้าสู่ระบบก่อน");
     const email = String(u.email);
@@ -43,6 +44,10 @@ export async function deleteAccount(me: User): Promise<void> {
     await q`delete from saved_creators where user_id = ${me.id} or creator_id = ${cr}`;
     await q`delete from saved_templates where user_id = ${me.id}`;
     await q`delete from planner_items where user_id = ${me.id}`;
+    await q`delete from projects where user_id = ${me.id}`;
+    await q`delete from project_media where user_id = ${me.id}`;
+    await q`delete from notices where user_id = ${me.id}`;
+    const tiktok = await forgetChannel(q, me.id);
     await q`delete from ai_jobs where user_id = ${me.id}`;
     await q`delete from blocks where user_id = ${me.id} or blocked_user_id = ${me.id}`;
     // what they reported stays for the admins, without their own words; what others reported about them, without their name
@@ -118,11 +123,12 @@ export async function deleteAccount(me: User): Promise<void> {
       ...(await q`select video_url as a, preview_url as b from review_links where owner_id = ${me.id}`),
       ...(await q`select slip_url as a, null as b from payment_orders where user_id = ${me.id} and slip_url is not null`),
     ];
-    return { templates, keep: new Set(kept.flatMap((r) => [r.a, r.b]).map((x) => (x ? blobPathname(String(x)) : null))) };
+    return { templates, tiktok, keep: new Set(kept.flatMap((r) => [r.a, r.b]).map((x) => (x ? blobPathname(String(x)) : null))) };
   });
 
+  await handIn(tiktok);
   // after the commit: a file that could not be deleted does not bring the account back
-  for (const kind of ["images", "videos", "previews", "docs", "ai-made"]) await deleteFolder(blobPath(kind, me.id), keep);
+  for (const kind of ["images", "videos", "projects", "previews", "docs", "ai-made"]) await deleteFolder(blobPath(kind, me.id), keep);
   for (const t of templates) await deleteFolder(blobPath("templates", t));
 }
 

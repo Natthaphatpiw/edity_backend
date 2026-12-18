@@ -23,7 +23,9 @@ import { memory } from "./routes/memory";
 import { templates } from "./routes/templates";
 import { sounds } from "./routes/sounds";
 import { files } from "./routes/files";
+import { channel } from "./routes/channel";
 import { hub } from "./routes/hub";
+import { projects, sweepProjectFiles } from "./routes/projects";
 import { employer } from "./routes/employer";
 import { uploads } from "./routes/uploads";
 import { events } from "./routes/events";
@@ -32,6 +34,7 @@ import { adminMoney } from "./routes/admin-money";
 import { adminReports } from "./routes/admin-reports";
 import { expirePayments } from "./lib/payments";
 import { sweepOrders } from "./lib/orders";
+import { syncChannels } from "./lib/channel";
 import { drain } from "./lib/push";
 import { ready as pushConfigured } from "./lib/push-provider";
 import { sameText } from "./lib/secret";
@@ -117,7 +120,9 @@ export const app = new Hono<Env>()
   .route("/v1/templates", templates)
   .route("/v1/sounds", sounds)
   .route("/v1/market", market)
+  .route("/v1/hub/channel", channel)
   .route("/v1/hub", hub)
+  .route("/v1/projects", projects)
   .route("/v1/employer", employer)
   .route("/v1/uploads", uploads)
   .route("/v1/files", files)
@@ -134,7 +139,8 @@ export const app = new Hono<Env>()
   .route("/v1/app", appInfo)
   .route("/v1/style-packs", stylePacks)
   // once a day, by Vercel Cron (scripts/build-vercel.mjs), which sends CRON_SECRET: orders whose 72 hours
-  // ran out while nobody had them open, checkouts nobody paid, media kit visits older than 400 days, and AI results past their week
+  // ran out while nobody had them open, checkouts nobody paid, media kit visits older than 400 days, AI results past their
+  // week, project files no project uses, and the day's numbers of connected TikTok channels
   .get("/v1/cron/push", async (c) => {
     const secret = process.env.CRON_SECRET?.trim();
     if (!secret || !sameText(c.req.header("authorization") ?? "", `Bearer ${secret}`)) return c.json({ error: "unauthorized" }, 401);
@@ -150,7 +156,10 @@ export const app = new Hono<Env>()
     const orders = await sweepOrders(due.map((r) => String(r.id)));
     await sql`delete from profile_views where created_at < now() - interval '400 days'`;
     const aiJobs = await forgetOldJobs().catch(() => 0);
-    return c.json({ ok: true, orders, payments: await expirePayments(), aiJobs });
+    const projectFiles = await sweepProjectFiles().catch(() => 0);
+    const payments = await expirePayments();
+    // last, because it is the only step that waits for somebody else's server
+    return c.json({ ok: true, orders, payments, aiJobs, projectFiles, channels: await syncChannels().catch(() => 0) });
   })
   .notFound((c) => c.json({ error: "ไม่พบเส้นทางนี้" }, 404))
   .onError((e, c) => {

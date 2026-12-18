@@ -119,6 +119,7 @@ export const TEMPLATES = table<Template>("templates", [
   ["proUses", "pro_uses", "int"],
   ["creditPrice", "credit_price", "int"],
   ["createdAt", "created_at", "ts"],
+  ["removedAt", "removed_at", "ts"],
 ]);
 
 export type CreatorRow = CreatorProfile & { boostUntil?: string };
@@ -198,6 +199,7 @@ export const JOBS = table<JobPost>("jobs", [
   ["budgetMin", "budget_min", "int"],
   ["budgetMax", "budget_max", "int"],
   ["deliverables", "deliverables", "json"],
+  ["images", "images", "json"],
   ["followerMin", "follower_min", "int"],
   ["due", "due", "text"],
   ["status", "status", "text"],
@@ -558,6 +560,7 @@ export const STYLE_PACKS = table<StylePack>("style_packs", [
   ["sales", "sales", "int"],
   ["status", "status", "text"],
   ["createdAt", "created_at", "ts"],
+  ["removedAt", "removed_at", "ts"],
 ]);
 
 /* ---------------------------------------------------------------- conversion */

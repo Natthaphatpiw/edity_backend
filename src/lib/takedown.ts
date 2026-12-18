@@ -1,6 +1,7 @@
 /**
  * Taking reported content down, and putting it back (routes/admin-reports.ts). Nothing is deleted:
- * a service, job post or review gets `removed_at`, and a message gets `removedAt` inside its order.
+ * a service, job post, review, template or style pack gets `removed_at`, and a message gets `removedAt`
+ * inside its order.
  * The owner's own status is left alone, so a restore brings it back the way they left it.
  *
  * Hidden from everyone but the owner: lists, pages, counts, AI match and the media kit leave it out,
@@ -9,7 +10,10 @@
  *
  * What stops: new orders, offers and invites from it, and paying for an order made from it that has
  * not started (`sourceRemoved`). Such an order is not cancelled, because a restore must bring it back.
- * What goes on: every order that is already paid, with its brief and its steps.
+ * Money that still arrives for one (a slip sent before) does not start it: the order is cancelled and the
+ * money goes back (lib/payments.ts). A template or style pack cannot be opened, bought or taken any more.
+ * What goes on: every order that is already paid, with its brief and its steps, and a template or pack
+ * for whoever opened or bought it before.
  */
 import { sql, type Q } from "../db/sql";
 import { byKey, CREATORS, ORDERS, REVIEWS, save } from "../db/tables";
@@ -56,10 +60,13 @@ export function withoutRemoved(o: Order, wrote: (who: "buyer" | "creator") => bo
 
 export const removedSource = () => new HttpError(403, "ชำระงานนี้ไม่ได้ เพราะทีม Edity นำบริการหรือประกาศของงานนี้ออกแล้ว ยกเลิกออเดอร์นี้ได้เลย", "removed");
 export const removedPost = () => new HttpError(403, "ทีม Edity นำประกาศงานนี้ออกแล้ว จ้างหรือรับคนเพิ่มจากประกาศนี้ไม่ได้", "removed");
+/** for the owner of a template or a style pack who wants to change it */
+export const removedWork = (what: string) => new HttpError(403, `ทีม Edity นำ${what}นี้ออกแล้ว แก้ไขหรือเผยแพร่ไม่ได้`, "removed");
 export const removedService = () => new HttpError(403, "ทีม Edity นำบริการนี้ออกแล้ว แก้ไขหรือเปิดขายไม่ได้", "removed");
 
 /* ---------------- an admin's decision ---------------- */
 
+const TABLES = { service: "services", job: "jobs", template: "templates", style_pack: "style_packs" } as const;
 const gone = () => new HttpError(404, "เจ้าของลบเนื้อหานี้ไปแล้ว");
 
 /** takes one thing down (`down`) or puts it back, inside a transaction. True when that changed anything */
@@ -67,8 +74,10 @@ export async function setRemoved(q: Q, what: { target: RemovableTarget; id: stri
   const at = down ? now() : undefined;
   switch (what.target) {
     case "service":
-    case "job": {
-      const t = q(what.target === "service" ? "services" : "jobs");
+    case "job":
+    case "template":
+    case "style_pack": {
+      const t = q(TABLES[what.target]);
       const [row] = await q`select removed_at from ${t} where id = ${what.id} for update`;
       if (!row) throw gone();
       if (!!row.removed_at === down) return false;

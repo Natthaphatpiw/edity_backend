@@ -16,7 +16,7 @@ import { blobPath, blobPathname, readBlob } from "./blob";
 import { ensureEmployer } from "./employers";
 import { bad, HttpError, id, notFound, now } from "./http";
 import { underDailyLimit } from "./limits";
-import { changeOrder, loadCtx, payable, startWork, systemMessage } from "./orders";
+import { changeOrder, loadCtx, payable, push, startWork, systemMessage } from "./orders";
 import { chatClosed, unblocked } from "./safety";
 import { madeFromRemoved, removedSource, sourceRemoved } from "./takedown";
 import { activeEmployerPlan, EMPLOYER_PLANS, grantPlanCredits, PLANS, UGC_PACKS, withPlan } from "./plans";
@@ -103,7 +103,7 @@ async function priceOf(u: User, kind: PaymentKind, itemId: string): Promise<Item
     }
     case "style_pack": {
       const pack = await byKey(sql, STYLE_PACKS, itemId);
-      if (!pack || pack.status !== "published") throw notFound("Style Pack");
+      if (!pack || pack.status !== "published" || pack.removedAt) throw notFound("Style Pack");
       if (pack.authorId === u.id) throw bad("นี่คือ Style Pack ของคุณเอง");
       const [own] = await sql`select 1 from style_pack_purchases where user_id = ${u.id} and pack_id = ${pack.id}`;
       if (own) throw bad("คุณมี Style Pack นี้แล้ว");
@@ -304,12 +304,24 @@ export async function settle(paymentId: string, s: Settlement): Promise<PaymentR
 type Undelivered = { why: string; thb?: number };
 const undelivered = (why: string, thb?: number): Undelivered => ({ why, thb });
 
-/** the order's money is in: work starts. False when the order is no longer waiting for it */
+/**
+ * The order's money is in: work starts. False when it does not, and the money has to go back: the order
+ * is no longer waiting for it, or while the slip was on its way the post or service behind it was taken
+ * down, or one side blocked the other. Such an order is cancelled here, because it could never be paid again.
+ */
 async function startPaidOrder(q: Q, p: PaymentRow, orderId: string): Promise<{ started: boolean; thb: number }> {
   const ctx = await loadCtx(q, orderId, true);
   if (!ctx) return { started: false, thb: 0 };
   const thb = payable(ctx.o);
   if (ctx.o.status !== "awaiting_payment") return { started: false, thb };
+  const why = (await madeFromRemoved(q, ctx.o)) ? "ทีม Edity นำบริการหรือประกาศของงานนี้ออกก่อนเงินเข้า" : (await chatClosed(q, ctx)) ? "ติดต่อกับอีกฝ่ายไม่ได้แล้วตอนเงินเข้า" : "";
+  if (why) {
+    await changeOrder(q, ctx, () => {
+      push(ctx.o, "cancelled", "system", why);
+      systemMessage(ctx.o, `งานนี้ไม่ได้เริ่ม เพราะ${why} ทีม Edity จะโอนเงินคืนผู้จ้างเต็มจำนวน`);
+    });
+    return { started: false, thb };
+  }
   await changeOrder(q, ctx, () => {
     // a rehearsal payment holds no money, so it never becomes a payout
     if (p.provider !== "simulated") ctx.o.paymentId = p.id;
@@ -371,7 +383,7 @@ async function handOver(q: Q, p: PaymentRow): Promise<Undelivered | null> {
     }
     case "style_pack": {
       const pack = await byKey(q, STYLE_PACKS, p.itemId, true);
-      if (!pack) return undelivered("Style Pack นี้ถูกลบไปแล้ว");
+      if (!pack || pack.removedAt) return undelivered(pack ? "ทีม Edity นำ Style Pack นี้ออกแล้ว" : "Style Pack นี้ถูกลบไปแล้ว");
       const commission = Math.round((p.amountThb * FEES.stylePackPct) / 100);
       const bought = await q`
         insert into style_pack_purchases (user_id, pack_id, price, commission) values (${userId}, ${pack.id}, ${p.amountThb}, ${commission})
@@ -401,13 +413,13 @@ async function handOver(q: Q, p: PaymentRow): Promise<Undelivered | null> {
         if (!r.started) back += r.thb;
       }
       if (!back) return null;
-      return undelivered("มีงานที่ถูกยกเลิกหรือชำระไปแล้วก่อนเงินเข้า ต้องโอนส่วนนั้นคืน", Math.min(back, p.amountThb));
+      return undelivered("มีงานที่เริ่มไม่ได้แล้วตอนเงินเข้า ต้องโอนส่วนนั้นคืน", Math.min(back, p.amountThb));
     }
     case "job_featured": {
       const days = addon("job_featured").days;
       const r = await q`
-        update jobs set featured_until = greatest(coalesce(featured_until, now()), now()) + make_interval(days => ${days}) where id = ${p.itemId} returning id`;
-      return r.length ? null : undelivered("ประกาศงานนี้ถูกลบไปแล้ว");
+        update jobs set featured_until = greatest(coalesce(featured_until, now()), now()) + make_interval(days => ${days}) where id = ${p.itemId} and removed_at is null returning id`;
+      return r.length ? null : undelivered("ประกาศงานนี้ถูกลบหรือถูกนำออกไปแล้ว");
     }
     case "profile_boost": {
       const days = addon("profile_boost").days;

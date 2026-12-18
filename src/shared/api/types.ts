@@ -73,6 +73,8 @@ export interface PlanInfo {
   reviewLinksPerMonth?: number;
   /** AI script + compliance checks per month (-1 = unlimited) */
   scriptsPerMonth?: number;
+  /** editor projects kept in the account (/v1/projects) */
+  maxProjects?: number;
 }
 
 /** GET /v1/hub/plan */
@@ -80,7 +82,8 @@ export interface PlanState {
   plan: PlanId;
   until?: string;
   plans: Record<PlanId, PlanInfo>;
-  storage: { usedBytes: number; limitBytes: number; videos: number; maxVideos?: number };
+  /** `usedBytes` is everything that counts: the video library, and `projectBytes` of files kept with projects */
+  storage: { usedBytes: number; limitBytes: number; videos: number; maxVideos?: number; projectBytes?: number; projects?: number; maxProjects?: number };
   /** when the next monthly credits arrive (paid plans) */
   nextCreditsAt?: string;
   /** this server lets an account switch plans without paying (test mode); otherwise use PromptPay checkout */
@@ -249,6 +252,8 @@ export interface Template {
   /** credit cost for Free users to unlock a paid template without Pro */
   creditPrice?: number;
   createdAt: string;
+  /** the Edity team took it down: its author, and whoever opened it with credits before, still get it */
+  removedAt?: string;
 }
 
 /** recommended: Edity's own templates first (newest first), then the rest by uses */
@@ -428,6 +433,13 @@ export interface HubProfile {
   contact: CreatorContact;
   /** fields still needed before publishing: "name" | "bio" | "categories" | "platforms" */
   missing: string[];
+}
+
+/** GET /v1/hub/handle?value=: may this link name be used? */
+export interface HandleCheck {
+  ok: boolean;
+  /** why not, in words to show beside the field */
+  message?: string;
 }
 
 /** GET /v1/hub/overview: what needs the creator's attention */
@@ -613,6 +625,8 @@ export interface PlannerOrder {
 export interface PlannerData {
   items: PlannerItem[];
   orders: PlannerOrder[];
+  /** more orders than these: go on with GET /v1/hub/planner/orders?cursor= (Paged<PlannerOrder>) */
+  ordersPage?: PageInfo;
 }
 
 /* ---------------- employers ---------------- */
@@ -770,6 +784,12 @@ export interface JobPost {
   status: "open" | "closed";
   proposalCount: number;
   createdAt: string;
+  /** pictures of the post, up to JOB_IMAGES_MAX, in the order the poster put them (POST /v1/uploads kind "image") */
+  images: string[];
+  /** who is hiring, for the head of the post */
+  employer?: Pick<EmployerPublic, "id" | "name" | "logo" | "kind" | "verified">;
+  /** the signed-in creator already sent an offer */
+  applied?: boolean;
   dealType: DealType;
   /** a clip showing the kind of work wanted */
   referenceUrl?: string;
@@ -796,11 +816,32 @@ export interface JobPost {
   removedAt?: string;
 }
 
+/** pictures one job post may carry */
+export const JOB_IMAGES_MAX = 4;
+
+/** POST /v1/ai-tools/job-from-text: an old post read into the fields of a job. What the text does not say is missing */
+export interface JobTextDraft {
+  title: string;
+  body: string;
+  category?: MarketCategory;
+  platforms: Platform[];
+  deliverables: string[];
+  budgetMin?: number;
+  budgetMax?: number;
+  creatorsWanted?: number;
+  followerMin?: number;
+  /** YYYY-MM-DD */
+  due?: string;
+  dealType?: DealType;
+  sendsProduct?: boolean;
+}
+
 export interface Proposal {
   id: string;
   jobId: string;
   creatorId: string;
-  creator?: Pick<CreatorProfile, "id" | "handle" | "name" | "level" | "verified" | "platforms" | "rating" | "reviewCount">;
+  creator?: Pick<CreatorProfile, "id" | "handle" | "name" | "avatar" | "tagline" | "level" | "verified" | "platforms" | "rating" | "reviewCount" | "completedOrders">;
+  /** may be empty: the creator's profile goes along with every offer */
   message: string;
   price: number;
   days: number;
@@ -1063,6 +1104,8 @@ export const REPORT_TARGETS = {
   job: "ประกาศงาน",
   service: "บริการ",
   review: "รีวิว",
+  template: "เทมเพลต",
+  style_pack: "Style Pack",
 } as const;
 export type ReportTarget = keyof typeof REPORT_TARGETS;
 
@@ -1093,7 +1136,23 @@ export const REMOVED_NOTES = {
   job: "ทีม Edity นำประกาศนี้ออกแล้ว มีแค่คุณที่ยังเห็น และจ้างจากประกาศนี้ไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
   service: "ทีม Edity นำบริการนี้ออกแล้ว มีแค่คุณที่ยังเห็น แก้ไขหรือเปิดขายไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
   review: "ทีม Edity นำรีวิวนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
+  template: "ทีม Edity นำเทมเพลตนี้ออกแล้ว มีแค่คุณที่ยังเห็น แก้ไขหรือเผยแพร่ไม่ได้",
+  style_pack: "ทีม Edity นำ Style Pack นี้ออกแล้ว มีแค่คุณที่ยังเห็น แก้ไขหรือเปิดขายไม่ได้ คนที่มีอยู่แล้วใช้ต่อได้",
 } as const;
+
+/** GET /v1/me/notices (Paged<Notice>): what the Edity team did to something this person posted, newest first. POST /v1/me/notices/:id/read takes one away */
+export interface Notice {
+  id: string;
+  at: string;
+  /** takedown: taken down. restore: put back after the owner had read that it was taken down */
+  kind: "takedown" | "restore";
+  target: RemovableTarget;
+  /** what it was called */
+  title: string;
+  reason?: ReportReason;
+  /** where its owner finds it in the web app */
+  path?: string;
+}
 
 /** Order.sourceRemoved, by what the order was made from: what both sides read instead of "pay" or "wait for the money" */
 export const SOURCE_REMOVED = {
@@ -1142,7 +1201,7 @@ export interface AdminReport {
   reason: ReportReason;
   note: string;
   /** what was reported, kept as it was at that moment */
-  content: { title: string; text: string };
+  content: { title: string; text: string; images?: string[] };
   /** where it is in the web app, when it has a page */
   path?: string;
   /** the order whose chat it came from */
@@ -1611,8 +1670,21 @@ export interface AdminMoney {
   /** opened in the last 14 days and never answered with a slip: the money may still have come in */
   unpaid: AdminPayment[];
   payouts: AdminPayout[];
-  disputes: { id: string; title: string; buyerName: string; creatorName: string; amountThb: number; note: string; at: string; paymentId?: string }[];
+  disputes: AdminDispute[];
+  /** where each list goes on: GET /v1/admin/money/list/<name>?cursor= */
+  pages: Record<AdminMoneyList, PageInfo>;
   totals: { reviewThb: number; payoutsThb: number; heldThb: number };
+}
+export type AdminMoneyList = "review" | "recent" | "unpaid" | "payouts" | "disputes";
+export interface AdminDispute {
+  id: string;
+  title: string;
+  buyerName: string;
+  creatorName: string;
+  amountThb: number;
+  note: string;
+  at: string;
+  paymentId?: string;
 }
 export interface AdminPayment extends PaymentOrder {
   user: { id: string; name: string; email: string } | null;
@@ -2000,6 +2072,8 @@ export interface StylePack {
   status: "draft" | "published";
   createdAt: string;
   owned?: boolean;
+  /** the Edity team took it down: its author and whoever has it already still get it */
+  removedAt?: string;
 }
 
 export const STYLE_PACK_PRICE = { min: 99, max: 299 };
@@ -2125,6 +2199,171 @@ export interface WaitingCounts {
   invites: number;
   /** new messages from the media kit */
   inquiries: number;
+  /** what the Edity team told them and they have not read: GET /v1/me/notices */
+  notices: number;
+}
+
+/* ---------------- projects kept in the account (/v1/projects) ---------------- */
+
+/**
+ * An editor project as the account keeps it. Its timeline is kept for every project; its own footage
+ * only when `keepFiles` is on. One device writes over another only when it had the latest version.
+ */
+export interface CloudProject {
+  /** the project's own id */
+  id: string;
+  name: string;
+  aspectRatio: AspectRatio;
+  /** seconds */
+  duration: number;
+  /** a small picture (data URL) for lists */
+  thumb?: string;
+  /** goes up by one with every save */
+  version: number;
+  /** the device that saved it last, e.g. "iPhone" */
+  device: string;
+  keepFiles: boolean;
+  /** the user's own files it uses, and how many of them are kept here */
+  files: number;
+  filesKept: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /v1/projects, newest change first */
+export interface CloudProjects extends Paged<CloudProject> {
+  /** how many the plan keeps */
+  max: number;
+}
+
+/** one file of the account, by the id its asset has in the project. The same file serves every project that uses it */
+export interface ProjectFile {
+  assetId: string;
+  name: string;
+  contentType: string;
+  bytes: number;
+  /** opens for 12 to 24 hours, reads by Range */
+  url: string;
+}
+
+/** GET /v1/projects/:id */
+export interface CloudProjectDetail {
+  project: CloudProject;
+  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it */
+  data: Project;
+  files: ProjectFile[];
+}
+
+/** PUT /v1/projects/:id */
+export interface SaveProjectRequest {
+  /** 0 for one that was never saved here, otherwise the version this device had */
+  baseVersion: number;
+  data: Project;
+  device: string;
+  thumb?: string;
+  keepFiles?: boolean;
+  /** made new for every save: sending the same save again changes nothing */
+  saveId: string;
+}
+
+/**
+ * The answer to a save. 409 with code "conflict" = another device saved a newer version (keep this one as a copy with an id
+ * of its own); 404 with code "deleted" = it was deleted on another device; 402 with code "plan" = no room for another project.
+ */
+export interface SavedProject {
+  project: CloudProject;
+  /** asset ids whose files are not kept here yet; empty when `keepFiles` is off */
+  missing: string[];
+}
+
+/** POST /v1/projects/files, after the upload (POST /v1/uploads kind "project") */
+export interface KeepFileRequest {
+  assetId: string;
+  /** the address the upload answered with */
+  url: string;
+  name?: string;
+}
+
+/* ---------------- channel statistics (/v1/hub/channel) ---------------- */
+
+/** the numbers of one day; what was not given is missing */
+export interface ChannelDay {
+  /** YYYY-MM-DD, Thai time */
+  day: string;
+  followers?: number;
+  /** likes of all clips together */
+  likes?: number;
+  videos?: number;
+  /** manual: typed in by the creator. tiktok: read from TikTok with their permission */
+  source: "manual" | "tiktok";
+}
+
+export interface ChannelClip {
+  id: string;
+  title: string;
+  url: string;
+  thumb?: string;
+  /** when it was posted */
+  postedAt?: string;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  /** likes, comments and shares of every 100 views; missing without views */
+  engagementPct?: number;
+  source: "manual" | "tiktok";
+}
+
+/** GET /v1/hub/channel: only its owner ever gets it. Nothing in it is used to rank or match creators */
+export interface ChannelStats {
+  /** none: nothing given yet. manual: the creator types the numbers. tiktok: connected */
+  source: "none" | "manual" | "tiktok";
+  /** this server has the keys to connect a TikTok account */
+  canConnect: boolean;
+  /** without the @ */
+  handle?: string;
+  url?: string;
+  /** the newest numbers, whichever day they are from */
+  latest?: ChannelDay;
+  /** one row for each day that has numbers, oldest first, a year at most */
+  days: ChannelDay[];
+  /** newest first, 50 at most */
+  clips: ChannelClip[];
+  /** of the clips above */
+  avgViews?: number;
+  engagementPct?: number;
+  /** when TikTok was last read */
+  syncedAt?: string;
+  /** TikTok no longer answers for this account: connect it again */
+  expired?: boolean;
+  /** what the creator profile says about TikTok, to start the form with */
+  profile?: { url?: string; followers?: number };
+}
+
+/** POST /v1/hub/channel/connect { client: "web" | "app" }: the TikTok page that asks for permission. It comes back to the web app with ?code= and ?state=, and whoever asked sends both to POST /v1/hub/channel/connected */
+export interface ChannelConnect {
+  url: string;
+}
+
+/** PUT /v1/hub/channel: today's numbers, typed in. A missing field keeps what today already has */
+export interface ChannelInput {
+  /** a profile link or a handle */
+  account?: string;
+  followers?: number;
+  likes?: number;
+  videos?: number;
+}
+
+/** PUT /v1/hub/channel/clips: adds a clip by its link, or changes the numbers of one that is there */
+export interface ChannelClipInput {
+  url: string;
+  title?: string;
+  /** YYYY-MM-DD */
+  postedAt?: string;
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
 }
 
 /** POST /v1/uploads {kind | orderId, name, contentType, size?}: one request that stores the file. Send it as it is, with the file as the body */
