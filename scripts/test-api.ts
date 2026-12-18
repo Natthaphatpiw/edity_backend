@@ -1,8 +1,8 @@
 /**
  * Runs the whole API in this process against a database on this machine and checks what it does:
  * payments, orders, deals, campaigns, packs, review rooms, media kit, finance, style packs,
- * templates, referrals, admin money, the daily sweep, the phone apps' calls, report and block, deleting
- * an account, and who may see what.
+ * templates, referrals, admin money, the daily sweep, the phone apps' calls, report and block, taking
+ * reported content down, deleting an account, and who may see what.
  *
  *   docker run -d --name edity-pg -e POSTGRES_PASSWORD=local -p 54329:5432 postgres:17
  *   createdb, then run supabase/schema.sql and `npm run db:seed` on it
@@ -20,8 +20,9 @@ if (!/^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1):/.test(db)) {
   console.error("DATABASE_URL must point at a database on localhost. Nothing was run.");
   process.exit(1);
 }
-const BLOB_PORT = 8797;
-const SLIP_PORT = 8796;
+// another copy of this script, or a sandbox, may already hold the usual two
+const BLOB_PORT = Number(process.env.TEST_BLOB_PORT || 8797);
+const SLIP_PORT = Number(process.env.TEST_SLIP_PORT || 8796);
 Object.assign(process.env, {
   // .env never overrides what is already set, so nothing here can reach a real service
   BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_local_test",
@@ -904,6 +905,223 @@ try {
     const goneBob = await bob.post("/v1/me/delete", { confirm: "DELETE" });
     const about = await sql`select content from reports where reported_user_id = ${bob.id}`;
     check("deleting an account ends its blocks and takes its name out of reports", goneBob.status === 200 && (await alice.get("/v1/safety/blocks")).body.total === 0 && about.length >= 4 && !JSON.stringify(about).includes("bob"), { goneBob: goneBob.body, about });
+    openPayments("closed");
+  }
+
+  section("taking reported content down, and putting it back");
+  {
+    openPayments("manual");
+    const seller = await person("seller", "creator");
+    const shop = await person("shop", "brand");
+    const reader = await person("reader", "brand");
+    const helper = await person("helper", "creator");
+    const sellerCr = await publishCreator(seller, `s${run}`);
+    const helperCr = await publishCreator(helper, `h${run}`);
+    // big enough to be among the matches
+    await sql`update creators set platforms = '[{"platform":"tiktok","followers":2000000,"avgViews":8000}]' where id = ${sellerCr}`;
+    const svcA = (await addService(seller)).service.id;
+    const svcB = (await addService(seller)).service.id;
+    const report = async (p: Person, b: Record<string, unknown>) => p.post("/v1/safety/reports", { reason: "scam", ...b });
+    const reports = async (status = "open") => (await admin.get(`/v1/admin/reports?status=${status}&limit=100`)).body.items as any[];
+    const onQueue = async (id: string) => (await reports()).find((r) => (r.path ?? "").endsWith(id));
+    const logged = async (action: string, reportId: string) => (await sql`select detail from admin_actions where action = ${action} and detail->>'report' = ${reportId}`).length;
+    const hire = async () => (await shop.post("/v1/market/orders", { serviceId: svcA })).body.order;
+    const orderOf = async (p: Person, id: string) => (await p.get(`/v1/market/orders/${id}`)).body.order;
+    const listed = async (p: Person, id: string) => (await p.get("/v1/market/orders")).body.items.find((x: any) => x.id === id);
+
+    /* ---- a service ---- */
+    const paid = await hire();
+    await sql`update orders set status = 'in_progress', contact_unlocked = true, due_at = now() + interval '7 days' where id = ${paid.id}`;
+    const waiting = await hire();
+    const dropped = await hire();
+    await reader.put(`/v1/employer/saved/${sellerCr}`, {});
+    await report(reader, { target: "service", id: svcA });
+    await report(shop, { target: "service", id: svcA, reason: "fake" });
+    const rs = await onQueue(svcA);
+    check("a reported service stands until an admin decides", rs?.state === "shown" && !("removedAt" in rs), rs);
+    const post = (p: Person, what: string, id = rs.id) => p.post(`/v1/admin/reports/${id}/${what}`);
+    check("only an admin takes things down, puts them back or reads a chat", [await post(reader, "takedown"), await post(seller, "restore"), await reader.get(`/v1/admin/reports/${rs.id}/chat`)].every((r) => r.status === 403) && (await call(null, "POST", `/v1/admin/reports/${rs.id}/takedown`)).status === 401);
+
+    /** where `p` finds the service: the lists, its page, the profile, the media kit, the numbers, and ordering it */
+    const finds = async (p: Person | null) => {
+      const get = async (path: string) => (await call(p?.token ?? null, "GET", path)).body;
+      return {
+        list: (await get("/v1/market/services")).items.some((x: any) => x.id === svcA),
+        page: !!(await get(`/v1/market/services/${svcA}`)).service,
+        more: (await get(`/v1/market/services/${svcB}`)).more.some((x: any) => x.id === svcA),
+        profile: (await get(`/v1/market/creators/${sellerCr}`)).services.some((x: any) => x.id === svcA),
+        card: (await get("/v1/market/creators")).items.find((x: any) => x.id === sellerCr).serviceCount === 2,
+        kit: (await get(`/v1/mediakit/s${run}`)).services.some((x: any) => x.id === svcA),
+        ...(p
+          ? {
+              saved: (await get("/v1/employer/saved")).items[0].serviceCount === 2,
+              match: (await p.post("/v1/employer/match", { brief: "อยากได้คลิปรีวิวเซรั่มหน้าใสลง TikTok", category: "beauty", platform: "tiktok", followerMin: 1_500_000 })).body.results.find((x: any) => x.creator.id === sellerCr).creator.serviceCount === 2,
+            }
+          : {}),
+      };
+    };
+    const every = (v: object, want: boolean) => Object.values(v).every((x) => x === want);
+    const before = [await finds(reader), await finds(null)];
+    check("before: everyone finds it", before.every((v) => every(v, true)), before);
+    const toPay = async () => (await shop.get("/v1/me/waiting")).body.employerOrders;
+    const toPayBefore = await toPay();
+    const down = await post(admin, "takedown");
+    check("an admin takes it down", down.status === 200 && down.body.report.state === "removed" && !!down.body.report.removedAt && down.body.report.status === "open", down.body);
+    const twice = await post(admin, "takedown");
+    check("twice changes nothing and is logged once", twice.body.report.removedAt === down.body.report.removedAt && (await logged("takedown", rs.id)) === 1, twice.body);
+    const after = [await finds(reader), await finds(null)];
+    check("now nobody finds it", after.every((v) => every(v, false)), after);
+    check("nor orders it, nor reports it again", (await reader.post("/v1/market/orders", { serviceId: svcA })).status === 404 && (await report(helper, { target: "service", id: svcA })).status === 404);
+    check("every report on it says so", (await reports()).filter((r) => (r.path ?? "").endsWith(svcA) && r.state === "removed").length === 2);
+    const own = [(await seller.get(`/v1/market/services/${svcA}`)).body.service, (await seller.get(`/v1/market/creators/${sellerCr}`)).body.services.find((x: any) => x.id === svcA), (await seller.get("/v1/hub/services")).body.items.find((x: any) => x.id === svcA)];
+    check("its owner still does, marked, with the status they chose", own.every((x) => !!x?.removedAt && x.status === "published"), own);
+    const edits = [await seller.put(`/v1/hub/services/${svcA}`, { title: "รีวิวสินค้าอีกครั้งหนึ่ง" }), await seller.put(`/v1/hub/services/${svcA}`, { publish: true })];
+    check("but cannot change it or put it on sale", edits.every((r) => r.status === 403 && r.body.code === "removed"), edits);
+    check("it counts as neither on sale nor a draft", JSON.stringify((await seller.get("/v1/hub/overview")).body.services) === JSON.stringify({ published: 1, draft: 0 }));
+
+    await seller.post(`/v1/market/orders/${paid.id}/actions`, { action: "accept_terms" });
+    const draft = await seller.post(`/v1/market/orders/${paid.id}/actions`, { action: "submit_draft", link: "https://example.com/draft" });
+    check("an order that is paid goes on to the end", draft.body.order?.status === "draft_submitted" && !("sourceRemoved" in draft.body.order) && (await shop.post(`/v1/market/orders/${paid.id}/actions`, { action: "approve_draft" })).body.order?.status === "draft_approved" && (await seller.post(`/v1/market/orders/${paid.id}/actions`, { action: "submit_post", link: "https://example.com/post" })).body.order?.status === "posted" && (await shop.post(`/v1/market/orders/${paid.id}/actions`, { action: "confirm_post" })).body.order?.status === "completed", draft.body);
+    const pays = [await shop.post("/v1/payments/checkout", { kind: "order", itemId: waiting.id }), await shop.post(`/v1/market/orders/${waiting.id}/actions`, { action: "pay" })];
+    check("one that is not paid yet cannot be", pays.every((r) => r.status === 403 && r.body.code === "removed"), pays);
+    const stopped = [await orderOf(shop, waiting.id), await listed(shop, waiting.id), await orderOf(seller, waiting.id), await listed(seller, waiting.id)];
+    check("and both sides see why", stopped.every((x) => x.sourceRemoved === true && x.status === "awaiting_payment"), stopped);
+    check("it waits for nobody", toPayBefore === 2 && (await toPay()) === 0 && (await shop.get("/v1/employer/overview")).body.ordersToDo === 0, { toPayBefore, now: await toPay() });
+    check("it can be cancelled", (await shop.post(`/v1/market/orders/${dropped.id}/actions`, { action: "cancel" })).body.order?.status === "cancelled");
+
+    const done = await admin.post(`/v1/admin/reports/${rs.id}/resolve`, { outcome: "action_taken", note: "นำออกแล้ว" });
+    check("the report is resolved on its own", done.body.report?.status === "resolved" && done.body.report.state === "removed", done.body);
+    const back = await post(admin, "restore");
+    check("a resolved report can still put it back", back.body.report?.state === "shown" && !("removedAt" in back.body.report) && back.body.report.status === "resolved" && (await logged("restore", rs.id)) === 1, back.body);
+    const again = [await finds(reader), await finds(null)];
+    check("and everyone finds it again", again.every((v) => every(v, true)), again);
+    check("the unpaid order can be paid again", !("sourceRemoved" in (await orderOf(shop, waiting.id))) && (await shop.post("/v1/payments/checkout", { kind: "order", itemId: waiting.id })).status === 200 && (await toPay()) === 1);
+
+    /* ---- a review ---- */
+    const stars = async () => {
+      const [p] = await sql`select rating, review_count from creators where id = ${sellerCr}`;
+      const [s] = await sql`select rating, review_count from services where id = ${svcA}`;
+      return [p.rating, p.review_count, s.rating, s.review_count].join(" ");
+    };
+    const second = await hire();
+    await sql`update orders set status = 'completed' where id = ${second.id}`;
+    const all = (n: number) => ({ response: n, service: n, skill: n, value: n });
+    await shop.post(`/v1/market/orders/${paid.id}/review`, { scores: all(5), text: "ดีมาก" });
+    await shop.post(`/v1/market/orders/${second.id}/review`, { scores: all(1), text: `รีวิวกลั่นแกล้ง ${run}` });
+    const bad1 = (await seller.get(`/v1/market/creators/${sellerCr}`)).body.reviews.find((r: any) => r.rating === 1);
+    check("two reviews count", (await stars()) === "3 2 3 2", await stars());
+    await report(seller, { target: "review", id: bad1.id, reason: "fake" });
+    const rr = (await reports()).find((r) => r.target === "review" && r.content.text.includes(run));
+    const hidden = await post(admin, "takedown", rr.id);
+    check("a review comes down, and its stars with it", hidden.body.report?.state === "removed" && (await stars()) === "5 1 5 1", { hidden: hidden.body, stars: await stars() });
+    const reviewsFor = async (p: Person | null, path: string) => (await call(p?.token ?? null, "GET", path)).body.reviews.filter((r: any) => r.id === bad1.id);
+    const paths = [`/v1/market/creators/${sellerCr}`, `/v1/market/services/${svcA}`];
+    const read = await Promise.all(paths.flatMap((x) => [reviewsFor(null, x), reviewsFor(reader, x), reviewsFor(seller, x)]));
+    check("nobody reads it, the creator neither", read.every((r) => !r.length) && !("review" in (await orderOf(seller, second.id))) && !("review" in (await listed(seller, second.id))), read);
+    const wrote = await Promise.all(paths.map((x) => reviewsFor(shop, x)));
+    check("whoever wrote it does, marked", wrote.every((r) => r.length === 1 && !!r[0].removedAt) && !!(await orderOf(shop, second.id)).review.removedAt && !!(await listed(shop, second.id)).review.removedAt, wrote);
+    check("and cannot write another", (await shop.post(`/v1/market/orders/${second.id}/review`, { scores: all(1), text: "อีกรอบ" })).status === 400);
+    const third = await hire();
+    await sql`update orders set status = 'completed' where id = ${third.id}`;
+    await shop.post(`/v1/market/orders/${third.id}/review`, { scores: all(3), text: "พอใช้" });
+    await post(admin, "restore", rr.id);
+    check("put back, it counts again beside newer ones", (await stars()) === "3 3 3 3" && (await reviewsFor(reader, paths[0])).length === 1 && !("removedAt" in (await orderOf(seller, second.id)).review), await stars());
+    const [seeded] = await sql`select r.id, r.creator_id, r.rating, c.rating as avg, c.review_count as n from reviews r join creators c on c.id = r.creator_id where c.demo and c.review_count > 5 and r.removed_at is null limit 1`;
+    if (seeded) {
+      await report(reader, { target: "review", id: seeded.id, reason: "fake" });
+      const ours = (await sql`select id from reports where target_id = ${seeded.id} and reporter_id = ${reader.id}`)[0].id;
+      const numbers = async () => (await sql`select rating, review_count as n from creators where id = ${seeded.creator_id}`)[0];
+      await post(admin, "takedown", ours);
+      const less = await numbers();
+      await post(admin, "restore", ours);
+      const same = await numbers();
+      check("a sample profile keeps the reviews it came with", less.n === seeded.n - 1 && same.n === seeded.n && Math.abs(same.rating - seeded.avg) < 0.11, { seeded, less, same });
+    }
+
+    /* ---- a message ---- */
+    const say = async (p: Person, text: string) => (await p.post(`/v1/market/orders/${third.id}/messages`, { text })).body.order.messages.find((m: any) => m.text === text);
+    for (let i = 0; i < 12; i++) await say(i % 2 ? seller : shop, `ก่อนหน้า ${i} ${run}`);
+    const rude = await say(shop, `ข้อความข่มขู่ ${run}`);
+    for (let i = 0; i < 3; i++) await say(seller, `หลังจากนั้น ${i} ${run}`);
+    await report(seller, { target: "message", id: rude.id, orderId: third.id, reason: "harassment" });
+    const rm = (await reports()).find((r) => r.target === "message" && r.content.text === rude.text);
+    const chat = (await admin.get(`/v1/admin/reports/${rm.id}/chat`)).body;
+    const at = chat.messages.findIndex((m: any) => m.id === rude.id);
+    const whole = (await sql`select jsonb_array_length(messages) as n from orders where id = ${third.id}`)[0].n;
+    check("the admin reads what was said around it", chat.messageId === rude.id && at === 10 && chat.messages.length === 14 && chat.later === 0 && chat.earlier === whole - 14 && chat.buyerName === "shop" && chat.creatorName === "seller" && chat.orderId === third.id, chat);
+    check("every look is logged", (await admin.get(`/v1/admin/reports/${rm.id}/chat`)).status === 200 && (await logged("report_chat", rm.id)) === 2);
+    check("there is no chat around a service", (await admin.get(`/v1/admin/reports/${rs.id}/chat`)).status === 400 && (await admin.get("/v1/admin/reports/nothing/chat")).status === 404);
+    await post(admin, "takedown", rm.id);
+    const inChat = async (p: Person) => [(await orderOf(p, third.id)).messages, (await listed(p, third.id)).messages].map((ms: any[]) => ms.find((m) => m.id === rude.id));
+    const [theirs, mine] = [await inChat(seller), await inChat(shop)];
+    check("a message comes down for the other side", theirs.every((m) => !m) && !JSON.stringify(await orderOf(seller, third.id)).includes(rude.text), theirs);
+    check("and stays, marked, with whoever wrote it", mine.every((m) => m?.text === rude.text && !!m.removedAt), mine);
+    check("the rest of the chat goes on", !!(await say(seller, `คุยต่อ ${run}`)) && (await orderOf(shop, third.id)).messages.length === whole + 1);
+    const seenByAdmin = [(await admin.get(`/v1/admin/reports/${rm.id}/chat`)).body, (await admin.get(`/v1/admin/money/orders/${third.id}`)).body.order];
+    check("the admin still sees it", seenByAdmin.every((x) => !!x.messages.find((m: any) => m.id === rude.id)?.removedAt));
+    check("nobody reports it twice", (await report(seller, { target: "message", id: rude.id, orderId: third.id })).status === 404);
+    await post(admin, "restore", rm.id);
+    check("and it comes back where it was", (await inChat(seller)).every((m) => m?.text === rude.text && !("removedAt" in m)) && (await orderOf(seller, third.id)).messages.findIndex((m: any) => m.id === rude.id) === whole - 4);
+
+    /* ---- a job post ---- */
+    const jobBody = { title: "หาคนรีวิวเครื่องปั่น", body: "รีวิวเครื่องปั่นน้ำผลไม้ ลง TikTok หนึ่งคลิป ส่งสินค้าให้", budgetMin: 1000, budgetMax: 2000, category: "beauty", platforms: ["tiktok"] };
+    const job = (await shop.post("/v1/market/jobs", jobBody)).body.job;
+    const offerOf = async (p: Person) => (await p.post(`/v1/market/jobs/${job.id}/proposals`, { message: "ทำรีวิวของใช้ในบ้านมาสามปี ส่งร่างแรกภายในสามวัน", price: 1500, days: 5 })).body.proposal;
+    const taken = await offerOf(seller);
+    const open = await offerOf(helper);
+    const hired = (await shop.post(`/v1/market/jobs/${job.id}/proposals/${taken.id}/accept`)).body.order;
+    await sql`update orders set status = 'in_progress' where id = ${hired.id}`;
+    await report(reader, { target: "job", id: job.id });
+    const rj = await onQueue(job.id);
+    const sees = async (p: Person | null) => {
+      const get = (path: string) => call(p?.token ?? null, "GET", path);
+      return [(await get("/v1/market/jobs")).body.items.some((x: any) => x.id === job.id), (await get(`/v1/market/jobs/${job.id}`)).status === 200];
+    };
+    const offers = async () => [(await shop.get("/v1/me/waiting")).body.employerOffers, (await shop.get("/v1/employer/overview")).body.proposalsNew, (await shop.get("/v1/employer/overview")).body.jobsOpen, (await helper.get("/v1/hub/overview")).body.proposalsWaiting, (await helper.get("/v1/market/jobs/mine")).body.offered.length].join(" ");
+    check("before: the post is on the board with its offers", (await sees(reader)).every(Boolean) && (await sees(null)).every(Boolean) && (await offers()) === "1 1 1 1 1", await offers());
+    await post(admin, "takedown", rj.id);
+    check("a post comes off the board", [...(await sees(reader)), ...(await sees(null)), ...(await sees(helper))].every((x) => !x));
+    check("with its offers and its numbers", (await offers()) === "0 0 0 0 0", await offers());
+    const kept = [(await shop.get(`/v1/market/jobs/${job.id}`)).body, { job: (await shop.get("/v1/market/jobs/mine")).body.posted.find((j: any) => j.id === job.id) }];
+    check("the poster still opens it, marked", kept.every((x) => !!x.job?.removedAt && x.job.status === "open") && kept[0].proposals.length === 2, kept);
+    const late = await shop.post(`/v1/market/jobs/${job.id}/proposals/${open.id}/accept`);
+    check("nobody is hired from it any more", late.status === 403 && late.body.code === "removed" && (await sql`select status from proposals where id = ${open.id}`)[0].status === "sent", late.body);
+    check("no offer arrives and no promotion is sold", (await reader.post(`/v1/market/jobs/${job.id}/proposals`, {})).status >= 400 && (await shop.post("/v1/payments/checkout", { kind: "job_featured", itemId: job.id })).status === 400);
+    const going = (await seller.get(`/v1/market/orders/${hired.id}`)).body;
+    check("who was hired and paid keeps the order and its brief", going.order.status === "in_progress" && !("sourceRemoved" in going.order) && going.brief?.body === jobBody.body, going.brief);
+    await post(admin, "restore", rj.id);
+    check("put back, the post and its offers are there", (await sees(reader)).every(Boolean) && (await offers()) === "1 1 1 1 1" && (await shop.post(`/v1/market/jobs/${job.id}/proposals/${open.id}/accept`)).status === 200, await offers());
+
+    /* ---- the post of a campaign ---- */
+    const camp = (await shop.post("/v1/employer/campaigns", { title: "แคมเปญเครื่องปั่น", budgetPerCreator: 1500, publish: true })).body.campaign;
+    await shop.post(`/v1/employer/campaigns/${camp.id}/invite`, { creatorIds: [sellerCr] });
+    const asked = (await seller.get("/v1/hub/invites")).body.items.find((x: any) => x.campaign.title === camp.title);
+    await helper.post(`/v1/market/jobs/${camp.jobId}/proposals`, { message: "ขอร่วมแคมเปญนี้ ถ่ายรีวิวเครื่องใช้ในครัวเป็นประจำอยู่แล้ว", price: 1500, days: 5 });
+    await report(reader, { target: "job", id: camp.jobId });
+    const rc = await onQueue(camp.jobId);
+    await post(admin, "takedown", rc.id);
+    const view = (await shop.get(`/v1/employer/campaigns/${camp.id}`)).body;
+    const member = view.members.find((m: any) => m.creatorId === helperCr);
+    check("the employer sees that the campaign's post is down", view.campaign.jobOpen === false && view.campaign.jobRemoved === true && !!member, view.campaign);
+    const stops = [await shop.post(`/v1/employer/campaigns/${camp.id}/members/${member.id}/hire`), await shop.post(`/v1/employer/campaigns/${camp.id}/invite`, { creatorIds: [helperCr] }), await shop.patch(`/v1/employer/campaigns/${camp.id}`, { publish: true })];
+    check("it hires, invites and opens nobody", stops.every((r) => r.status === 403 && r.body.code === "removed"), stops);
+    check("its invitations are gone", !(await seller.get("/v1/hub/invites")).body.items.some((x: any) => x.id === asked.id) && (await seller.post(`/v1/hub/invites/${asked.id}`, { accept: true })).status === 404 && (await seller.get("/v1/me/waiting")).body.invites === 0 && (await seller.get("/v1/hub/overview")).body.invitesNew === 0);
+    await shop.patch(`/v1/employer/campaigns/${camp.id}`, { brief: { sellingPoints: "ปั่นเร็ว" } });
+    check("editing the campaign does not bring the post back", !!(await sql`select removed_at from jobs where id = ${camp.jobId}`)[0].removed_at && (await call(null, "GET", `/v1/market/jobs/${camp.jobId}`)).status === 404);
+    await post(admin, "restore", rc.id);
+    check("restoring does", (await shop.get(`/v1/employer/campaigns/${camp.id}`)).body.campaign.jobOpen === true && (await seller.get("/v1/hub/invites")).body.items.some((x: any) => x.id === asked.id) && (await shop.post(`/v1/employer/campaigns/${camp.id}/members/${member.id}/hire`)).status === 200);
+
+    /* ---- what cannot be taken down ---- */
+    await report(reader, { target: "user", id: sellerCr, reason: "fake" });
+    const ru = (await reports()).find((r) => r.target === "user" && r.reporter?.id === reader.id);
+    check("a person is not content", !("state" in ru) && (await post(admin, "takedown", ru.id)).status === 400, ru);
+    await report(reader, { target: "service", id: svcB });
+    const rb = await onQueue(svcB);
+    await seller.del(`/v1/hub/services/${svcB}`);
+    check("what its owner deleted is gone", (await onQueue(svcB)).state === "gone" && (await post(admin, "takedown", rb.id)).status === 404 && (await post(admin, "restore", rb.id)).status === 404);
+    check("nor a report that does not exist", (await post(admin, "takedown", "nothing")).status === 404);
+    const acts = (await admin.get("/v1/admin/actions")).body.items.filter((a: any) => a.detail.report === rm.id);
+    check("the log says who did what", ["takedown", "restore", "report_chat"].every((x) => acts.some((a: any) => a.action === x && a.detail.target === "message" && a.detail.order === third.id)), acts);
     openPayments("closed");
   }
 

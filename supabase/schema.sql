@@ -1114,3 +1114,9 @@ create unique index if not exists reports_open_once on public.reports (reporter_
 create index if not exists reports_queue_idx on public.reports (status, created_at desc, id);
 create index if not exists reports_about_idx on public.reports (reported_user_id);
 alter table public.reports enable row level security;
+
+-- set = the Edity team took it down: only its owner still gets it. `status` stays the owner's own.
+-- A message keeps its own in orders.messages[].removedAt, and a removed review also has orders.review.removedAt
+alter table public.services add column if not exists removed_at timestamptz;
+alter table public.jobs     add column if not exists removed_at timestamptz;
+alter table public.reviews  add column if not exists removed_at timestamptz;

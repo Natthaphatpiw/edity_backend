@@ -693,6 +693,8 @@ export interface Service {
   createdAt: string;
   /** draft: only its owner sees it · paused: hidden for now · published: listed */
   status: "draft" | "published" | "paused";
+  /** the Edity team took it down, whatever `status` says: only its owner still gets it (REMOVED_NOTES) */
+  removedAt?: string;
 }
 
 export interface ServiceCard extends Service {
@@ -713,6 +715,8 @@ export interface Review {
   scores: { response: number; service: number; skill: number; value: number };
   text: string;
   at: string;
+  /** the Edity team took it down: only whoever wrote it still gets it, and it counts in no average */
+  removedAt?: string;
 }
 
 export interface JobPost {
@@ -754,6 +758,8 @@ export interface JobPost {
   campaignId?: string;
   /** the campaign runs on a prepaid pack: every creator gets this much, and an offer cannot change it (GET /jobs/:id) */
   fixedPrice?: number;
+  /** the Edity team took it down, whatever `status` says: only its owner still gets it, and nobody can be hired from it */
+  removedAt?: string;
 }
 
 export interface Proposal {
@@ -823,6 +829,8 @@ export interface OrderMessage {
   at: string;
   from: OrderParty;
   text: string;
+  /** the Edity team took it down: the other side does not get it any more, only whoever wrote it */
+  removedAt?: string;
 }
 
 export interface Order {
@@ -852,7 +860,8 @@ export interface Order {
   events: OrderEvent[];
   deliveries: OrderDelivery[];
   messages: OrderMessage[];
-  review?: { rating: number; text: string; at: string };
+  /** `removedAt`: the Edity team took it down, and only the buyer who wrote it still gets it */
+  review?: { rating: number; text: string; at: string; removedAt?: string };
   /** contact details unlock once the order is paid (like Fastwork) */
   contactUnlocked: boolean;
   /** the creator brought this client to Edity (FEES.byocPct instead of the normal fees) */
@@ -892,6 +901,8 @@ export interface Order {
   chatClosed?: boolean;
   /** the block is the viewer's own: DELETE /v1/safety/blocks/:id opens the chat again */
   blockId?: string;
+  /** not paid yet, and the service or job post it came from was taken down by the Edity team: it can only be cancelled */
+  sourceRemoved?: boolean;
   createdAt: string;
 }
 
@@ -1004,6 +1015,17 @@ export const REPORT_OUTCOMES = {
 } as const;
 export type ReportOutcome = keyof typeof REPORT_OUTCOMES;
 
+/** what the Edity team can take down: everything that can be reported, but a person */
+export type RemovableTarget = Exclude<ReportTarget, "user">;
+
+/** what the owner reads beside something the Edity team took down. Nobody else gets it any more */
+export const REMOVED_NOTES = {
+  message: "ทีม Edity นำข้อความนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
+  job: "ทีม Edity นำประกาศนี้ออกแล้ว มีแค่คุณที่ยังเห็น และจ้างจากประกาศนี้ไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
+  service: "ทีม Edity นำบริการนี้ออกแล้ว มีแค่คุณที่ยังเห็น แก้ไขหรือเปิดขายไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
+  review: "ทีม Edity นำรีวิวนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
+} as const;
+
 /** the longest note with a report, and with an admin's decision */
 export const REPORT_NOTE_MAX = 1000;
 
@@ -1060,6 +1082,23 @@ export interface AdminReport {
   resolveNote?: string;
   resolvedAt?: string;
   resolvedBy?: string;
+  /** the thing itself as it is now: not taken down, taken down by an admin, or deleted by its owner. Missing for a person */
+  state?: "shown" | "removed" | "gone";
+  removedAt?: string;
+}
+
+/** GET /v1/admin/reports/:id/chat: what was said around a reported message, oldest first. Every look is logged */
+export interface AdminReportChat {
+  orderId: string;
+  title: string;
+  buyerName: string;
+  creatorName: string;
+  /** the reported one */
+  messageId: string;
+  messages: OrderMessage[];
+  /** how many more there are before and after these */
+  earlier: number;
+  later: number;
 }
 
 export interface AdminReports extends Paged<AdminReport> {
@@ -1267,7 +1306,7 @@ export interface AdminAction {
   at: string;
   admin: { id: string; name: string } | null;
   target: { id: string; name: string; email: string } | null;
-  /** "credits" | "status" | "plan" | "payment" | "payout" | "dispute" | "royalty" | "order" (an admin opened an order to settle it) | "report" */
+  /** "credits" | "status" | "plan" | "payment" | "payout" | "dispute" | "royalty" | "order" (an admin opened an order to settle it) | "report" | "takedown" | "restore" | "report_chat" (an admin read the chat around a reported message) */
   action: string;
   detail: Record<string, unknown>;
 }
@@ -1759,6 +1798,8 @@ export interface Campaign {
   jobId?: string;
   /** that post takes applications right now (GET /v1/employer/campaigns/:id only) */
   jobOpen?: boolean;
+  /** the Edity team took that post down: nobody new can be invited or hired (GET /v1/employer/campaigns/:id only) */
+  jobRemoved?: boolean;
   /** hires are paid from this prepaid pack */
   packOrderId?: string;
   memberCount?: number;

@@ -10,6 +10,7 @@ import { bad, HttpError, notFound, now, str } from "./http";
 import { isSample, newOrder } from "./orders";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "./plans";
 import { areBlocked, unblocked } from "./safety";
+import { listed } from "./takedown";
 import { CAMPAIGN_GOALS, type Campaign, type CampaignMember, type CampaignMemberStatus, type JobPost, type Order, type OrderStatus, type UgcPackId, type User } from "../shared/api/types";
 
 /** a job post with "is it promoted right now" worked out */
@@ -57,7 +58,7 @@ const FROM_ORDER: Partial<Record<OrderStatus, CampaignMemberStatus>> = {
 export async function membersOf(q: Q, campaignId: string, viewer: User): Promise<CampaignMember[]> {
   const rows = await q`
     select cm.*, to_jsonb(cr.*) as creator_row,
-      (select count(*)::int from services s where s.creator_id = cr.id and s.status = 'published') as service_count,
+      (select count(*)::int from services s where s.creator_id = cr.id and ${listed()}) as service_count,
       o.id as o_id, o.status as o_status, o.price as o_price, o.tracking_no, o.carrier, o.spark_code, o.review_token, o.product_received_at, o.due_at,
       (select d->>'link' from jsonb_array_elements(o.deliveries) d where d->>'kind' = 'post' order by d->>'at' desc limit 1) as post_url
     from campaign_members cm

@@ -28,6 +28,7 @@ import { underDailyLimit } from "../lib/limits";
 import { adDays, orderView } from "../lib/orders";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "../lib/plans";
 import { payable, unblocked } from "../lib/safety";
+import { hiring, listed, madeFromRemoved, removedPost } from "../lib/takedown";
 import {
   CAMPAIGN_GOALS,
   DEAL_TYPES,
@@ -191,9 +192,9 @@ export const employer = new Hono<Env>()
       const u = requireUser(c);
       const [r] = await sql`
         select
-          (select count(*)::int from jobs where owner_id = ${u.id} and status = 'open') as jobs_open,
+          (select count(*)::int from jobs j where owner_id = ${u.id} and ${hiring()}) as jobs_open,
           (select count(*)::int from proposals p join jobs j on j.id = p.job_id left join creators c on c.id = p.creator_id
-           where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent' and ${unblocked(u, sql`c.user_id`)}) as proposals_new,
+           where j.owner_id = ${u.id} and ${hiring()} and p.status = 'sent' and ${unblocked(u, sql`c.user_id`)}) as proposals_new,
           (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted')) as orders_active,
           (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'draft_submitted', 'posted') and ${payable(u)}) as orders_todo,
           (select count(*)::int from saved_creators sc join creators c on c.id = sc.creator_id where sc.user_id = ${u.id} and ${unblocked(u, sql`c.user_id`)}) as saved`;
@@ -214,7 +215,7 @@ export const employer = new Hono<Env>()
     try {
       const u = requireUser(c);
       const rows = await sql`
-        select c.*, (select count(*)::int from services s where s.creator_id = c.id and s.status = 'published') as service_count
+        select c.*, (select count(*)::int from services s where s.creator_id = c.id and ${listed()}) as service_count
         from saved_creators sc join creators c on c.id = sc.creator_id
         where sc.user_id = ${u.id} and c.status = 'published' and ${unblocked(u, sql`c.user_id`)}
         order by sc.created_at desc`;
@@ -403,7 +404,7 @@ export const employer = new Hono<Env>()
       if (!camp || camp.employerUserId !== u.id) throw notFound("แคมเปญ");
       const [members, pack, job] = await Promise.all([membersOf(sql, camp.id, u), byKey(sql, UGC_PACK_ORDERS, camp.packOrderId), byKey(sql, JOBS, camp.jobId)]);
       const hired = members.filter((m) => m.order).length;
-      return c.json({ campaign: { ...camp, jobOpen: job?.status === "open", memberCount: members.filter((m) => m.status !== "declined").length, hiredCount: hired }, members, ...(pack ? { pack: plainPack(pack) } : {}) });
+      return c.json({ campaign: { ...camp, jobOpen: job?.status === "open" && !job.removedAt, ...(job?.removedAt ? { jobRemoved: true } : {}), memberCount: members.filter((m) => m.status !== "declined").length, hiredCount: hired }, members, ...(pack ? { pack: plainPack(pack) } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -426,8 +427,9 @@ export const employer = new Hono<Env>()
         if (camp.jobId) {
           const job = await byKey(q, JOBS, camp.jobId, true);
           if (job) {
+            if (job.removedAt && open) throw removedPost();
             const next = jobOfCampaign(camp, emp?.name ?? u.name);
-            await save(q, JOBS, { ...next, createdAt: job.createdAt, proposalCount: job.proposalCount, featuredUntil: job.featuredUntil, status: open === undefined ? job.status : open ? "open" : "closed" });
+            await save(q, JOBS, { ...next, createdAt: job.createdAt, proposalCount: job.proposalCount, featuredUntil: job.featuredUntil, removedAt: job.removedAt, status: open === undefined ? job.status : open ? "open" : "closed" });
           }
         } else if (open) camp.jobId = (await insert(q, JOBS, jobOfCampaign(camp, emp?.name ?? u.name))).id;
         return { campaign: await save(q, CAMPAIGNS, camp), askedAgain: await askAgain(q, cur, camp) };
@@ -450,6 +452,7 @@ export const employer = new Hono<Env>()
         const camp = await byKey(q, CAMPAIGNS, c.req.param("id"), true);
         if (!camp || camp.employerUserId !== u.id) throw notFound("แคมเปญ");
         if (camp.status === "completed") throw bad("แคมเปญนี้ปิดแล้ว");
+        if (await madeFromRemoved(q, camp)) throw removedPost();
         const plan = planOfEmployer(await employerOf(q, u.id));
         const max = Math.max(plan.maxCreatorsPerCampaign, camp.packOrderId ? camp.creatorsWanted * 2 : 0);
         const fresh = await q`

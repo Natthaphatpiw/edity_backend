@@ -81,7 +81,7 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | POST | `/blocks` | `{ id }`: a creator profile's id (`Order.creatorId`, `CreatorCard.id`) or an account's id (`Order.buyerId`, `JobPost.ownerId`) → `{ block }`. 400 for a sample profile, which has no account |
 | DELETE | `/blocks/:id` | The block's own id → `{ ok }` |
 
-What a block does is in `docs/ARCHITECTURE.md`, "Report and block". Needs `supabase/migrations/2026-12-18-report-block.sql`.
+What a block does is in `docs/ARCHITECTURE.md`, "Report and block". Needs `supabase/migrations/2026-12-18-report-block.sql`. Something an admin took down cannot be reported again (404).
 
 ## Templates: `/v1/templates`
 
@@ -295,7 +295,12 @@ Every route needs an account with `users.is_admin` (403 otherwise). Days are Ban
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/?status=open\|resolved&limit=&offset=` | `AdminReports`: open ones oldest first, resolved ones newest first; `open` is the number waiting whatever the filter |
-| POST | `/:id/resolve` | `{ outcome: "action_taken" \| "no_action", note? }`. Records the decision here and in `admin_actions`; it changes nothing about the account or the content |
+| POST | `/:id/resolve` | `{ outcome: "action_taken" \| "no_action", note? }`. Records the decision here and in `admin_actions`; by itself it changes nothing about the account or the content |
+| POST | `/:id/takedown` | → `{ report }`. Takes the reported message, job, service or review down for everyone but its owner. Works on open and resolved reports; every report on the same thing then shows `state: "removed"`. 400 when the report is about a person, 404 when the owner deleted the thing |
+| POST | `/:id/restore` | → `{ report }`. Puts it back as its owner left it. Doing either twice changes nothing |
+| GET | `/:id/chat` | `AdminReportChat`: up to 10 messages before and 10 after a reported message, nothing hidden. 400 for any other report. Read-only |
+
+The last three write `takedown`, `restore` and `report_chat` rows in `admin_actions`. `AdminReport.state` is the thing as it is now (`shown`, `removed`, `gone`), not as it was reported. What a takedown hides and stops is in `docs/ARCHITECTURE.md`, "Taking content down".
 
 **Money: `/v1/admin/money`.** Edity moves no money by itself: transfers are made in the bank app and recorded here, and each change writes an `admin_actions` row.
 

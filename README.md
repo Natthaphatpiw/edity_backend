@@ -113,6 +113,8 @@ The function runs in `sin1` (Singapore, next to a Supabase project there) with a
 
 **Report and block.** Run `supabase/migrations/2026-12-18-report-block.sql` **before** deploying this version: every signed-in marketplace list reads `blocks`, so without the table those lists answer 500.
 
+**Taking reported content down.** Then run `supabase/migrations/2026-12-18-report-takedown.sql`, also **before** deploying: every list of services, jobs and reviews reads `removed_at`, signed in or not. `supabase/checks/verify-report-takedown.sql` should answer `ok = true` three times.
+
 **Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 
 ## Docker

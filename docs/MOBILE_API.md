@@ -78,6 +78,7 @@ The API does not check `Origin`, cookies or CSRF. CORS only limits browsers, so 
 | 403 | `verify` | Email not verified yet | Open the code screen |
 | 403 | `password`, `signin`, `forbidden`, `expired` | Review room is locked | See 4.15 |
 | 403 | `blocked` | One of the two blocked the other: no message, and no payment for an order that has not started | Show the text, load the order again (4.21) |
+| 403 | `removed` | The Edity team took the service or job post down: no edit, no hire, no payment for an order that has not started | Show the text, load the thing again (4.21) |
 | 404 | | Not found **or not yours** | |
 | 413 | `storage`, `plan` | Storage full, or file over the plan's limit | Offer Pro or delete clips |
 | 413 | none, body may be HTML | Body over about 4.5 MB, refused by Vercel before the API sees it | Upload through Blob instead |
@@ -273,7 +274,7 @@ Paths on the left are the web routes. "Device" means work with no server call (s
 
 **Badges.** Remote delivery is optional (7.1). The app still refreshes badge counts independently. `GET /v1/me/waiting` (4.20) answers all counts at once; ask when a screen opens, at most once a minute. (The web still reads the two overviews: `HubOverview.ordersToDo`, and `EmployerOverview.ordersToDo + proposalsNew`.)
 
-**Reports.** There is no endpoint to report a user, a job or a template. A problem with an order is raised with the `dispute` action. See gap 4.
+**Reports.** People, messages, jobs, services and reviews: 4.21. There is no endpoint to report a template (gap 4). A problem with an order is raised with the `dispute` action.
 
 Header names, for the same words in the tab bar: `หน้าแรก` home, `ตัดคลิป` studio, `สร้างภาพ` images, `เทมเพลต` templates, `งาน` jobs, `จ้างครีเอเตอร์` hire, `งานของฉัน` hub, `พื้นที่นายจ้าง` employer, `ตัดต่อเองใน Editor` editor.
 
@@ -717,7 +718,7 @@ Share address: `https://www.edityaicreate.com/m/<handle>`.
 | (auth) `GET /packs` | → `{packs: UgcPackDef[], orders: UgcPackOrder[]}`. Buy with checkout kind `ugc_pack` |
 | (auth) `GET /campaigns` | → `{items: (Campaign & {memberCount, hiredCount})[]}`, ≤100 |
 | (auth) `POST /campaigns` | below → `{campaign}` |
-| (auth) `GET /campaigns/:id` | → `{campaign: Campaign & {jobOpen, memberCount, hiredCount}, members: CampaignMember[], pack?: UgcPackOrder}` |
+| (auth) `GET /campaigns/:id` | → `{campaign: Campaign & {jobOpen, jobRemoved?, memberCount, hiredCount}, members: CampaignMember[], pack?: UgcPackOrder}` |
 | (auth) `PATCH /campaigns/:id` | Same fields, `publish`, `status: "active"\|"completed"` → `{campaign, askedAgain: number}` (how many creators must accept the changed terms again). On a campaign made from a pack the goal, budget, ad days, handoff and head count cannot be changed |
 | (auth) `POST /campaigns/:id/invite` | `{creatorIds ≤50, note? ≤300}` → `{ok: true, invited: number}`. 402 `plan` over the plan's creators per campaign |
 | (auth) `POST /campaigns/:id/members/:mid/hire` | → `OrderView` |
@@ -906,6 +907,17 @@ The words for `target` and `reason` are in the catalog: `REPORT_TARGETS`, `REPOR
 **After a block** the other person's profile, services, jobs, offers and invites answer 404 or are left out of lists, for both sides. An `Order` between the two gets `chatClosed: true` and an empty `messages`; leave it out of the list of chats, keep it in the list of orders. An app whose chat tab is also its list of work shows the ones that are paid and still running under a heading of their own, because the badge of `/v1/me/waiting` counts them; one that was not paid yet (`awaiting_payment`) can only be cancelled and is not counted. Work that is paid for goes on: every step still works. The blocker's own answer also carries `blockId`, so the order page can offer to unblock; the other side sees only that the chat is closed. Do not tell them they were blocked.
 
 **Samples** (`demo: true` with no account) can be reported but not blocked: hide the block choice for `creator.demo`.
+
+**When an admin takes something down** nobody gets it any more but its owner, who gets it with `removedAt`. Show it dimmed with the line for its kind from `REMOVED_NOTES` (type listing, and the generated labels):
+
+| What | Who still gets it | Where |
+|---|---|---|
+| `Service` | the creator | `/hub/services`, `/market/services/:id`, `/market/creators/:id`. No edit, publish or link to the sales page; delete still works |
+| `JobPost` | whoever posted it | `/market/jobs/mine`, `/market/jobs/:id`. No accept, no promotion. `Campaign.jobRemoved` says the same on the campaign |
+| `OrderMessage` | whoever wrote it | `Order.messages`, in the order and in the list |
+| `Review`, `Order.review` | the buyer who wrote it | `/market/services/:id`, `/market/creators/:id`, the order. Leave it out of any average worked out from the list |
+
+For everyone else it is missing or answers 404. An order that is not paid yet and came from such a service or post has `sourceRemoved: true`: show it like an order stopped by a block, with cancel as the only button. Paid orders never have it. Everything comes back when the admin restores it.
 
 ---
 
@@ -1271,7 +1283,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | # | Gap | Needed for | Size | Files | Schema change |
 |---|---|---|---|---|---|
 | 3 | **Buying digital goods.** Checkout is PromptPay + slip. Credits, Pro, Employer Pro, paid templates, style packs, boosts count as digital goods in the store rules and normally have to go through Apple's and Google's own billing. Paying a creator for work on an order is a service by a person and may stay outside | Selling anything in the app | large (medium to leave it out of version 1) | `src/lib/payments.ts`, `src/routes/payments.ts`, `src/lib/plans.ts`, new `src/lib/store-billing.ts` | **Yes, one line**: the check on `payment_orders.provider` allows only `promptpay_slip`, `manual`, `simulated`. `slip_ref` (unique) can hold the store's transaction id. Avoidable only by booking store sales as `manual`, which spoils the revenue report |
-| 4 | Report and block exist for people, messages, jobs, services and reviews (4.21). **Not for templates and style packs**, and an admin cannot take content down from the console | App Store rule 1.2 and Google Play's user content policy | small | `src/routes/safety.ts`, `templates.ts`, `style-packs.ts`, `admin-reports.ts` | `2026-12-18-report-block.sql`; two more values in the check on `reports.target` |
+| 4 | Report, block and takedown exist for people, messages, jobs, services and reviews (4.21). **Not for templates and style packs** | App Store rule 1.2 and Google Play's user content policy | small | `src/routes/safety.ts`, `templates.ts`, `style-packs.ts`, `admin-reports.ts` | `2026-12-18-report-block.sql`, then `2026-12-18-report-takedown.sql`; two more values in the check on `reports.target` |
 | 6 | Push implemented, real delivery pending (7.1) | Confirm receipt on QA devices | external | `src/lib/push*.ts` and native settings | `2026-12-16-mobile-push.sql` |
 | 10 | **Lists have no paging**, templates come with the full spec (up to 500) | Speed on mobile data | medium | `src/routes/templates.ts`, `market.ts`, `hub.ts`: `?limit=&cursor=`, and `?view=card` without `spec` | **No** |
 | 13 | **Projects and footage do not sync** between devices (6.5) | Start on the phone, finish on the web | large | New routes and storage; not proposed for version 1 | Yes |
@@ -2160,6 +2172,8 @@ export interface Service {
   createdAt: string;
   /** draft: only its owner sees it · paused: hidden for now · published: listed */
   status: "draft" | "published" | "paused";
+  /** the Edity team took it down, whatever `status` says: only its owner still gets it (REMOVED_NOTES) */
+  removedAt?: string;
 }
 
 export interface ServiceCard extends Service {
@@ -2180,6 +2194,8 @@ export interface Review {
   scores: { response: number; service: number; skill: number; value: number };
   text: string;
   at: string;
+  /** the Edity team took it down: only whoever wrote it still gets it, and it counts in no average */
+  removedAt?: string;
 }
 
 export interface JobPost {
@@ -2221,6 +2237,8 @@ export interface JobPost {
   campaignId?: string;
   /** the campaign runs on a prepaid pack: every creator gets this much, and an offer cannot change it (GET /jobs/:id) */
   fixedPrice?: number;
+  /** the Edity team took it down, whatever `status` says: only its owner still gets it, and nobody can be hired from it */
+  removedAt?: string;
 }
 
 export interface Proposal {
@@ -2290,6 +2308,8 @@ export interface OrderMessage {
   at: string;
   from: OrderParty;
   text: string;
+  /** the Edity team took it down: the other side does not get it any more, only whoever wrote it */
+  removedAt?: string;
 }
 
 export interface Order {
@@ -2319,7 +2339,8 @@ export interface Order {
   events: OrderEvent[];
   deliveries: OrderDelivery[];
   messages: OrderMessage[];
-  review?: { rating: number; text: string; at: string };
+  /** `removedAt`: the Edity team took it down, and only the buyer who wrote it still gets it */
+  review?: { rating: number; text: string; at: string; removedAt?: string };
   /** contact details unlock once the order is paid (like Fastwork) */
   contactUnlocked: boolean;
   /** the creator brought this client to Edity (FEES.byocPct instead of the normal fees) */
@@ -2359,6 +2380,8 @@ export interface Order {
   chatClosed?: boolean;
   /** the block is the viewer's own: DELETE /v1/safety/blocks/:id opens the chat again */
   blockId?: string;
+  /** not paid yet, and the service or job post it came from was taken down by the Edity team: it can only be cancelled */
+  sourceRemoved?: boolean;
   createdAt: string;
 }
 
@@ -2669,6 +2692,8 @@ export interface Campaign {
   jobId?: string;
   /** that post takes applications right now (GET /v1/employer/campaigns/:id only) */
   jobOpen?: boolean;
+  /** the Edity team took that post down: nobody new can be invited or hired (GET /v1/employer/campaigns/:id only) */
+  jobRemoved?: boolean;
   /** hires are paid from this prepaid pack */
   packOrderId?: string;
   memberCount?: number;
@@ -2944,6 +2969,17 @@ export const REPORT_OUTCOMES = {
   no_action: "ไม่พบว่าผิดกฎ",
 } as const;
 export type ReportOutcome = keyof typeof REPORT_OUTCOMES;
+
+/** what the Edity team can take down: everything that can be reported, but a person */
+export type RemovableTarget = Exclude<ReportTarget, "user">;
+
+/** what the owner reads beside something the Edity team took down. Nobody else gets it any more */
+export const REMOVED_NOTES = {
+  message: "ทีม Edity นำข้อความนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
+  job: "ทีม Edity นำประกาศนี้ออกแล้ว มีแค่คุณที่ยังเห็น และจ้างจากประกาศนี้ไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
+  service: "ทีม Edity นำบริการนี้ออกแล้ว มีแค่คุณที่ยังเห็น แก้ไขหรือเปิดขายไม่ได้ งานที่จ่ายเงินแล้วทำต่อได้ตามเดิม",
+  review: "ทีม Edity นำรีวิวนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
+} as const;
 
 /** the longest note with a report, and with an admin's decision */
 export const REPORT_NOTE_MAX = 1000;

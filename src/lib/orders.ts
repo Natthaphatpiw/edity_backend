@@ -25,6 +25,7 @@ import { bad, forbidden, HttpError, id, int, notFound, now, str } from "./http";
 import { activeEmployerPlan, withPlan } from "./plans";
 import { paymentConfig } from "./promptpay";
 import { areBlocked, blockBetween } from "./safety";
+import { madeFromRemoved, removedPost, withoutRemoved } from "./takedown";
 import { AD_RIGHTS_DAYS, FEES, orderNet, orderTotal, type CreatorContact, type CreatorProfile, type Order, type OrderAction, type OrderParty, type OrderStatus, type User } from "../shared/api/types";
 
 const HOUR = 3_600_000;
@@ -224,8 +225,9 @@ export async function orderView(ctx: Ctx, u: User) {
   const folder = blobPath("orders", o.id);
   const deliveries = o.deliveries.map((d) => ({ ...d, link: viewableUrl(d.link, folder) }));
   const projectOpen = !!o.editableProject && (canActAs(ctx, u, "creator") || isApproved(o));
+  const stopped = o.status === "awaiting_payment" && (await madeFromRemoved(sql, o));
   return {
-    order: { ...orderBrief(o), ...(block.closed ? { messages: [], chatClosed: true, ...(block.mine ? { blockId: block.mine } : {}) } : {}), deliveries, ...(projectOpen ? { editableProject: signedProject(o.editableProject!, folder) } : {}) },
+    order: { ...orderBrief(o), ...withoutRemoved(o, (who) => !party || canActAs(ctx, u, who)), ...(stopped ? { sourceRemoved: true } : {}), ...(block.closed ? { messages: [], chatClosed: true, ...(block.mine ? { blockId: block.mine } : {}) } : {}), deliveries, ...(projectOpen ? { editableProject: signedProject(o.editableProject!, folder) } : {}) },
     party,
     actingAsDemoCreator: isSample(c) && o.buyerId === u.id,
     /** "pay" is a button (a rehearsal); otherwise checkout takes real money */
@@ -292,6 +294,7 @@ function termsOf(a: NewOrder, sparkDays: number): string {
 export async function newOrder(q: Q, a: NewOrder): Promise<Order> {
   // every way to hire someone ends here: a service, an offer, a campaign, a deal link
   if (await areBlocked(q, a.buyer.id, a.creator.userId)) throw notFound("ครีเอเตอร์");
+  if (await madeFromRemoved(q, a)) throw a.serviceId ? notFound("บริการ") : removedPost();
   // creator: 2% for a client they brought, 5% on Pro, else 10%. Buyer: 0% for BYOC or a pack, 2.5% on a paid plan, else 5%
   const owner = a.creator.userId ? withPlan(await byKey(q, USERS, a.creator.userId)) : undefined;
   const creatorPct = a.isByoc ? FEES.byocPct : owner?.plan === "pro" ? FEES.creatorProPct : FEES.creatorPct;

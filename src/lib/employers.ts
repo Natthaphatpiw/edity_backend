@@ -53,7 +53,7 @@ const rowOf = (e: EmployerRow) => ({
 
 async function counts(q: Q, userId: string) {
   const [r] = await q`
-    select (select count(*)::int from jobs where owner_id = ${userId}) as jobs,
+    select (select count(*)::int from jobs where owner_id = ${userId} and removed_at is null) as jobs,
            (select count(*)::int from orders where buyer_id = ${userId} and status not in ('awaiting_payment', 'cancelled', 'refunded')) as hires`;
   return { jobsPosted: Number(r?.jobs ?? 0), hires: Number(r?.hires ?? 0) };
 }

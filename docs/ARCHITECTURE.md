@@ -151,6 +151,16 @@ Anyone signed in can report a person, a chat message, a job, a service or a revi
 - **Goes on:** an order that is already paid. Its money is held, so both sides still see the order and press its steps, with the notes that belong to them; a dispute is open to both.
 - **Undone:** only by the person who blocked. Nothing was deleted, so the chat, offers and invites come back.
 
+## Taking content down
+
+An admin can take down a reported job, service, message or review from `/admin/reports`, and put it back (`src/lib/takedown.ts`, `src/routes/admin-reports.ts`). Nothing is deleted. `services`, `jobs` and `reviews` have `removed_at`; a message has `removedAt` inside `orders.messages`, and a removed review has it in `orders.review` too. The owner's own status is not touched, so a restore brings the thing back the way they left it.
+
+- **Hidden from everyone else:** lists, pages, counts, the media kit, saved creators and AI match leave it out, and its page reads as "not found". The other side of a chat stops getting the message; the creator stops getting the review, and its stars leave the averages. Any new query over `services`, `jobs` or `reviews` has to use `listed`, `hiring` or `reviewStands`, not `status` alone.
+- **Its owner** still gets it with `removedAt` and can delete it, but not edit, publish or promote it.
+- **Stopped:** new orders, offers and hires from it. An order made from it that is not paid yet cannot be paid and carries `sourceRemoved`; it is not cancelled, because a restore has to bring it back. When it is a campaign's public post, the campaign stops inviting and hiring too, also when a prepaid pack pays for it.
+- **Goes on:** every order that is already paid, with its brief and its steps. Money that arrives for an order whose source came down meanwhile starts the work, as it does after a block.
+- **Logged:** `takedown`, `restore` and `report_chat` (an admin read the chat around a reported message) in `admin_actions`.
+
 ## Money
 
 `src/lib/payments.ts` owns it; the screens are the checkout window and `/admin/money`.
@@ -168,6 +178,7 @@ What has to be done outside the code before taking money (terms, tax, the receiv
 - [ ] Notifications (email, LINE) for offers, drafts, payments and due dates.
 - [ ] Proof that a creator owns the channels on the profile; follower counts are self-reported.
 - [ ] A retention rule for stored videos after a plan ends.
-- [ ] Report and block for published templates and style packs, and a way for an admin to take reported content down.
+- [ ] Report, block and takedown for published templates and style packs.
+- [ ] Telling the owner by email or push when something of theirs is taken down; today they see it when they open it.
 - [ ] Agency seats: one account is one login.
 - [ ] Shrink the CORS allow-list to production origins.

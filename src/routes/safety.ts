@@ -59,7 +59,7 @@ async function find(q: Q, me: User, b: ReportRequest): Promise<Found> {
       const party = ctx && partyOf(ctx, me);
       if (!ctx || !party) throw notFound("ออเดอร์");
       const m = ctx.o.messages.find((x) => x.id === key);
-      if (!m) throw notFound("ข้อความ");
+      if (!m || m.removedAt) throw notFound("ข้อความ");
       if (m.from === "system") throw bad("ข้อความจากระบบรายงานไม่ได้");
       if (m.from === party) throw bad("รายงานข้อความของตัวเองไม่ได้");
       const buyer = m.from === "buyer";
@@ -72,18 +72,18 @@ async function find(q: Q, me: User, b: ReportRequest): Promise<Found> {
     }
     case "job": {
       const j = await byKey(q, JOBS, key);
-      if (!j) throw notFound("ประกาศงาน");
+      if (!j || j.removedAt) throw notFound("ประกาศงาน");
       return { userId: j.ownerId, seenAs: "employer", content: { title: `${j.title} (${j.brandName})`, text: j.body, path: `/jobs/${j.id}` } };
     }
     case "service": {
       const s = await byKey(q, SERVICES, key);
       const cr = s && (await byKey(q, CREATORS, s.creatorId));
-      if (!s || !cr) throw notFound("บริการ");
+      if (!s || s.removedAt || !cr) throw notFound("บริการ");
       return { userId: cr.userId, seenAs: "creator", content: { title: `${s.title} (${cr.name})`, text: s.description, path: `/hire/services/${s.id}` } };
     }
     case "review": {
       const r = await byKey(q, REVIEWS, key);
-      if (!r) throw notFound("รีวิว");
+      if (!r || r.removedAt) throw notFound("รีวิว");
       const [o] = await q`select buyer_id from orders where id = ${r.orderId}`;
       const cr = await byKey(q, CREATORS, r.creatorId);
       return {

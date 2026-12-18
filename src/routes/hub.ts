@@ -24,6 +24,7 @@ import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } fr
 import { creatorNet } from "../lib/orders";
 import { grantPlanCredits, planOf, planState, SELF_SERVE, switchPlan, withPlan } from "../lib/plans";
 import { areBlocked, unblocked } from "../lib/safety";
+import { hiring, madeFromRemoved, postRemoved, removedService } from "../lib/takedown";
 import {
   AGE_GROUPS,
   CONTENT_STYLES,
@@ -280,25 +281,25 @@ export const hub = new Hono<Env>()
       if (cr) {
         const [s] = await sql`
           select count(*) filter (where status = 'published')::int as published, count(*) filter (where status <> 'published')::int as draft
-          from services where creator_id = ${cr.id}`;
+          from services where creator_id = ${cr.id} and removed_at is null`;
         out.services = { published: s.published, draft: s.draft };
         const [p] = await sql`
           select count(*)::int as n from proposals p join jobs j on j.id = p.job_id
-          where p.creator_id = ${cr.id} and p.status = 'sent' and j.status = 'open' and ${unblocked(u, sql`j.owner_id`)}`;
+          where p.creator_id = ${cr.id} and p.status = 'sent' and ${hiring()} and ${unblocked(u, sql`j.owner_id`)}`;
         out.proposalsWaiting = p.n;
         const [o] = await sql`
           select count(*) filter (where status in ('in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted'))::int as active,
                  count(*) filter (where status in ('in_progress', 'revision_requested', 'draft_approved'))::int as todo
           from orders where creator_id = ${cr.id}`;
         const [w] = await sql`
-          select (select count(*)::int from campaign_members m join campaigns cp on cp.id = m.campaign_id where m.creator_id = ${cr.id} and m.status = 'invited' and cp.status <> 'completed' and ${unblocked(u, sql`cp.employer_user_id`)}) as invites,
+          select (select count(*)::int from campaign_members m join campaigns cp on cp.id = m.campaign_id where m.creator_id = ${cr.id} and m.status = 'invited' and cp.status <> 'completed' and not ${postRemoved()} and ${unblocked(u, sql`cp.employer_user_id`)}) as invites,
                  (select count(*)::int from media_inquiries where creator_id = ${cr.id} and status = 'new') as inquiries`;
         out.invitesNew = w.invites;
         out.inquiriesNew = w.inquiries;
         out.ordersActive = o.active;
         out.ordersToDo = o.todo;
         if (cr.categories.length) {
-          const [j] = await sql`select count(*)::int as n from jobs where status = 'open' and owner_id <> ${u.id} and category in ${sql(cr.categories)} and ${unblocked(u, sql`owner_id`)}`;
+          const [j] = await sql`select count(*)::int as n from jobs j where ${hiring()} and owner_id <> ${u.id} and category in ${sql(cr.categories)} and ${unblocked(u, sql`owner_id`)}`;
           out.jobsForMe = j.n;
         }
       }
@@ -479,6 +480,7 @@ export const hub = new Hono<Env>()
         const { user, creator } = await mine(q, me.id, false);
         const cur = await byKey(q, SERVICES, c.req.param("id"), true);
         if (!cur || !creator || cur.creatorId !== creator.id) throw notFound("บริการ");
+        if (cur.removedAt) throw removedService();
         const s = serviceFrom(b, user, cur);
         if (b.publish === true) {
           if (creator.status !== "published") throw new HttpError(400, "เปิดโปรไฟล์ก่อน แล้วค่อยเปิดขายบริการ", "profile");
@@ -852,7 +854,7 @@ export const hub = new Hono<Env>()
         ? await sql`
             select m.*, to_jsonb(cp.*) as campaign_row from campaign_members m join campaigns cp on cp.id = m.campaign_id
             where m.creator_id = ${u.creatorId} and (cp.status <> 'completed' or m.order_id is not null)
-              and (m.order_id is not null or ${unblocked(u, sql`cp.employer_user_id`)})
+              and (m.order_id is not null or (not ${postRemoved()} and ${unblocked(u, sql`cp.employer_user_id`)}))
             order by (m.status = 'invited') desc, m.updated_at desc limit 100`
         : [];
       const items: CampaignInvite[] = rows.map((r) => {
@@ -884,7 +886,7 @@ export const hub = new Hono<Env>()
         if (!m || !u.creatorId || m.creatorId !== u.creatorId) throw notFound("คำชวน");
         if (m.orderId) throw bad("งานนี้เริ่มไปแล้ว");
         const camp = (await byKey(q, CAMPAIGNS, m.campaignId))!;
-        if (await areBlocked(q, u.id, camp.employerUserId)) throw notFound("คำชวน");
+        if ((await areBlocked(q, u.id, camp.employerUserId)) || (await madeFromRemoved(q, camp))) throw notFound("คำชวน");
         if (camp.status === "completed") throw bad("แคมเปญนี้ปิดแล้ว");
         m.status = b.accept ? "applied" : "declined";
         const price = int(b.price);

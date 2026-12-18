@@ -23,6 +23,7 @@ import { underDailyLimit } from "../lib/limits";
 import { isSample } from "../lib/orders";
 import { withPlan } from "../lib/plans";
 import { areBlocked } from "../lib/safety";
+import { listed } from "../lib/takedown";
 import { addressKey, visitorKey } from "../lib/secret";
 import { MARKET_CATEGORIES, type BrandViewRadar, type MediaInquiry, type MediaKitConfig, type PublicMediaKit, type ServiceCard, type User } from "../shared/api/types";
 
@@ -129,7 +130,7 @@ export const mediakit = new Hono<Env>()
     try {
       const { cr } = await kitOf(c.req.param("handle"), c.get("user"));
       const owner = cr.userId ? withPlan(await byKey(sql, USERS, cr.userId)) : undefined;
-      const rows = await sql`select * from services where creator_id = ${cr.id} and status = 'published' order by created_at, id`;
+      const rows = await sql`select * from services s where s.creator_id = ${cr.id} and ${listed()} order by created_at, id`;
       const card = creatorCard(cr, { serviceCount: rows.length });
       const services: ServiceCard[] = fromRows(SERVICES, rows).map((s) => ({ ...s, creator: card, startingPrice: Math.min(...s.packages.map((p) => p.price)) }));
 

@@ -171,6 +171,7 @@ export const SERVICES = table<Service>("services", [
   ["orders", "orders", "int"],
   ["createdAt", "created_at", "ts"],
   ["status", "status", "text"],
+  ["removedAt", "removed_at", "ts"],
 ]);
 
 export const REVIEWS = table<Review>("reviews", [
@@ -183,6 +184,7 @@ export const REVIEWS = table<Review>("reviews", [
   ["scores", "scores", "json"],
   ["text", "text", "text"],
   ["at", "created_at", "ts"],
+  ["removedAt", "removed_at", "ts"],
 ]);
 
 export const JOBS = table<JobPost>("jobs", [
@@ -214,6 +216,7 @@ export const JOBS = table<JobPost>("jobs", [
   ["editableHandoff", "editable_handoff", "bool"],
   ["agreementText", "agreement_text", "text"],
   ["featuredUntil", "featured_until", "ts"],
+  ["removedAt", "removed_at", "ts"],
   ["campaignId", "campaign_id", "text"],
 ]);
 

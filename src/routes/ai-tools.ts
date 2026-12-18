@@ -401,7 +401,7 @@ export const aiTools = new Hono<Env>()
       const u = requireUser(c);
       const b = (await c.req.json()) as { jobId?: string; angle?: string; tier?: string };
       const j = await byKey(sql, JOBS, b.jobId);
-      if (!j) throw notFound("ประกาศงาน");
+      if (!j || (j.removedAt && j.ownerId !== u.id)) throw notFound("ประกาศงาน");
       const cr = u.creatorId ? await byKey(sql, CREATORS, u.creatorId) : undefined;
       const tier = normalizeTier(b.tier);
 

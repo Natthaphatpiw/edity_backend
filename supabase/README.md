@@ -113,6 +113,10 @@ npm run db:templates
 
 รัน [2026-12-18-report-block.sql](migrations/2026-12-18-report-block.sql) ใน **SQL Editor** หนึ่งครั้ง **ก่อน** deploy backend รุ่นที่มี `/v1/safety` (รันซ้ำได้ ไม่ลบข้อมูลเดิม) ได้ตาราง `blocks` และ `reports` ถ้า deploy ก่อนรัน รายการบริการ ครีเอเตอร์ งาน และออเดอร์ของคนที่เข้าสู่ระบบจะเปิดไม่ได้ ตรวจผลด้วย [verify-report-block.sql](checks/verify-report-block.sql) ต้องได้ `true` ทั้งสองแถว
 
+### เอาเนื้อหาที่ถูกรายงานลง
+
+รันต่อจากไฟล์ข้างบน: [2026-12-18-report-takedown.sql](migrations/2026-12-18-report-takedown.sql) หนึ่งครั้ง **ก่อน** deploy backend รุ่นที่มี `/v1/admin/reports/:id/takedown` (รันซ้ำได้ ไม่แก้แถวเดิม) เพิ่มคอลัมน์ `removed_at` ใน `services`, `jobs` และ `reviews` ถ้า deploy ก่อนรัน หน้าบริการ ครีเอเตอร์ และงานจะเปิดไม่ได้ทุกคน ตรวจผลด้วย [verify-report-takedown.sql](checks/verify-report-takedown.sql) ต้องได้ `true` ทั้งสามแถว
+
 ### การแจ้งเตือนมือถือ
 
 ในฐาน QA ที่มี schema ถึง Creator OS แล้ว รัน [2026-12-16-mobile-push.sql](migrations/2026-12-16-mobile-push.sql) ใน SQL Editor แล้วรัน [verify-mobile-push.sql](checks/verify-mobile-push.sql) แยกอีกครั้ง ต้องได้ `true` ทั้งเจ็ดแถว ฐานใหม่ใช้ `schema.sql` ก่อน migration นี้ ฐานเดิมที่มีข้อมูลไม่ต้องใส่ seed เพิ่ม เก็บคีย์ไว้ฝั่ง server และเปิดส่งเมื่อเตรียมผู้ให้บริการตาม [Mobile API 7.1](../docs/MOBILE_API.md#71-push) แล้วเท่านั้น
