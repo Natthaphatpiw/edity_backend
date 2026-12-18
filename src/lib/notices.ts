@@ -20,7 +20,7 @@ async function nameOf(q: Q, target: RemovableTarget, key: string, orderId?: stri
     case "template":
       return one(q`select title from templates where id = ${key}`, () => `/templates/${key}`);
     case "style_pack":
-      return one(q`select title from style_packs where id = ${key}`, () => undefined);
+      return one(q`select title from style_packs where id = ${key}`, () => "/templates?tab=styles");
     case "message":
       return one(q`select title from orders where id = ${orderId ?? ""}`, () => `/orders/${orderId}`);
     case "review":

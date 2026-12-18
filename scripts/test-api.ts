@@ -1863,7 +1863,7 @@ try {
     check("the author cannot change them", [await maker.patch(`/v1/templates/${tplId}`, { title: "ชื่อใหม่" }), await maker.patch(`/v1/style-packs/${packId}`, { title: "ชื่อใหม่" })].every((r) => r.status === 403 && r.body.code === "removed"));
     check("a saved one is off the saved list, and can be let go", !(await reader.get("/v1/templates/mine")).body.saved.some((x: any) => x.id === tplId) && (await reader.post(`/v1/templates/${tplId}/save`)).status === 200);
     const told = await notices(maker);
-    check("the author is told, with the reason", told.total === 2 && (await waiting(maker)) === 2 && told.items.every((n: any) => n.kind === "takedown" && n.reason === "fake") && told.items.some((n: any) => n.target === "template" && n.title === "เทมเพลตทดสอบ" && n.path === `/templates/${tplId}`), told);
+    check("the author is told, with the reason", told.total === 2 && (await waiting(maker)) === 2 && told.items.every((n: any) => n.kind === "takedown" && n.reason === "fake") && told.items.some((n: any) => n.target === "template" && n.title === "เทมเพลตทดสอบ" && n.path === `/templates/${tplId}`) && told.items.some((n: any) => n.target === "style_pack" && n.path === "/templates?tab=styles"), told);
     check("and nobody else", (await notices(reader)).total === 0);
     const nt = told.items.find((n: any) => n.target === "template");
     check("only they can put it away", (await reader.post(`/v1/me/notices/${nt.id}/read`)).status === 404 && (await maker.post(`/v1/me/notices/${nt.id}/read`)).status === 200 && (await waiting(maker)) === 1);
