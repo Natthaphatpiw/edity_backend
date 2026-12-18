@@ -44,7 +44,8 @@ function stageOf(schema, text) {
   if (has("textRoles")) return "style";
   if (has("picks")) return "hooks";
   if (has("creatorsWanted")) return "jobText";
-  return "template";
+  if (has("recommendedBudgetMin")) return "brief";
+  return has("slots") ? "template" : "other";
 }
 
 const textOf = (input) => (typeof input === "string" ? input : (input ?? []).flatMap((s) => s.content ?? []).map((c) => c.text ?? "").join("\n"));
@@ -167,6 +168,22 @@ const answers = {
       sendsProduct: /ส่งสินค้า/.test(post) ? "yes" : "unknown",
     };
   },
+  brief: (v, text) => {
+    const name = jsonAfter(`\n${text}`, "\n")?.productName ?? "สินค้า";
+    return {
+      ...v,
+      title: `หาครีเอเตอร์รีวิว${name}`,
+      body: `กำลังหาครีเอเตอร์รีวิว${name}\n\nถ่ายใช้จริงให้เห็นสินค้าชัด ๆ เล่าเหมือนบอกเพื่อน\nส่งสินค้าให้ลองก่อนถ่าย`,
+      deliverables: ["คลิปแนวตั้ง 1 คลิป"],
+      recommendedBudgetMin: 1200,
+      recommendedBudgetMax: 2500,
+      complianceWarnings: ["อย่าบอกว่าเห็นผลทันที"],
+      hookSuggestions: ["ใช้มา 7 วันแล้วเป็นแบบนี้"],
+      agreementText: "ไม่พูดเปรียบเทียบกับยี่ห้ออื่น",
+    };
+  },
+  /** a tool no test reads yet: the right shape with nothing in it */
+  other: (v) => v,
   template: (v, _text, schema) => ({
     ...v,
     title: "รีวิวของใหม่ 3 ช่วง",
