@@ -27,6 +27,7 @@ import { bad, HttpError, id, int, notFound, now, str, toResponse } from "../lib/
 import { underDailyLimit } from "../lib/limits";
 import { adDays, orderView } from "../lib/orders";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "../lib/plans";
+import { unblocked } from "../lib/safety";
 import {
   CAMPAIGN_GOALS,
   DEAL_TYPES,
@@ -191,10 +192,11 @@ export const employer = new Hono<Env>()
       const [r] = await sql`
         select
           (select count(*)::int from jobs where owner_id = ${u.id} and status = 'open') as jobs_open,
-          (select count(*)::int from proposals p join jobs j on j.id = p.job_id where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent') as proposals_new,
+          (select count(*)::int from proposals p join jobs j on j.id = p.job_id left join creators c on c.id = p.creator_id
+           where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent' and ${unblocked(u, sql`c.user_id`)}) as proposals_new,
           (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted')) as orders_active,
           (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'draft_submitted', 'posted')) as orders_todo,
-          (select count(*)::int from saved_creators where user_id = ${u.id}) as saved`;
+          (select count(*)::int from saved_creators sc join creators c on c.id = sc.creator_id where sc.user_id = ${u.id} and ${unblocked(u, sql`c.user_id`)}) as saved`;
       return c.json({
         jobsOpen: r.jobs_open,
         proposalsNew: r.proposals_new,
@@ -214,7 +216,7 @@ export const employer = new Hono<Env>()
       const rows = await sql`
         select c.*, (select count(*)::int from services s where s.creator_id = c.id and s.status = 'published') as service_count
         from saved_creators sc join creators c on c.id = sc.creator_id
-        where sc.user_id = ${u.id} and c.status = 'published'
+        where sc.user_id = ${u.id} and c.status = 'published' and ${unblocked(u, sql`c.user_id`)}
         order by sc.created_at desc`;
       const items = rows.map((r) => creatorCard(fromRow(CREATORS, r), { serviceCount: Number(r.service_count), saved: true }));
       return c.json({ items, total: items.length });
@@ -225,7 +227,7 @@ export const employer = new Hono<Env>()
   .put("/saved/:id", async (c) => {
     try {
       const u = requireUser(c);
-      const [cr] = await sql`select id from creators where id = ${c.req.param("id")} and status = 'published'`;
+      const [cr] = await sql`select id from creators where id = ${c.req.param("id")} and status = 'published' and ${unblocked(u, sql`user_id`)}`;
       if (!cr) throw notFound("ครีเอเตอร์");
       const [{ n }] = await sql`select count(*)::int as n from saved_creators where user_id = ${u.id}`;
       if (n >= 200) throw bad("เก็บครีเอเตอร์ได้ไม่เกิน 200 คน");
@@ -324,7 +326,8 @@ export const employer = new Hono<Env>()
       const u = requireUser(c);
       const rows = await sql`
         select cp.*,
-          (select count(*)::int from campaign_members cm where cm.campaign_id = cp.id and cm.status <> 'declined') as member_count,
+          (select count(*)::int from campaign_members cm join creators c on c.id = cm.creator_id
+           where cm.campaign_id = cp.id and cm.status <> 'declined' and (cm.order_id is not null or ${unblocked(u, sql`c.user_id`)})) as member_count,
           (select count(*)::int from orders o where o.campaign_id = cp.id and o.status not in ('cancelled', 'refunded')) as hired_count
         from campaigns cp where cp.employer_user_id = ${u.id}
         order by (cp.status = 'completed'), cp.created_at desc limit 100`;
@@ -398,7 +401,7 @@ export const employer = new Hono<Env>()
       const u = requireUser(c);
       const camp = await byKey(sql, CAMPAIGNS, c.req.param("id"));
       if (!camp || camp.employerUserId !== u.id) throw notFound("แคมเปญ");
-      const [members, pack, job] = await Promise.all([membersOf(sql, camp.id), byKey(sql, UGC_PACK_ORDERS, camp.packOrderId), byKey(sql, JOBS, camp.jobId)]);
+      const [members, pack, job] = await Promise.all([membersOf(sql, camp.id, u), byKey(sql, UGC_PACK_ORDERS, camp.packOrderId), byKey(sql, JOBS, camp.jobId)]);
       const hired = members.filter((m) => m.order).length;
       return c.json({ campaign: { ...camp, jobOpen: job?.status === "open", memberCount: members.filter((m) => m.status !== "declined").length, hiredCount: hired }, members, ...(pack ? { pack: plainPack(pack) } : {}) });
     } catch (e) {
@@ -451,7 +454,7 @@ export const employer = new Hono<Env>()
         const max = Math.max(plan.maxCreatorsPerCampaign, camp.packOrderId ? camp.creatorsWanted * 2 : 0);
         const fresh = await q`
           select id, (demo and user_id is null) as sample from creators
-          where id in ${q(ids)} and status = 'published' and (user_id is null or user_id <> ${u.id})
+          where id in ${q(ids)} and status = 'published' and (user_id is null or user_id <> ${u.id}) and ${unblocked(u, sql`user_id`)}
             and not exists (select 1 from campaign_members m where m.campaign_id = ${camp.id} and m.creator_id = creators.id)`;
         const [{ n }] = await q`select count(*)::int as n from campaign_members where campaign_id = ${camp.id} and status <> 'declined'`;
         if (n + fresh.length > max) throw new HttpError(402, `แพ็กเกจ${plan.name}มีครีเอเตอร์ได้ไม่เกิน ${max} คนต่อแคมเปญ ตอนนี้มี ${n} คน`, "plan");

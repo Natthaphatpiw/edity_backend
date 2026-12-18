@@ -44,6 +44,10 @@ export async function deleteAccount(me: User): Promise<void> {
     await q`delete from saved_templates where user_id = ${me.id}`;
     await q`delete from planner_items where user_id = ${me.id}`;
     await q`delete from ai_jobs where user_id = ${me.id}`;
+    await q`delete from blocks where user_id = ${me.id} or blocked_user_id = ${me.id}`;
+    // what they reported stays for the admins, without their own words; what others reported about them, without their name
+    await q`update reports set note = '' where reporter_id = ${me.id}`;
+    await q`update reports set content = jsonb_build_object('title', ${GONE}::text, 'text', case when target = 'user' then '' else content->>'text' end) where reported_user_id = ${me.id}`;
     await q`delete from referrals where status = 'pending' and (referrer_id = ${me.id} or referee_id = ${me.id})`;
     await q`
       delete from review_links r where owner_id = ${me.id}

@@ -2,13 +2,14 @@
  * Campaigns: one brief for many creators. A member row is an invitation or an application; hiring
  * turns it into an ordinary order, and from then on the tracker reads everything from that order.
  */
-import { type Q } from "../db/sql";
+import { sql, type Q } from "../db/sql";
 import { byKey, CAMPAIGN_MEMBERS, CAMPAIGNS, CREATORS, fromRow, save, UGC_PACK_ORDERS, type CreatorRow } from "../db/tables";
 import { creatorCard } from "./creators";
 import { employerOf } from "./employers";
 import { bad, HttpError, notFound, now, str } from "./http";
 import { isSample, newOrder } from "./orders";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "./plans";
+import { areBlocked, unblocked } from "./safety";
 import { CAMPAIGN_GOALS, type Campaign, type CampaignMember, type CampaignMemberStatus, type JobPost, type Order, type OrderStatus, type UgcPackId, type User } from "../shared/api/types";
 
 /** a job post with "is it promoted right now" worked out */
@@ -52,8 +53,8 @@ const FROM_ORDER: Partial<Record<OrderStatus, CampaignMemberStatus>> = {
   disputed: "selected",
 };
 
-/** the members of a campaign with their creator and, once hired, the order behind them */
-export async function membersOf(q: Q, campaignId: string): Promise<CampaignMember[]> {
+/** the members of a campaign with their creator and, once hired, the order behind them. Someone `viewer` has a block with is left out until there is an order */
+export async function membersOf(q: Q, campaignId: string, viewer: User): Promise<CampaignMember[]> {
   const rows = await q`
     select cm.*, to_jsonb(cr.*) as creator_row,
       (select count(*)::int from services s where s.creator_id = cr.id and s.status = 'published') as service_count,
@@ -62,7 +63,7 @@ export async function membersOf(q: Q, campaignId: string): Promise<CampaignMembe
     from campaign_members cm
     join creators cr on cr.id = cm.creator_id
     left join orders o on o.id = cm.order_id
-    where cm.campaign_id = ${campaignId}
+    where cm.campaign_id = ${campaignId} and (o.id is not null or ${unblocked(viewer, sql`cr.user_id`)})
     order by cm.created_at, cm.id`;
   return rows.map((r) => {
     const m = fromRow(CAMPAIGN_MEMBERS, r);
@@ -114,7 +115,7 @@ export async function hire(q: Q, buyer: User, campaignId: string, memberId: stri
   const m = await byKey(q, CAMPAIGN_MEMBERS, memberId, true);
   if (!m || m.campaignId !== camp.id) throw notFound("ครีเอเตอร์ในแคมเปญนี้");
   const creator = await byKey(q, CREATORS, m.creatorId);
-  if (!creator) throw notFound("ครีเอเตอร์");
+  if (!creator || (await areBlocked(q, buyer.id, creator.userId))) throw notFound("ครีเอเตอร์");
   if (m.orderId) {
     const [row] = await q`select * from orders where id = ${m.orderId}`;
     if (row && !GONE.includes(row.status as OrderStatus)) throw bad("จ้างคนนี้ในแคมเปญนี้แล้ว");

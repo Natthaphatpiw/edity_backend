@@ -1,8 +1,8 @@
 /**
  * Runs the whole API in this process against a database on this machine and checks what it does:
  * payments, orders, deals, campaigns, packs, review rooms, media kit, finance, style packs,
- * templates, referrals, admin money, the daily sweep, the phone apps' calls, deleting an account, and
- * who may see what.
+ * templates, referrals, admin money, the daily sweep, the phone apps' calls, report and block, deleting
+ * an account, and who may see what.
  *
  *   docker run -d --name edity-pg -e POSTGRES_PASSWORD=local -p 54329:5432 postgres:17
  *   createdb, then run supabase/schema.sql and `npm run db:seed` on it
@@ -763,6 +763,144 @@ try {
       retired.status===200 && !(await sql`select id from push_devices where id=${job.device_id}`).length);
     await call(userToken,"DELETE",endpoint,d1);
     delete process.env.PUSH_ENABLED;
+  }
+
+  section("report and block");
+  {
+    const alice = await person("alice", "creator");
+    const bob = await person("bob", "creator");
+    const aliceCr = await publishCreator(alice, `a${run}`);
+    await publishCreator(bob, `b${run}`); // bob hires and sells: a block works in both directions
+    const aliceSvc = (await addService(alice)).service.id;
+    const bobSvc = (await addService(bob)).service.id;
+    const jobBody = { title: "หาคนรีวิวเซรั่มตัวใหม่", body: "รีวิวเซรั่มหน้าใส ลง TikTok หนึ่งคลิป ส่งสินค้าให้", budgetMin: 1000, budgetMax: 2000, category: "beauty", platforms: ["tiktok"] };
+    const job1 = (await bob.post("/v1/market/jobs", jobBody)).body.job;
+    const job2 = (await bob.post("/v1/market/jobs", { ...jobBody, title: "หาคนรีวิวครีมกันแดด" })).body.job;
+    const offer = (await alice.post(`/v1/market/jobs/${job1.id}/proposals`, { message: "ทำรีวิวสกินแคร์มาสามปี ถ่ายแสงธรรมชาติ ส่งร่างใน 3 วัน", price: 1500, days: 5 })).body.proposal;
+    const paid = (await bob.post("/v1/market/orders", { serviceId: aliceSvc })).body.order;
+    await sql`update orders set status = 'in_progress', contact_unlocked = true, due_at = now() + interval '7 days' where id = ${paid.id}`;
+    const unpaidOrder = (await bob.post("/v1/market/orders", { serviceId: aliceSvc })).body.order;
+    const said = await bob.post(`/v1/market/orders/${paid.id}/messages`, { text: `ข้อความแย่ ${run}` });
+    const msg = said.body.order.messages.find((m: any) => m.text === `ข้อความแย่ ${run}`);
+    const deal = (await alice.post("/v1/market/deals", { title: "รีวิวนอกแอป", price: 1500 })).body.deal;
+    const camp2 = (await bob.post("/v1/employer/campaigns", { title: "แคมเปญเซรั่ม", budgetPerCreator: 1500 })).body.campaign;
+    const camp3 = (await bob.post("/v1/employer/campaigns", { title: "แคมเปญครีม", budgetPerCreator: 1500 })).body.campaign;
+    await bob.post(`/v1/employer/campaigns/${camp2.id}/invite`, { creatorIds: [aliceCr] });
+    const invite = (await alice.get("/v1/hub/invites")).body.items[0];
+    await bob.put(`/v1/employer/saved/${aliceCr}`, {});
+
+    const report = (p: Person, b: unknown) => p.post("/v1/safety/reports", b);
+    check("reporting needs an account", (await call(null, "POST", "/v1/safety/reports", { target: "job", id: job1.id, reason: "scam" })).status === 401);
+    check("a report needs a reason and a known target", (await report(alice, { target: "job", id: job1.id })).status === 400 && (await report(alice, { target: "job", id: job1.id, reason: "toString" })).status === 400 && (await report(alice, { target: "wall", id: job1.id, reason: "scam" })).status === 400);
+    const all = await Promise.all([
+      report(alice, { target: "user", id: bob.id, orderId: paid.id, reason: "fake" }),
+      report(bob, { target: "user", id: aliceCr, reason: "fake" }),
+      report(alice, { target: "message", id: msg.id, orderId: paid.id, reason: "harassment", note: "ขู่ในแชต" }),
+      report(alice, { target: "job", id: job1.id, reason: "scam" }),
+      report(bob, { target: "service", id: aliceSvc, reason: "copyright" }),
+    ]);
+    check("a user, a message, a job and a service can be reported", all.every((r) => r.status === 200 && r.body.ok && r.body.blocked === false), all.map((r) => r.body));
+    await sql`insert into reviews (id, order_id, service_id, creator_id, buyer_name, rating, scores, text) values (${`rev_${run}`}, ${paid.id}, ${aliceSvc}, ${aliceCr}, 'bob', 1, '{}', 'รีวิวแย่')`;
+    check("and a review", (await report(alice, { target: "review", id: `rev_${run}`, reason: "other" })).status === 200);
+    check("not your own things", (await report(bob, { target: "job", id: job1.id, reason: "scam" })).status === 400 && (await report(bob, { target: "message", id: msg.id, orderId: paid.id, reason: "scam" })).status === 400 && (await report(alice, { target: "user", id: aliceCr, reason: "scam" })).status === 400 && (await report(bob, { target: "review", id: `rev_${run}`, reason: "other" })).status === 400);
+    check("nor a message from someone else's chat", (await report(stranger, { target: "message", id: msg.id, orderId: paid.id, reason: "scam" })).status === 404);
+    const sample = (await sql`select id from creators where demo and user_id is null limit 1`)[0]?.id;
+    if (sample) {
+      const r = await report(alice, { target: "user", id: sample, reason: "fake", block: true });
+      check("a sample profile can be reported, and has nobody to block", r.status === 200 && r.body.blocked === false && (await alice.post("/v1/safety/blocks", { id: sample })).status === 400, r.body);
+    }
+    await report(alice, { target: "job", id: job1.id, reason: "spam", note: "โพสต์ซ้ำ" });
+    const mineOpen = await sql`select reason, note from reports where reporter_id = ${alice.id} and target = 'job'`;
+    check("reporting again updates the open report", mineOpen.length === 1 && mineOpen[0].reason === "spam" && mineOpen[0].note === "โพสต์ซ้ำ", mineOpen);
+
+    check("only an admin reads reports", (await alice.get("/v1/admin/reports")).status === 403 && (await call(null, "GET", "/v1/admin/reports")).status === 401);
+    const q1 = (await admin.get("/v1/admin/reports?limit=100")).body;
+    const rm = q1.items?.find((r: any) => r.target === "message" && r.reporter?.id === alice.id);
+    check("the admin sees what was said, by whom, and how often they were reported", rm?.content.text === `ข้อความแย่ ${run}` && rm.reported.id === bob.id && rm.orderId === paid.id && rm.reason === "harassment" && rm.note === "ขู่ในแชต" && rm.aboutCount === 4 && rm.status === "open", rm);
+    check("the queue counts and pages", q1.open === q1.total && (await admin.get("/v1/admin/reports?limit=1&offset=1")).body.items[0].id === q1.items[1].id);
+    check("resolving needs an outcome, and an admin", (await admin.post(`/v1/admin/reports/${rm.id}/resolve`, {})).status === 400 && (await alice.post(`/v1/admin/reports/${rm.id}/resolve`, { outcome: "no_action" })).status === 403);
+    const done = await admin.post(`/v1/admin/reports/${rm.id}/resolve`, { outcome: "action_taken", note: "เตือนแล้ว" });
+    check("an admin resolves it", done.status === 200 && done.body.report.status === "resolved" && done.body.report.outcome === "action_taken" && done.body.report.resolvedBy === "admin" && !!done.body.report.resolvedAt, done.body);
+    check("once", (await admin.post(`/v1/admin/reports/${rm.id}/resolve`, { outcome: "no_action" })).status === 400);
+    const q2 = (await admin.get("/v1/admin/reports?limit=100")).body;
+    check("and it moves to the resolved list and the log", q2.open === q1.open - 1 && !q2.items.some((r: any) => r.id === rm.id) && (await admin.get("/v1/admin/reports?status=resolved")).body.items[0].id === rm.id && (await admin.get("/v1/admin/actions")).body.items.some((a: any) => a.action === "report" && a.detail.report === rm.id));
+    check("a resolved thing can be reported again", (await report(alice, { target: "message", id: msg.id, orderId: paid.id, reason: "harassment" })).status === 200 && (await sql`select 1 from reports where target_id = ${msg.id}`).length === 2);
+
+    /** what `p` can find of the other one */
+    const seen = async (p: Person, o: { service: string; creator: string; job?: string }) => {
+      const has = async (path: string, key: string, id: string) => !!(await p.get(path)).body[key]?.some((x: any) => x.id === id);
+      return {
+        services: await has("/v1/market/services", "items", o.service),
+        service: (await p.get(`/v1/market/services/${o.service}`)).status === 200,
+        order: (await p.post("/v1/market/orders", { serviceId: o.service })).status === 200,
+        creators: await has("/v1/market/creators", "items", o.creator),
+        creator: (await p.get(`/v1/market/creators/${o.creator}`)).status === 200,
+        kit: (await p.get(`/v1/mediakit/${o.creator}`)).status === 200,
+        ...(o.job ? { jobs: await has("/v1/market/jobs", "items", o.job), job: (await p.get(`/v1/market/jobs/${o.job}`)).status === 200 } : {}),
+      };
+    };
+    const bobCr = String((await sql`select id from creators where user_id = ${bob.id}`)[0].id);
+    const sides = () => Promise.all([seen(alice, { service: bobSvc, creator: bobCr, job: job2.id }), seen(bob, { service: aliceSvc, creator: aliceCr })]);
+    const everything = (v: object[], want: boolean) => v.every((x) => Object.values(x).every((y) => y === want));
+    const open = await sides();
+    check("before a block each finds the other", everything(open, true), open);
+    const offersBefore = (await bob.get("/v1/market/jobs/mine")).body.posted.find((j: any) => j.id === job1.id).proposalCount;
+    check("and the offer is there", offersBefore === 1 && (await bob.get(`/v1/market/jobs/${job1.id}`)).body.proposals.length === 1 && (await bob.get("/v1/me/waiting")).body.employerOffers === 1 && (await alice.get("/v1/me/waiting")).body.invites === 1);
+
+    check("blocking yourself is refused", (await alice.post("/v1/safety/blocks", { id: aliceCr })).status === 400);
+    check("and someone who does not exist", (await alice.post("/v1/safety/blocks", { id: "nobody" })).status === 404 && (await alice.post("/v1/safety/blocks", {})).status === 404);
+    const viaReport = await report(alice, { target: "job", id: job2.id, reason: "scam", block: true });
+    check("a report can block at the same time", viaReport.body.blocked === true, viaReport.body);
+    const list = (await alice.get("/v1/safety/blocks")).body;
+    check("the list names them as they were known, without their account", list.total === 1 && list.items[0].name === job2.brandName && !JSON.stringify(list).includes(bob.id), list);
+    check("blocking twice keeps one", (await alice.post("/v1/safety/blocks", { id: bob.id })).body.block?.id === list.items[0].id && (await alice.get("/v1/safety/blocks")).body.total === 1);
+    check("the other side is not told", (await bob.get("/v1/safety/blocks")).body.total === 0);
+
+    const closed = await sides();
+    check("now neither finds the other: services, profile, page, jobs, new orders", everything(closed, false), closed);
+    check("signed out, the public pages stay public", (await call(null, "GET", `/v1/market/services/${aliceSvc}`)).status === 200);
+    check("offers are hidden from both", (await bob.get(`/v1/market/jobs/${job1.id}`)).body.proposals.length === 0 && (await bob.get("/v1/market/jobs/mine")).body.posted.find((j: any) => j.id === job1.id).proposalCount === 0 && !(await alice.get("/v1/market/jobs/mine")).body.offered.length);
+    check("no new offer, and no hire from the old one", (await alice.post(`/v1/market/jobs/${job2.id}/proposals`, { message: "ขอยื่นข้อเสนอสำหรับงานนี้ครับ ทำได้ทันทีเลย", price: 1500, days: 5 })).status === 404 && (await bob.post(`/v1/market/jobs/${job1.id}/proposals/${offer.id}/accept`)).status === 404);
+    check("invites are gone and new ones do not arrive", !(await alice.get("/v1/hub/invites")).body.items.length && (await alice.post(`/v1/hub/invites/${invite.id}`, { accept: true })).status === 404 && (await bob.post(`/v1/employer/campaigns/${camp3.id}/invite`, { creatorIds: [aliceCr] })).body.invited === 0);
+    check("the campaign does not list them", !(await bob.get(`/v1/employer/campaigns/${camp2.id}`)).body.members.length && (await bob.get("/v1/employer/campaigns")).body.items.find((x: any) => x.id === camp2.id).memberCount === 0);
+    check("the deal link does not open", (await bob.get(`/v1/market/deals/${deal.token}`)).status === 404 && (await bob.post(`/v1/market/deals/${deal.token}/accept`)).status === 404);
+    check("the badges agree", (await bob.get("/v1/me/waiting")).body.employerOffers === 0 && (await bob.get("/v1/employer/overview")).body.proposalsNew === 0 && (await alice.get("/v1/me/waiting")).body.invites === 0 && (await alice.get("/v1/hub/overview")).body.invitesNew === 0);
+    check("saved people too", !(await bob.get("/v1/employer/saved")).body.items.length && (await bob.put(`/v1/employer/saved/${aliceCr}`, {})).status === 404);
+
+    const [va, vb] = [await alice.get(`/v1/market/orders/${paid.id}`), await bob.get(`/v1/market/orders/${paid.id}`)];
+    check("the chat is closed for both, and only the blocker can undo it", [va, vb].every((v) => v.body.order.chatClosed === true && !v.body.order.messages.length && !v.body.contact) && va.body.order.blockId === list.items[0].id && !("blockId" in vb.body.order), { a: va.body.order, b: vb.body.order });
+    const inList = (await bob.get("/v1/market/orders")).body.items.find((x: any) => x.id === paid.id);
+    check("in the list of orders as well", inList?.chatClosed === true && !inList.messages.length, inList);
+    const tries = [await alice.post(`/v1/market/orders/${paid.id}/messages`, { text: "สวัสดี" }), await bob.post(`/v1/market/orders/${paid.id}/messages`, { text: "สวัสดี" })];
+    check("no message goes either way", tries.every((r) => r.status === 403 && r.body.code === "blocked"), tries);
+    await alice.post(`/v1/market/orders/${paid.id}/actions`, { action: "accept_terms" });
+    const draft = await alice.post(`/v1/market/orders/${paid.id}/actions`, { action: "submit_draft", link: "https://example.com/draft" });
+    check("work that is paid for goes on", draft.status === 200 && draft.body.order.status === "draft_submitted" && (await bob.post(`/v1/market/orders/${paid.id}/actions`, { action: "approve_draft" })).body.order.status === "draft_approved", draft.body);
+    openPayments("manual");
+    const payTry = await bob.post("/v1/payments/checkout", { kind: "order", itemId: unpaidOrder.id });
+    check("an order that is not paid yet cannot start", payTry.status === 403 && (await bob.post(`/v1/market/orders/${unpaidOrder.id}/actions`, { action: "pay" })).status === 403, payTry.body);
+    check("but can be cancelled", (await bob.post(`/v1/market/orders/${unpaidOrder.id}/actions`, { action: "cancel" })).body.order.status === "cancelled");
+    check("the admin still sees the chat", (await admin.get(`/v1/admin/money/orders/${paid.id}`)).body.order.messages.some((m: any) => m.id === msg.id));
+
+    check("only the blocker can unblock", (await bob.del(`/v1/safety/blocks/${list.items[0].id}`)).status === 404);
+    await bob.post("/v1/safety/blocks", { id: aliceCr });
+    await alice.del(`/v1/safety/blocks/${list.items[0].id}`);
+    const half = await sides();
+    check("with a block from each side, undoing one is not enough", everything(half, false), half);
+    const bobs = (await bob.get("/v1/safety/blocks")).body.items[0];
+    check("a creator is listed by their profile", bobs.name === "alice" && bobs.handle === `a${run}`, bobs);
+    check("unblocked", (await bob.del(`/v1/safety/blocks/${bobs.id}`)).status === 200);
+    const again = await sides();
+    check("everything is back", everything(again, true), again);
+    check("with the old messages and the offer", (await bob.get(`/v1/market/orders/${paid.id}`)).body.order.messages.some((m: any) => m.id === msg.id) && (await bob.get(`/v1/market/jobs/${job1.id}`)).body.proposals.length === 1 && (await alice.post(`/v1/market/orders/${paid.id}/messages`, { text: "คุยต่อได้" })).status === 200);
+    await alice.post("/v1/safety/blocks", { id: bob.id });
+
+    // what deleting an account leaves of all this
+    await sql`update orders set status = 'cancelled' where ${bob.id} in (buyer_id) or creator_id = ${bobCr} or creator_id = ${aliceCr}`;
+    const goneBob = await bob.post("/v1/me/delete", { confirm: "DELETE" });
+    const about = await sql`select content from reports where reported_user_id = ${bob.id}`;
+    check("deleting an account ends its blocks and takes its name out of reports", goneBob.status === 200 && (await alice.get("/v1/safety/blocks")).body.total === 0 && about.length >= 4 && !JSON.stringify(about).includes("bob"), { goneBob: goneBob.body, about });
+    openPayments("closed");
   }
 
   section("deleting an account");

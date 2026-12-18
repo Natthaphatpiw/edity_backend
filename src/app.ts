@@ -28,6 +28,7 @@ import { uploads } from "./routes/uploads";
 import { events } from "./routes/events";
 import { admin } from "./routes/admin";
 import { adminMoney } from "./routes/admin-money";
+import { adminReports } from "./routes/admin-reports";
 import { expirePayments } from "./lib/payments";
 import { sweepOrders } from "./lib/orders";
 import { drain } from "./lib/push";
@@ -41,6 +42,7 @@ import { aiTools } from "./routes/ai-tools";
 import { edit } from "./routes/edit";
 import { appInfo } from "./routes/app";
 import { stylePacks } from "./routes/style-packs";
+import { safety } from "./routes/safety";
 
 /** whether the sign-in and credit tables exist (GET /health) */
 const tablesReady = () =>
@@ -110,6 +112,7 @@ export const app = new Hono<Env>()
   .route("/v1/credits", credits)
   .route("/v1/me/memory", memory)
   .route("/v1/me", me)
+  .route("/v1/safety", safety)
   .route("/v1/templates", templates)
   .route("/v1/sounds", sounds)
   .route("/v1/market", market)
@@ -119,6 +122,7 @@ export const app = new Hono<Env>()
   .route("/v1/files", files)
   .route("/v1/events", events)
   .route("/v1/admin/money", adminMoney)
+  .route("/v1/admin/reports", adminReports)
   .route("/v1/admin", admin)
   .route("/v1/payments", payments)
   .route("/v1/referrals", referrals)

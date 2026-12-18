@@ -111,6 +111,8 @@ The function runs in `sin1` (Singapore, next to a Supabase project there) with a
 
 **Payments, campaigns and review rooms (v0.7).** Run `supabase/migrations/2026-12-13-creator-os-b2b.sql` before deploying this version. Nothing can be bought until `PROMPTPAY_ID` and `PROMPTPAY_ACCOUNT_NAME` are set; `SLIP_VERIFY_KEY` checks slips by itself, and `CRON_SECRET` turns on the daily sweep. The Blob store must be private, or draft clips and slips open to anyone who has their address (`GET /v1/uploads/status` says which it is).
 
+**Report and block.** Run `supabase/migrations/2026-12-18-report-block.sql` **before** deploying this version: every signed-in marketplace list reads `blocks`, so without the table those lists answer 500.
+
 **Video size.** Vercel rejects request bodies over 4.5 MB, so the web app does not send big clips to the API. Clips over 4 MB go from the browser to Vercel Blob (`${BLOB_PREFIX}/ai/`), and `POST /v1/ai/upload` with `{ blobUrl }` streams them into Gemini in 8 MB pieces, then deletes the blob. Clips up to 500 MB work this way. Without `BLOB_READ_WRITE_TOKEN`, only the multipart path is available, which on Vercel means clips under 4.5 MB.
 
 ## Docker

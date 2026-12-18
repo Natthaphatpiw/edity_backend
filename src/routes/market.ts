@@ -23,6 +23,7 @@ import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } fr
 import { underDailyLimit } from "../lib/limits";
 import { act, adDays, canActAs, loadCtx, newOrder, orderBrief, orderListColumns, orderView, partyOf, slipInReview, sweepOrders, systemMessage, withOrder, type ActionBody, type Ctx } from "../lib/orders";
 import { activeEmployerPlan } from "../lib/plans";
+import { areBlocked, chatClosed, closedChat, unblocked } from "../lib/safety";
 import {
   CAMPAIGN_GOALS,
   CONTENT_STYLES,
@@ -63,6 +64,12 @@ function card(row: Record<string, unknown>): ServiceCard {
 
 /** a draft profile is its owner's alone */
 const canSee = (c: CreatorProfile, u: User | null) => (c.status ?? "published") === "published" || (!!c.userId && c.userId === u?.id);
+
+/** a review by someone the viewer blocked, or who blocked them, is hidden from the viewer only (alias `r`) */
+const reviewVisible = (u: User | null) => unblocked(u, sql`(select o.buyer_id from orders o where o.id = r.order_id)`);
+
+/** the poster's count of offers, without the ones a block hides from them */
+const withoutHidden = (j: JobPost, hidden: number): JobPost => (hidden ? { ...j, proposalCount: Math.max(0, j.proposalCount - hidden) } : j);
 
 /* ---------------- deals brought from outside ---------------- */
 
@@ -114,7 +121,7 @@ export const market = new Hono<Env>()
       const rows = await sql`
         select s.*, to_jsonb(c.*) as creator_row
         from services s join creators c on c.id = s.creator_id
-        where s.status = 'published' and c.status = 'published'
+        where s.status = 'published' and c.status = 'published' and ${unblocked(c.get("user"), sql`c.user_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and (s.category = ${category} or c.categories @> jsonb_build_array(${category}::text))` : sql``}
         ${platform && platform in PLATFORMS ? sql`and s.platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${minF ? sql`and ${followers} >= ${minF}` : sql``}
@@ -139,11 +146,12 @@ export const market = new Hono<Env>()
       const u = c.get("user");
       const mine = !!cr.userId && cr.userId === u?.id;
       // drafts and paused services open only for their owner (a preview)
-      if (!mine && (service.status !== "published" || !canSee(cr, u))) throw notFound("บริการ");
-      const reviews = await sql`select * from reviews where creator_id = ${cr.id} order by created_at desc limit 50`;
+      if (!mine && (service.status !== "published" || !canSee(cr, u) || (await areBlocked(sql, u?.id, cr.userId)))) throw notFound("บริการ");
+      const reviews = await sql`select r.* from reviews r where r.creator_id = ${cr.id} and ${reviewVisible(u)} order by r.created_at desc limit 50`;
       const more = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} and s.id <> ${service.id} and s.status = 'published' order by s.created_at`;
       const similar = await sql`
         ${withCreator(sql)} where s.category = ${service.category} and s.creator_id <> ${cr.id} and s.status = 'published' and c.status = 'published'
+          and ${unblocked(u, sql`c.user_id`)}
         order by s.created_at limit 4`;
       return c.json({ service, creator: creatorPublic(cr), reviews: fromRows(REVIEWS, reviews), more: more.map(card), similar: similar.map(card), mine });
     } catch (e) {
@@ -182,7 +190,7 @@ export const market = new Hono<Env>()
           (select count(*)::int from services s where s.creator_id = c.id and s.status = 'published') as service_count,
           ${u ? sql`exists (select 1 from saved_creators sc where sc.user_id = ${u.id} and sc.creator_id = c.id)` : sql`false`} as saved
         from creators c
-        where c.status = 'published'
+        where c.status = 'published' and ${unblocked(u, sql`c.user_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and c.categories @> jsonb_build_array(${category}::text)` : sql``}
         ${platform && platform in PLATFORMS ? sql`and exists (select 1 from jsonb_array_elements(c.platforms) p where p->>'platform' = ${platform})` : sql``}
         ${style && style in CONTENT_STYLES ? sql`and c.styles @> jsonb_build_array(${style}::text)` : sql``}
@@ -211,11 +219,11 @@ export const market = new Hono<Env>()
       const [row] = await sql`select * from creators where id = ${key} or handle = ${key} limit 1`;
       if (!row) throw notFound("ครีเอเตอร์");
       const cr = fromRow(CREATORS, row);
-      if (!canSee(cr, u)) throw notFound("ครีเอเตอร์");
+      if (!canSee(cr, u) || (await areBlocked(sql, u?.id, cr.userId))) throw notFound("ครีเอเตอร์");
       const mine = !!cr.userId && cr.userId === u?.id;
       const [sv] = u && !mine ? await sql`select 1 from saved_creators where user_id = ${u.id} and creator_id = ${cr.id}` : [];
       const services = await sql`${withCreator(sql)} where s.creator_id = ${cr.id} ${mine ? sql`` : sql`and s.status = 'published'`} order by s.created_at`;
-      const reviews = await sql`select * from reviews where creator_id = ${cr.id} order by created_at desc limit 50`;
+      const reviews = await sql`select r.* from reviews r where r.creator_id = ${cr.id} and ${reviewVisible(u)} order by r.created_at desc limit 50`;
       const authors = cr.userId ? [cr.id, cr.userId] : [cr.id];
       const templates = await sql`select * from templates where status = 'published' and author_id in ${sql(authors)} order by uses desc`;
       return c.json({
@@ -326,8 +334,8 @@ export const market = new Hono<Env>()
       if (!row) throw notFound("ดีลนี้");
       const d = fromRow(DEAL_INVITES, row);
       const cr = await byKey(sql, CREATORS, d.creatorId);
-      if (!cr) throw notFound("ดีลนี้");
       const u = c.get("user");
+      if (!cr || (await areBlocked(sql, u?.id, cr.userId))) throw notFound("ดีลนี้");
       const met = u ? await metOnEdity(sql, u.id, cr.id) : false;
       const emp = met ? await employerOf(sql, u!.id) : undefined;
       const pct = met ? (activeEmployerPlan(emp?.plan, emp?.planUntil) !== "free" ? FEES.buyerProPct : FEES.buyerPct) : 0;
@@ -396,7 +404,8 @@ export const market = new Hono<Env>()
     try {
       const u = requireUser(c);
       const mine = (q: Q) => q`
-        select ${q(orderListColumns.map((col) => `o.${col}`))}, (o.editable_project is not null) as has_project
+        select ${q(orderListColumns.map((col) => `o.${col}`))}, (o.editable_project is not null) as has_project,
+          not ${unblocked(u, sql`case when o.buyer_id = ${u.id} then c.user_id else o.buyer_id end`)} as chat_closed
         from orders o left join creators c on c.id = o.creator_id
         where o.buyer_id = ${u.id} or c.user_id = ${u.id}
         order by o.created_at desc
@@ -404,7 +413,11 @@ export const market = new Hono<Env>()
       let rows = await mine(sql);
       const due = rows.filter((r) => r.auto_at && new Date(r.auto_at as string).getTime() <= Date.now()).map((r) => String(r.id));
       if (due.length && (await sweepOrders(due))) rows = await mine(sql);
-      const items = rows.map((r) => ({ ...orderBrief(fromRow(ORDERS, r)), ...(r.has_project ? { hasProject: true } : {}) }));
+      const items = rows.map((r) => ({
+        ...orderBrief(fromRow(ORDERS, r)),
+        ...(r.has_project ? { hasProject: true } : {}),
+        ...(r.chat_closed ? { messages: [], chatClosed: true } : {}),
+      }));
       return c.json({ items, total: items.length });
     } catch (e) {
       return toResponse(e);
@@ -430,6 +443,8 @@ export const market = new Hono<Env>()
       const b = (await c.req.json()) as ActionBody & { action: OrderAction };
       const { ctx } = await withOrder(c.req.param("id"), u, async (ctx, q) => {
         if (b.action === "cancel" && (await slipInReview(q, ctx.o.id))) throw bad("มีสลิปของงานนี้รอทีม Edity ตรวจอยู่ ยกเลิกได้หลังตรวจเสร็จ");
+        // a block stops new deals: an order nobody has paid for does not start. One that is paid goes on
+        if (b.action === "pay" && (await chatClosed(q, ctx))) throw new HttpError(403, "ชำระงานนี้ไม่ได้ เพราะติดต่อกับอีกฝ่ายไม่ได้แล้ว ยกเลิกออเดอร์นี้ได้เลย", "blocked");
         act(ctx, u, b.action, b);
       });
       return c.json(await orderView(ctx, u));
@@ -444,8 +459,9 @@ export const market = new Hono<Env>()
       const b = (await c.req.json()) as { text?: string; as?: "creator" };
       let text = str(b.text, 1000);
       if (!text) throw bad("พิมพ์ข้อความก่อน");
-      const { ctx } = await withOrder(c.req.param("id"), u, (ctx) => {
+      const { ctx } = await withOrder(c.req.param("id"), u, async (ctx, q) => {
         const { o } = ctx;
+        if (await chatClosed(q, ctx)) throw closedChat();
         // like Fastwork: no phone/LINE before payment
         if (!o.contactUnlocked && /(\b0\d{8,9}\b|line\s*(id)?\s*[:：]|@\w{3,}\.?\w*\s*line)/i.test(text)) {
           text = text.replace(/\b0\d{8,9}\b/g, "[ซ่อนเบอร์]");
@@ -503,7 +519,7 @@ export const market = new Hono<Env>()
       const platform = c.req.query("platform") as Platform | undefined;
       const rows = await sql`
         select * from jobs
-        where status = 'open'
+        where status = 'open' and ${unblocked(c.get("user"), sql`owner_id`)}
         ${category && category in MARKET_CATEGORIES ? sql`and category = ${category}` : sql``}
         ${platform && platform in PLATFORMS ? sql`and platforms @> jsonb_build_array(${platform}::text)` : sql``}
         ${q ? sql`and concat_ws(' ', title, body, brand_name) ilike ${contains(q)}` : sql``}
@@ -519,13 +535,17 @@ export const market = new Hono<Env>()
   .get("/jobs/mine", async (c) => {
     try {
       const u = requireUser(c);
-      const posted = fromRows(JOBS, await sql`select * from jobs where owner_id = ${u.id} order by created_at desc`).map(jobView);
+      const posted = (
+        await sql`
+          select j.*, (select count(*)::int from proposals p join creators c on c.id = p.creator_id where p.job_id = j.id and not ${unblocked(u, sql`c.user_id`)}) as hidden
+          from jobs j where owner_id = ${u.id} order by created_at desc`
+      ).map((r) => withoutHidden(jobView(fromRow(JOBS, r)), Number(r.hidden)));
       const offered = u.creatorId
         ? (
             await sql`
               select p.*, to_jsonb(j.*) as job_row
               from proposals p join jobs j on j.id = p.job_id
-              where p.creator_id = ${u.creatorId}
+              where p.creator_id = ${u.creatorId} and ${unblocked(u, sql`j.owner_id`)}
               order by p.created_at desc`
           ).map((r) => ({ ...fromRow(PROPOSALS, r), job: fromRow(JOBS, r.job_row as Record<string, unknown>) }))
         : [];
@@ -541,22 +561,24 @@ export const market = new Hono<Env>()
       const j = await byKey(sql, JOBS, c.req.param("id"));
       if (!j) throw notFound("ประกาศงาน");
       const isOwner = u?.id === j.ownerId;
+      if (!isOwner && (await areBlocked(sql, u?.id, j.ownerId))) throw notFound("ประกาศงาน");
       // like Fastwork: only the poster sees offers and prices; a creator sees their own
       const rows =
         isOwner || u?.creatorId
           ? await sql`
-              select p.*, to_jsonb(c.*) as creator_row
+              select p.*, to_jsonb(c.*) as creator_row, ${unblocked(u, sql`c.user_id`)} as shown
               from proposals p left join creators c on c.id = p.creator_id
               where p.job_id = ${j.id}
               ${isOwner ? sql`` : sql`and p.creator_id = ${u!.creatorId!}`}
               order by p.created_at, p.id`
           : [];
-      const proposals = rows.map((r) =>
+      const shown = rows.filter((r) => r.shown);
+      const proposals = shown.map((r) =>
         proposalWithCreator(fromRow(PROPOSALS, r), r.creator_row ? fromRow(CREATORS, r.creator_row as Record<string, unknown>) : undefined),
       );
       const emp = await employerOf(sql, j.ownerId);
       const fixed = await packPrice(sql, j.campaignId);
-      return c.json({ job: { ...jobView(j), ...(fixed ? { fixedPrice: fixed } : {}) }, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
+      return c.json({ job: { ...withoutHidden(jobView(j), rows.length - shown.length), ...(fixed ? { fixedPrice: fixed } : {}) }, isOwner, proposals, ...(emp ? { employer: await employerPublic(sql, emp) } : {}) });
     } catch (e) {
       return toResponse(e);
     }
@@ -644,7 +666,7 @@ export const market = new Hono<Env>()
       const price = int(b.price);
       const p = await tx(async (q) => {
         const j = await byKey(q, JOBS, c.req.param("id"), true);
-        if (!j || j.status !== "open") throw notFound("ประกาศงานที่เปิดรับ");
+        if (!j || j.status !== "open" || (await areBlocked(q, u.id, j.ownerId))) throw notFound("ประกาศงานที่เปิดรับ");
         if (j.ownerId === u.id) throw bad("ยื่นข้อเสนอให้งานของตัวเองไม่ได้");
         const [dup] = await q`select 1 from proposals where job_id = ${j.id} and creator_id = ${creatorId}`;
         if (dup) throw bad("คุณยื่นข้อเสนองานนี้แล้ว");

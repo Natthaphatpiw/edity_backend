@@ -17,6 +17,7 @@ import { ensureEmployer } from "./employers";
 import { bad, HttpError, id, notFound, now } from "./http";
 import { underDailyLimit } from "./limits";
 import { changeOrder, loadCtx, payable, startWork, systemMessage } from "./orders";
+import { chatClosed, unblocked } from "./safety";
 import { activeEmployerPlan, EMPLOYER_PLANS, grantPlanCredits, PLANS, UGC_PACKS, withPlan } from "./plans";
 import { CREDIT_PACKS } from "./pricing";
 import { checkSlip, paymentConfig, promptPayQr, type PaymentConfig } from "./promptpay";
@@ -112,6 +113,7 @@ async function priceOf(u: User, kind: PaymentKind, itemId: string): Promise<Item
       const ctx = await loadCtx(sql, itemId);
       if (!ctx || ctx.o.buyerId !== u.id) throw notFound("ออเดอร์");
       if (ctx.o.status !== "awaiting_payment") throw bad("ออเดอร์นี้ไม่ได้รอชำระเงิน");
+      if (await chatClosed(sql, ctx)) throw new HttpError(403, "ชำระงานนี้ไม่ได้ เพราะติดต่อกับอีกฝ่ายไม่ได้แล้ว ยกเลิกออเดอร์นี้ได้เลย", "blocked");
       if (ctx.c?.demo && !ctx.c.userId) throw bad("ครีเอเตอร์ตัวอย่างรับเงินจริงไม่ได้ กดซ้อมจ่ายในหน้าออเดอร์แทน");
       return { itemId: ctx.o.id, label: `ค่าจ้าง: ${ctx.o.title}`, amountThb: payable(ctx.o), refs: [ctx.o.id] };
     }
@@ -121,6 +123,7 @@ async function priceOf(u: User, kind: PaymentKind, itemId: string): Promise<Item
       const rows = await sql`
         select o.* from orders o join creators c on c.id = o.creator_id
         where o.campaign_id = ${itemId} and o.buyer_id = ${u.id} and o.status = 'awaiting_payment' and not (c.demo and c.user_id is null)
+          and ${unblocked(u, sql`c.user_id`)}
         order by o.created_at, o.id`;
       const orders = rows.map((r) => fromRow(ORDERS, r));
       if (!orders.length) throw bad("แคมเปญนี้ไม่มีงานที่รอชำระเงิน");

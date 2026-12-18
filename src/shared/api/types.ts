@@ -888,6 +888,10 @@ export interface Order {
   /** number of the tax invoice Edity's accounts issued for it, once there is one */
   taxInvoiceNo?: string;
   campaignId?: string;
+  /** one side blocked the other: `messages` is empty and nobody can write; the work itself goes on */
+  chatClosed?: boolean;
+  /** the block is the viewer's own: DELETE /v1/safety/blocks/:id opens the chat again */
+  blockId?: string;
   createdAt: string;
 }
 
@@ -968,6 +972,99 @@ export const SOUND_CATEGORIES: Record<SoundKind, Record<string, string>> = {
 export interface Paged<T> {
   items: T[];
   total: number;
+}
+
+/* ---------------- report and block (/v1/safety/*) ---------------- */
+
+/** what can be reported; a message also needs the order its chat belongs to */
+export const REPORT_TARGETS = {
+  user: "ผู้ใช้",
+  message: "ข้อความในแชต",
+  job: "ประกาศงาน",
+  service: "บริการ",
+  review: "รีวิว",
+} as const;
+export type ReportTarget = keyof typeof REPORT_TARGETS;
+
+export const REPORT_REASONS = {
+  scam: "หลอกลวง หรือชวนโอนเงินนอก Edity",
+  harassment: "คุกคาม ดูหมิ่น หรือข่มขู่",
+  sexual: "เนื้อหาทางเพศ",
+  danger: "รุนแรง อันตราย หรือผิดกฎหมาย",
+  fake: "แอบอ้าง หรือให้ข้อมูลเท็จ",
+  copyright: "ใช้ผลงานคนอื่นโดยไม่ได้รับอนุญาต",
+  spam: "สแปม หรือโพสต์ซ้ำ ๆ",
+  other: "เรื่องอื่น",
+} as const;
+export type ReportReason = keyof typeof REPORT_REASONS;
+
+export const REPORT_OUTCOMES = {
+  action_taken: "ผิดกฎ จัดการแล้ว",
+  no_action: "ไม่พบว่าผิดกฎ",
+} as const;
+export type ReportOutcome = keyof typeof REPORT_OUTCOMES;
+
+/** the longest note with a report, and with an admin's decision */
+export const REPORT_NOTE_MAX = 1000;
+
+/** POST /v1/safety/reports. Reporting the same thing again while the first report is open updates it */
+export interface ReportRequest {
+  target: ReportTarget;
+  /** user: the id of a creator profile or an account (Order.creatorId, Order.buyerId, JobPost.ownerId). message: OrderMessage.id */
+  id: string;
+  /** with target "message" */
+  orderId?: string;
+  reason: ReportReason;
+  note?: string;
+  /** also block the person behind it */
+  block?: boolean;
+}
+
+export interface ReportAnswer {
+  ok: true;
+  /** the person behind it is blocked now; false when that was not asked for, or there is no account to block (sample profiles) */
+  blocked: boolean;
+}
+
+/** GET /v1/safety/blocks, newest first */
+export interface BlockedPerson {
+  /** of the block, for DELETE /v1/safety/blocks/:id */
+  id: string;
+  name: string;
+  avatar?: string;
+  /** their creator profile's handle, when it is public */
+  handle?: string;
+  at: string;
+}
+
+/** GET /v1/admin/reports?status=open|resolved&limit=&offset= */
+export interface AdminReport {
+  id: string;
+  at: string;
+  target: ReportTarget;
+  reason: ReportReason;
+  note: string;
+  /** what was reported, kept as it was at that moment */
+  content: { title: string; text: string };
+  /** where it is in the web app, when it has a page */
+  path?: string;
+  /** the order whose chat it came from */
+  orderId?: string;
+  reporter: { id: string; name: string; email: string } | null;
+  /** the account behind it; null for a sample profile */
+  reported: { id: string; name: string; email: string; status: UserStatus } | null;
+  /** every report about that account so far, this one included */
+  aboutCount: number;
+  status: "open" | "resolved";
+  outcome?: ReportOutcome;
+  resolveNote?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+}
+
+export interface AdminReports extends Paged<AdminReport> {
+  /** open reports in all, whatever the filter */
+  open: number;
 }
 
 /* ---------------- admin console (/admin, /v1/admin/*) ---------------- */
@@ -1170,7 +1267,7 @@ export interface AdminAction {
   at: string;
   admin: { id: string; name: string } | null;
   target: { id: string; name: string; email: string } | null;
-  /** "credits" | "status" | "plan" | "payment" | "payout" | "dispute" | "royalty" | "order" (an admin opened an order to settle it) */
+  /** "credits" | "status" | "plan" | "payment" | "payout" | "dispute" | "royalty" | "order" (an admin opened an order to settle it) | "report" */
   action: string;
   detail: Record<string, unknown>;
 }

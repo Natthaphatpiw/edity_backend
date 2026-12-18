@@ -22,6 +22,7 @@ import { bad, HttpError, id, int, notFound, now, str, toResponse } from "../lib/
 import { underDailyLimit } from "../lib/limits";
 import { isSample } from "../lib/orders";
 import { withPlan } from "../lib/plans";
+import { areBlocked } from "../lib/safety";
 import { addressKey, visitorKey } from "../lib/secret";
 import { MARKET_CATEGORIES, type BrandViewRadar, type MediaInquiry, type MediaKitConfig, type PublicMediaKit, type ServiceCard, type User } from "../shared/api/types";
 
@@ -35,7 +36,7 @@ async function kitOf(handle: string | undefined, viewer: User | null): Promise<{
   const [row] = h ? await sql`select * from creators where lower(handle) = ${h} or lower(id) = ${h} order by (lower(handle) = ${h}) desc limit 1` : [];
   const cr = row && fromRow(CREATORS, row);
   const mine = !!cr?.userId && cr.userId === viewer?.id;
-  if (!cr || (!mine && (cr.status ?? "published") !== "published")) throw notFound("หน้านี้");
+  if (!cr || (!mine && (cr.status ?? "published") !== "published") || (await areBlocked(sql, viewer?.id, cr.userId))) throw notFound("หน้านี้");
   return { cr, mine };
 }
 

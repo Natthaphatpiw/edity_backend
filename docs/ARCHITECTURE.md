@@ -142,6 +142,15 @@ The marketplace follows Fastwork's model, adapted for creator work:
 7. **Disputes** freeze auto-advance. An admin ends one at `/admin/money`: release to the creator or refund to the buyer.
 8. **What was agreed** is written into the order (`termsText`) with the time each side said yes. A campaign whose price, deadline, rights or agreement change asks the creators again before they can be hired.
 
+## Report and block
+
+Anyone signed in can report a person, a chat message, a job, a service or a review; admins answer at `/admin/reports`. Blocking is one row in `blocks`, and either side's row works for both (`src/lib/safety.ts`).
+
+- **Hidden from both:** creator profile, media kit and services, jobs, offers, campaign invites and applications, deal links, AI match, saved creators, and the chat and contact details of every order they share. Hidden reads as "not found", so nobody is told they were blocked. Signed out, public pages stay public.
+- **Stopped:** messages, offers, invites and new orders (every way to hire ends in `newOrder`, which refuses), and paying for an order that has not started.
+- **Goes on:** an order that is already paid. Its money is held, so both sides still see the order and press its steps, with the notes that belong to them; a dispute is open to both.
+- **Undone:** only by the person who blocked. Nothing was deleted, so the chat, offers and invites come back.
+
 ## Money
 
 `src/lib/payments.ts` owns it; the screens are the checkout window and `/admin/money`.
@@ -158,7 +167,7 @@ What has to be done outside the code before taking money (terms, tax, the receiv
 
 - [ ] Notifications (email, LINE) for offers, drafts, payments and due dates.
 - [ ] Proof that a creator owns the channels on the profile; follower counts are self-reported.
-- [ ] A retention rule for stored videos after a plan ends, and a report button for uploaded content.
-- [ ] Moderation for published templates, style packs and job posts.
+- [ ] A retention rule for stored videos after a plan ends.
+- [ ] Report and block for published templates and style packs, and a way for an admin to take reported content down.
 - [ ] Agency seats: one account is one login.
 - [ ] Shrink the CORS allow-list to production origins.

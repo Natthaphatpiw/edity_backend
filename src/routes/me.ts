@@ -10,6 +10,7 @@ import { register, unregister, retire } from "../lib/push";
 import { requireUser, bearer, type Env } from "../lib/auth";
 import { deleteAccount } from "../lib/delete-account";
 import { bad, HttpError, toResponse } from "../lib/http";
+import { unblocked } from "../lib/safety";
 import type { WaitingCounts } from "../shared/api/types";
 
 export const me = new Hono<Env>()
@@ -33,9 +34,10 @@ export const me = new Hono<Env>()
       const [w] = await sql`
         select (select count(*)::int from orders where creator_id = ${cr} and status in ('in_progress', 'revision_requested', 'draft_approved')) as hub,
                (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'draft_submitted', 'posted')) as orders,
-               (select count(*)::int from proposals p join jobs j on j.id = p.job_id where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent') as offers,
+               (select count(*)::int from proposals p join jobs j on j.id = p.job_id left join creators c on c.id = p.creator_id
+                where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent' and ${unblocked(u, sql`c.user_id`)}) as offers,
                (select count(*)::int from campaign_members m join campaigns cp on cp.id = m.campaign_id
-                where m.creator_id = ${cr} and m.status = 'invited' and cp.status <> 'completed') as invites,
+                where m.creator_id = ${cr} and m.status = 'invited' and cp.status <> 'completed' and ${unblocked(u, sql`cp.employer_user_id`)}) as invites,
                (select count(*)::int from media_inquiries where creator_id = ${cr} and status = 'new') as inquiries`;
       c.header("cache-control", "no-store");
       return c.json({

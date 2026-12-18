@@ -27,6 +27,7 @@ import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } fr
 import { underDailyLimit, underMonthlyLimit } from "../lib/limits";
 import { act, changeOrder, isApproved, loadCtx, submitReviewLink, type Ctx } from "../lib/orders";
 import { activeEmployerPlan, planOf, withPlan } from "../lib/plans";
+import { areBlocked, closedChat } from "../lib/safety";
 import { addressKey, hmac, sameText, visitorKey } from "../lib/secret";
 import { REVIEW_TAGS, type ReviewAccessMode, type ReviewComment, type ReviewLink, type ReviewRoomData, type User } from "../shared/api/types";
 
@@ -71,6 +72,7 @@ async function openRoom(token: string, viewer: User | null, pass: string | undef
   const order = r.orderId ? await loadCtx(sql, r.orderId) : undefined;
   if (viewer?.id === r.ownerId) return { r, role: "owner", order };
   if (viewer && order?.o.buyerId === viewer.id) return { r, role: "buyer", order };
+  if (await areBlocked(sql, viewer?.id, r.ownerId)) throw notFound("ลิงก์ตรวจงาน");
   const locked: Room["locked"] =
     r.expiresAt && Date.parse(r.expiresAt) <= Date.now()
       ? "expired"
@@ -383,6 +385,9 @@ export const reviews = new Hono<Env>()
       if (!text) throw bad("พิมพ์คอมเมนต์ก่อนส่ง");
       const name = u?.name || str(b.authorName, 60);
       if (!name) throw bad("ใส่ชื่อของคุณก่อนส่งคอมเมนต์");
+      // notes on the draft are part of paid work; once that work is over, a block stops them like any message
+      const { order } = room;
+      if (order && room.role !== "guest" && ["completed", "cancelled", "refunded"].includes(order.o.status) && (await areBlocked(sql, order.o.buyerId, order.c?.userId))) throw closedChat();
       if (!(await underDailyLimit(`room:${room.r.id}:${addressKey(c)}`, "review-comment", 120))) throw slowDown();
       const [{ n }] = await sql`select count(*)::int as n from review_comments where review_id = ${room.r.id}`;
       if (n >= MAX_COMMENTS) throw bad("ลิงก์นี้มีคอมเมนต์เต็มแล้ว");

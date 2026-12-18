@@ -13,6 +13,8 @@ import { columnsOf, CREATORS, JOBS, PROPOSALS, REVIEWS, SERVICES, TEMPLATES, USE
 import { seed } from "../src/db/seed";
 
 const TABLES_IN_DELETE_ORDER = [
+  "reports",
+  "blocks",
   "review_comments",
   "review_links",
   "deal_invites",

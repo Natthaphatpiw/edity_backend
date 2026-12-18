@@ -15,6 +15,7 @@ import { CREATORS, fromRow } from "../db/tables";
 import { creatorCard, scoreOf, totalFollowers } from "../lib/creators";
 import { Meter, allow, charge } from "../lib/credits";
 import { HttpError } from "../lib/http";
+import { unblocked } from "../lib/safety";
 import {
   CONTENT_STYLES,
   DEAL_TYPES,
@@ -211,7 +212,7 @@ export async function matchCreators(req: MatchRequest, user: User, runId?: strin
       (select coalesce(jsonb_agg(s.title), '[]'::jsonb) from services s where s.creator_id = c.id and s.status = 'published') as service_titles,
       exists (select 1 from saved_creators sc where sc.user_id = ${user.id} and sc.creator_id = c.id) as saved
     from creators c
-    where c.status = 'published' and (c.user_id is null or c.user_id <> ${user.id})
+    where c.status = 'published' and (c.user_id is null or c.user_id <> ${user.id}) and ${unblocked(user, sql`c.user_id`)}
     limit 600`;
   const all: Candidate[] = rows.map((r) => {
     const c = fromRow(CREATORS, r);

@@ -72,6 +72,17 @@ Signing in and out, passwords, email codes and Google all happen in the web app 
 | PUT | `/notes` | `{ notes: string[] }`, rules the user writes themself ("ไม่ชอบเสียงดัง") |
 | PUT | `/enabled` | `{ enabled: boolean }` → `CreatorMemory`. While off, the AI stages get no memory at all (saved default style included) and `/edits` and `/events` record nothing. What is stored stays, and `DELETE /` leaves the switch where it is |
 
+## Report and block: `/v1/safety` 🔒
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/reports` | `ReportRequest` → `{ ok, blocked }`. `target` is `user`, `message` (also send `orderId`), `job`, `service` or `review`; `reason` is a key of `REPORT_REASONS`; `note` up to 1,000 characters; `block: true` also blocks the person behind it. What was reported is copied as it is at that moment. Reporting the same thing again while the first report is open updates it. 40 a day |
+| GET | `/blocks` | `{ items: BlockedPerson[], total }`, newest first, not capped |
+| POST | `/blocks` | `{ id }`: a creator profile's id (`Order.creatorId`, `CreatorCard.id`) or an account's id (`Order.buyerId`, `JobPost.ownerId`) → `{ block }`. 400 for a sample profile, which has no account |
+| DELETE | `/blocks/:id` | The block's own id → `{ ok }` |
+
+What a block does is in `docs/ARCHITECTURE.md`, "Report and block". Needs `supabase/migrations/2026-12-18-report-block.sql`.
+
 ## Templates: `/v1/templates`
 
 | Method | Path | Notes |
@@ -278,6 +289,13 @@ Every route needs an account with `users.is_admin` (403 otherwise). Days are Ban
 | PATCH | `/users/:id` | `{ status?, plan?, planDays?, paidThb? }`. `plan: "pro"` with `planDays` (1 to 3650, added after the end date of a Pro that is still running) or `null` for no end date; `plan: "free"` ends it. `paidThb` is the money received with `pro`, or given back (negative) with `free`. Each change is an `admin_actions` row. Answers `{ user }` |
 | GET | `/actions?limit=` | `{ items: AdminAction[] }`, newest first, up to 300 |
 | GET | `/settings` | `AdminSettings`: credits per USD, sign-up bonus, overdraft, `USD_THB`, the price tables, the model and fallbacks of each stage in both modes, when the review runs, the long-clip limit, the plans, and the same `pricing` as `/revenue` |
+
+**Reports: `/v1/admin/reports`.**
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/?status=open\|resolved&limit=&offset=` | `AdminReports`: open ones oldest first, resolved ones newest first; `open` is the number waiting whatever the filter |
+| POST | `/:id/resolve` | `{ outcome: "action_taken" \| "no_action", note? }`. Records the decision here and in `admin_actions`; it changes nothing about the account or the content |
 
 **Money: `/v1/admin/money`.** Edity moves no money by itself: transfers are made in the bank app and recorded here, and each change writes an `admin_actions` row.
 

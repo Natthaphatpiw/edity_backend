@@ -77,6 +77,7 @@ The API does not check `Origin`, cookies or CSRF. CORS only limits browsers, so 
 | 403 | `suspended` | AI is switched off for this account | Show the text |
 | 403 | `verify` | Email not verified yet | Open the code screen |
 | 403 | `password`, `signin`, `forbidden`, `expired` | Review room is locked | See 4.15 |
+| 403 | `blocked` | One of the two blocked the other: no message, and no payment for an order that has not started | Show the text, load the order again (4.21) |
 | 404 | | Not found **or not yours** | |
 | 413 | `storage`, `plan` | Storage full, or file over the plan's limit | Offer Pro or delete clips |
 | 413 | none, body may be HTML | Body over about 4.5 MB, refused by Vercel before the API sees it | Upload through Blob instead |
@@ -875,7 +876,36 @@ What happens, in one transaction:
 2. **Emptied:** the rows other people's data hangs on. The name becomes `ผู้ใช้ที่ลบบัญชี` on the profile, orders, reviews, campaigns, review comments and sold style packs; contact, tax and bank details are cleared; the email is replaced, so the address can sign up again. Credits, Pro and employer plans end.
 3. **Kept, without a name:** orders with their chat and files, payments and slips, payouts, the credit ledger, and the review room of a **finished** order, because the buyer opens the clip they paid for there.
 
+Blocks in both directions are deleted. Reports stay for the admins: the ones this person wrote lose their note, the ones about them lose the name.
+
 After the commit the files go: pictures, videos, review copies, documents and template covers. A new account with the same address gets no welcome credits, no invite bonus, and no free preview within 30 days of the last one: the emptied row keeps a one-way mark of the address.
+
+### 4.21 Report and block `/v1/safety` (new, 18 Dec 2026)
+
+| Call | Body → answer |
+|---|---|
+| (auth) `POST /v1/safety/reports` | `ReportRequest` → `{ok: true, blocked: boolean}` |
+| (auth) `GET /v1/safety/blocks` | → `{items: BlockedPerson[], total}`, newest first |
+| (auth) `POST /v1/safety/blocks` | `{id}` → `{block: BlockedPerson}` |
+| (auth) `DELETE /v1/safety/blocks/:id` | the block's `id` → `{ok: true}` |
+
+```ts
+interface ReportRequest {
+  target: "user" | "message" | "job" | "service" | "review";
+  id: string;          // user: Order.creatorId, Order.buyerId, CreatorCard.id or JobPost.ownerId. message: OrderMessage.id
+  orderId?: string;    // needed for "message"; with "user" it tells the admin which chat it was about
+  reason: "scam" | "harassment" | "sexual" | "danger" | "fake" | "copyright" | "spam" | "other";
+  note?: string;       // up to 1,000 characters
+  block?: boolean;     // also block the person behind it
+}
+interface BlockedPerson { id: string; name: string; avatar?: string; handle?: string; at: string }
+```
+
+The words for `target` and `reason` are in the catalog: `REPORT_TARGETS`, `REPORT_REASONS` (4.19). Keep the order above.
+
+**After a block** the other person's profile, services, jobs, offers and invites answer 404 or are left out of lists, for both sides. An `Order` between the two gets `chatClosed: true` and an empty `messages`; leave it out of the list of chats, keep it in the list of orders. Work that is paid for goes on: every step still works. The blocker's own answer also carries `blockId`, so the order page can offer to unblock; the other side sees only that the chat is closed. Do not tell them they were blocked.
+
+**Samples** (`demo: true` with no account) can be reported but not blocked: hide the block choice for `creator.demo`.
 
 ---
 
@@ -1192,7 +1222,7 @@ Nothing syncs editor projects. `POST /v1/hub/videos` stores a snapshot without t
 ---
 ## 7. Push and pending features
 
-What used to be proposed here and exists now: `/v1/edit/*` → 4.18, `/v1/app/*` → 4.19, `/v1/me/waiting` and `/v1/me/delete` → 4.20.
+What used to be proposed here and exists now: `/v1/edit/*` → 4.18, `/v1/app/*` → 4.19, `/v1/me/waiting` and `/v1/me/delete` → 4.20, reports and blocks → 4.21.
 
 ### 7.1 Push
 
@@ -1211,12 +1241,7 @@ Set the secrets listed in `.env.example` only in the appropriate server environm
 
 ### 7.2 Reports and blocks
 
-```ts
-// (auth) POST /v1/reports
-{ kind: "user" | "service" | "job" | "template" | "style_pack" | "message" | "review"; id: string;
-  reason: "spam" | "scam" | "sexual" | "hate" | "copyright" | "other"; note?: string } → { ok: true }
-// (auth) PUT /v1/me/blocks/:userId, DELETE  → { blocked: boolean }
-```
+Built: 4.21. Templates and style packs are not covered yet.
 
 ### 7.3 The whole cut as one job
 
@@ -1246,7 +1271,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | # | Gap | Needed for | Size | Files | Schema change |
 |---|---|---|---|---|---|
 | 3 | **Buying digital goods.** Checkout is PromptPay + slip. Credits, Pro, Employer Pro, paid templates, style packs, boosts count as digital goods in the store rules and normally have to go through Apple's and Google's own billing. Paying a creator for work on an order is a service by a person and may stay outside | Selling anything in the app | large (medium to leave it out of version 1) | `src/lib/payments.ts`, `src/routes/payments.ts`, `src/lib/plans.ts`, new `src/lib/store-billing.ts` | **Yes, one line**: the check on `payment_orders.provider` allows only `promptpay_slip`, `manual`, `simulated`. `slip_ref` (unique) can hold the store's transaction id. Avoidable only by booking store sales as `manual`, which spoils the revenue report |
-| 4 | **No report or block** for users, jobs, templates, messages | App Store rule 1.2 and Google Play's user content policy ask for both | medium | New `src/routes/reports.ts`, admin list, filters in `src/routes/market.ts` | **Yes** (`reports`, `user_blocks`). A first version without it: mail the report to the team and hide blocked people on the device only |
+| 4 | Report and block exist for people, messages, jobs, services and reviews (4.21). **Not for templates and style packs**, and an admin cannot take content down from the console | App Store rule 1.2 and Google Play's user content policy | small | `src/routes/safety.ts`, `templates.ts`, `style-packs.ts`, `admin-reports.ts` | `2026-12-18-report-block.sql`; two more values in the check on `reports.target` |
 | 6 | Push implemented, real delivery pending (7.1) | Confirm receipt on QA devices | external | `src/lib/push*.ts` and native settings | `2026-12-16-mobile-push.sql` |
 | 10 | **Lists have no paging**, templates come with the full spec (up to 500) | Speed on mobile data | medium | `src/routes/templates.ts`, `market.ts`, `hub.ts`: `?limit=&cursor=`, and `?view=card` without `spec` | **No** |
 | 13 | **Projects and footage do not sync** between devices (6.5) | Start on the phone, finish on the web | large | New routes and storage; not proposed for version 1 | Yes |
@@ -1255,7 +1280,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 
 **On gap 2.** How long invoices and payment records of a deleted account are kept, and whether a tax number has to stay with them, is a legal question for the owner. Today the records stay without a name and the tax details are cleared.
 
-**Suggested order.** Verify delivery in QA, then tackle reports and store billing. Leave `APP_DIGITAL_SALES=0` on mobile during testing.
+**Suggested order.** Verify delivery in QA, then tackle store billing. Leave `APP_DIGITAL_SALES=0` on mobile during testing.
 
 ---
 
@@ -2330,6 +2355,10 @@ export interface Order {
   /** number of the tax invoice Edity's accounts issued for it, once there is one */
   taxInvoiceNo?: string;
   campaignId?: string;
+  /** one side blocked the other: `messages` is empty and nobody can write; the work itself goes on */
+  chatClosed?: boolean;
+  /** the block is the viewer's own: DELETE /v1/safety/blocks/:id opens the chat again */
+  blockId?: string;
   createdAt: string;
 }
 
@@ -2884,6 +2913,69 @@ export interface LibrarySound {
   /** music only */
   bpm?: number;
   energy?: "low" | "mid" | "high";
+}
+
+/* ---------------- report and block (/v1/safety/*) ---------------- */
+
+/** what can be reported; a message also needs the order its chat belongs to */
+export const REPORT_TARGETS = {
+  user: "ผู้ใช้",
+  message: "ข้อความในแชต",
+  job: "ประกาศงาน",
+  service: "บริการ",
+  review: "รีวิว",
+} as const;
+export type ReportTarget = keyof typeof REPORT_TARGETS;
+
+export const REPORT_REASONS = {
+  scam: "หลอกลวง หรือชวนโอนเงินนอก Edity",
+  harassment: "คุกคาม ดูหมิ่น หรือข่มขู่",
+  sexual: "เนื้อหาทางเพศ",
+  danger: "รุนแรง อันตราย หรือผิดกฎหมาย",
+  fake: "แอบอ้าง หรือให้ข้อมูลเท็จ",
+  copyright: "ใช้ผลงานคนอื่นโดยไม่ได้รับอนุญาต",
+  spam: "สแปม หรือโพสต์ซ้ำ ๆ",
+  other: "เรื่องอื่น",
+} as const;
+export type ReportReason = keyof typeof REPORT_REASONS;
+
+export const REPORT_OUTCOMES = {
+  action_taken: "ผิดกฎ จัดการแล้ว",
+  no_action: "ไม่พบว่าผิดกฎ",
+} as const;
+export type ReportOutcome = keyof typeof REPORT_OUTCOMES;
+
+/** the longest note with a report, and with an admin's decision */
+export const REPORT_NOTE_MAX = 1000;
+
+/** POST /v1/safety/reports. Reporting the same thing again while the first report is open updates it */
+export interface ReportRequest {
+  target: ReportTarget;
+  /** user: the id of a creator profile or an account (Order.creatorId, Order.buyerId, JobPost.ownerId). message: OrderMessage.id */
+  id: string;
+  /** with target "message" */
+  orderId?: string;
+  reason: ReportReason;
+  note?: string;
+  /** also block the person behind it */
+  block?: boolean;
+}
+
+export interface ReportAnswer {
+  ok: true;
+  /** the person behind it is blocked now; false when that was not asked for, or there is no account to block (sample profiles) */
+  blocked: boolean;
+}
+
+/** GET /v1/safety/blocks, newest first */
+export interface BlockedPerson {
+  /** of the block, for DELETE /v1/safety/blocks/:id */
+  id: string;
+  name: string;
+  avatar?: string;
+  /** their creator profile's handle, when it is public */
+  handle?: string;
+  at: string;
 }
 
 /** GET /v1/me/waiting: what needs an answer from this person */

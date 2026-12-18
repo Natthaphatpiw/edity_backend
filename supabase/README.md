@@ -109,6 +109,10 @@ npm run db:templates
 `schema.sql` สร้างตารางที่ยังไม่มีเท่านั้น ไม่แก้คอลัมน์ของตารางที่มีอยู่แล้ว
 เมื่อต้องเปลี่ยนโครงสร้าง ให้เขียนไฟล์ใหม่ใน `supabase/migrations/` (เช่น `002_add_avatar.sql`) ที่มีเฉพาะคำสั่ง `alter table …` แล้วรันใน SQL Editor ตามลำดับ
 
+### รายงานและบล็อก
+
+รัน [2026-12-18-report-block.sql](migrations/2026-12-18-report-block.sql) ใน **SQL Editor** หนึ่งครั้ง **ก่อน** deploy backend รุ่นที่มี `/v1/safety` (รันซ้ำได้ ไม่ลบข้อมูลเดิม) ได้ตาราง `blocks` และ `reports` ถ้า deploy ก่อนรัน รายการบริการ ครีเอเตอร์ งาน และออเดอร์ของคนที่เข้าสู่ระบบจะเปิดไม่ได้ ตรวจผลด้วย [verify-report-block.sql](checks/verify-report-block.sql) ต้องได้ `true` ทั้งสองแถว
+
 ### การแจ้งเตือนมือถือ
 
 ในฐาน QA ที่มี schema ถึง Creator OS แล้ว รัน [2026-12-16-mobile-push.sql](migrations/2026-12-16-mobile-push.sql) ใน SQL Editor แล้วรัน [verify-mobile-push.sql](checks/verify-mobile-push.sql) แยกอีกครั้ง ต้องได้ `true` ทั้งเจ็ดแถว ฐานใหม่ใช้ `schema.sql` ก่อน migration นี้ ฐานเดิมที่มีข้อมูลไม่ต้องใส่ seed เพิ่ม เก็บคีย์ไว้ฝั่ง server และเปิดส่งเมื่อเตรียมผู้ให้บริการตาม [Mobile API 7.1](../docs/MOBILE_API.md#71-push) แล้วเท่านั้น
