@@ -28,6 +28,9 @@ export const unblocked = (viewer: Pick<User, "id"> | null, col: Fragment) =>
         union all select user_id from blocks where blocked_user_id = ${viewer.id}))`
     : sql`true`;
 
+/** for counts of what waits for a buyer: an order that a block stopped before payment waits for nobody */
+export const payable = (viewer: Pick<User, "id">) => sql`(status <> 'awaiting_payment' or ${unblocked(viewer, sql`(select user_id from creators where id = orders.creator_id)`)})`;
+
 /** `mine` is the viewer's own block, which they can undo */
 export async function blockBetween(q: Q, viewerId: string | undefined, otherId: string | undefined): Promise<{ closed: boolean; mine?: string }> {
   if (!viewerId || !otherId || viewerId === otherId) return { closed: false };

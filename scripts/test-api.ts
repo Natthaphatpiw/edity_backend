@@ -845,6 +845,8 @@ try {
     const open = await sides();
     check("before a block each finds the other", everything(open, true), open);
     const offersBefore = (await bob.get("/v1/market/jobs/mine")).body.posted.find((j: any) => j.id === job1.id).proposalCount;
+    const toPay = async () => [(await bob.get("/v1/me/waiting")).body.employerOrders, (await bob.get("/v1/employer/overview")).body.ordersToDo];
+    const toPayBefore = await toPay();
     check("and the offer is there", offersBefore === 1 && (await bob.get(`/v1/market/jobs/${job1.id}`)).body.proposals.length === 1 && (await bob.get("/v1/me/waiting")).body.employerOffers === 1 && (await alice.get("/v1/me/waiting")).body.invites === 1);
 
     check("blocking yourself is refused", (await alice.post("/v1/safety/blocks", { id: aliceCr })).status === 400);
@@ -865,6 +867,8 @@ try {
     check("the campaign does not list them", !(await bob.get(`/v1/employer/campaigns/${camp2.id}`)).body.members.length && (await bob.get("/v1/employer/campaigns")).body.items.find((x: any) => x.id === camp2.id).memberCount === 0);
     check("the deal link does not open", (await bob.get(`/v1/market/deals/${deal.token}`)).status === 404 && (await bob.post(`/v1/market/deals/${deal.token}/accept`)).status === 404);
     check("the badges agree", (await bob.get("/v1/me/waiting")).body.employerOffers === 0 && (await bob.get("/v1/employer/overview")).body.proposalsNew === 0 && (await alice.get("/v1/me/waiting")).body.invites === 0 && (await alice.get("/v1/hub/overview")).body.invitesNew === 0);
+    const toPayAfter = await toPay();
+    check("an unpaid order that cannot go on waits for nobody", toPayBefore[0] >= 1 && toPayBefore[0] === toPayBefore[1] && toPayAfter.every((n) => n === 0), { toPayBefore, toPayAfter });
     check("saved people too", !(await bob.get("/v1/employer/saved")).body.items.length && (await bob.put(`/v1/employer/saved/${aliceCr}`, {})).status === 404);
 
     const [va, vb] = [await alice.get(`/v1/market/orders/${paid.id}`), await bob.get(`/v1/market/orders/${paid.id}`)];

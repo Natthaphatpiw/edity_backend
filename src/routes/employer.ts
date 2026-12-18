@@ -27,7 +27,7 @@ import { bad, HttpError, id, int, notFound, now, str, toResponse } from "../lib/
 import { underDailyLimit } from "../lib/limits";
 import { adDays, orderView } from "../lib/orders";
 import { activeEmployerPlan, EMPLOYER_PLANS, UGC_PACKS } from "../lib/plans";
-import { unblocked } from "../lib/safety";
+import { payable, unblocked } from "../lib/safety";
 import {
   CAMPAIGN_GOALS,
   DEAL_TYPES,
@@ -195,7 +195,7 @@ export const employer = new Hono<Env>()
           (select count(*)::int from proposals p join jobs j on j.id = p.job_id left join creators c on c.id = p.creator_id
            where j.owner_id = ${u.id} and j.status = 'open' and p.status = 'sent' and ${unblocked(u, sql`c.user_id`)}) as proposals_new,
           (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted')) as orders_active,
-          (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'draft_submitted', 'posted')) as orders_todo,
+          (select count(*)::int from orders where buyer_id = ${u.id} and status in ('awaiting_payment', 'draft_submitted', 'posted') and ${payable(u)}) as orders_todo,
           (select count(*)::int from saved_creators sc join creators c on c.id = sc.creator_id where sc.user_id = ${u.id} and ${unblocked(u, sql`c.user_id`)}) as saved`;
       return c.json({
         jobsOpen: r.jobs_open,

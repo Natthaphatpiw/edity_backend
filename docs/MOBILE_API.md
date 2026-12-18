@@ -903,7 +903,7 @@ interface BlockedPerson { id: string; name: string; avatar?: string; handle?: st
 
 The words for `target` and `reason` are in the catalog: `REPORT_TARGETS`, `REPORT_REASONS` (4.19). Keep the order above.
 
-**After a block** the other person's profile, services, jobs, offers and invites answer 404 or are left out of lists, for both sides. An `Order` between the two gets `chatClosed: true` and an empty `messages`; leave it out of the list of chats, keep it in the list of orders. Work that is paid for goes on: every step still works. The blocker's own answer also carries `blockId`, so the order page can offer to unblock; the other side sees only that the chat is closed. Do not tell them they were blocked.
+**After a block** the other person's profile, services, jobs, offers and invites answer 404 or are left out of lists, for both sides. An `Order` between the two gets `chatClosed: true` and an empty `messages`; leave it out of the list of chats, keep it in the list of orders. An app whose chat tab is also its list of work shows the ones that are paid and still running under a heading of their own, because the badge of `/v1/me/waiting` counts them; one that was not paid yet (`awaiting_payment`) can only be cancelled and is not counted. Work that is paid for goes on: every step still works. The blocker's own answer also carries `blockId`, so the order page can offer to unblock; the other side sees only that the chat is closed. Do not tell them they were blocked.
 
 **Samples** (`demo: true` with no account) can be reported but not blocked: hide the block choice for `creator.demo`.
 
