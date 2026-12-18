@@ -26,6 +26,7 @@ import { employerOf } from "../lib/employers";
 import { bad, forbidden, HttpError, id, int, notFound, now, str, toResponse } from "../lib/http";
 import { underDailyLimit, underMonthlyLimit } from "../lib/limits";
 import { act, changeOrder, isApproved, loadCtx, submitReviewLink, type Ctx } from "../lib/orders";
+import { asked, page } from "../lib/page";
 import { activeEmployerPlan, planOf, withPlan } from "../lib/plans";
 import { addressKey, hmac, sameText, visitorKey } from "../lib/secret";
 import { REVIEW_TAGS, type ReviewAccessMode, type ReviewComment, type ReviewLink, type ReviewRoomData, type User } from "../shared/api/types";
@@ -197,17 +198,26 @@ export const reviews = new Hono<Env>()
   .get("/mine", async (c) => {
     try {
       const u = requireUser(c);
-      const rows = await sql`
-        select r.*, o.status as order_status,
-          (select count(*)::int from review_comments rc where rc.review_id = r.id and not rc.resolved and rc.author_role = 'client') as comment_count
-        from review_links r left join orders o on o.id = r.order_id
-        where r.owner_id = ${u.id} order by r.created_at desc limit 200`;
+      const video = str(c.req.query("video"), 60);
+      const order = str(c.req.query("order"), 60);
+      const { rows, ...more } = await page(asked(c), {
+        name: "review-links",
+        max: 200,
+        select: sql`r.*, o.status as order_status,
+          (select count(*)::int from review_comments rc where rc.review_id = r.id and not rc.resolved and rc.author_role = 'client') as comment_count`,
+        from: sql`review_links r left join orders o on o.id = r.order_id`,
+        where: sql`r.owner_id = ${u.id} ${video ? sql`and r.video_id = ${video}` : sql``} ${order ? sql`and r.order_id = ${order}` : sql``}`,
+        order: [
+          { by: sql`r.created_at`, type: "time", desc: true },
+          { by: sql`r.id`, type: "text" },
+        ],
+      });
       const items = rows.map((row) => {
         const r = fromRow(REVIEW_LINKS, row);
         const order = row.order_status ? ({ o: { status: row.order_status, events: [], buyerName: "" } } as unknown as Ctx) : undefined;
         return { ...linkView({ r, role: "owner", order }, u.plan === "pro"), commentCount: Number(row.comment_count) };
       });
-      return c.json({ items });
+      return c.json({ items, ...more });
     } catch (e) {
       return toResponse(e);
     }

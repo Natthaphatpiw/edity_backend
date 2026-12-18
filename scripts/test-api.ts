@@ -59,6 +59,7 @@ const slipServer = createServer((req, res) => {
 
 const { app } = await import("../src/app");
 const { sql } = await import("../src/db/sql");
+type Piece = import("../src/lib/page").Piece;
 
 // the request log and expected refusals are noise here: VERBOSE=1 shows them
 const log = console.log.bind(console);
@@ -763,6 +764,278 @@ try {
       retired.status===200 && !(await sql`select id from push_devices where id=${job.device_id}`).length);
     await call(userToken,"DELETE",endpoint,d1);
     delete process.env.PUSH_ENABLED;
+  }
+
+  section("lists longer than one page");
+  {
+    const reader = await person("pager", "creator");
+    const buyer = await person("pagerbuyer", "brand");
+    const me = await publishCreator(reader, `p${run}`);
+    const other = await publishCreator(await person("pagerother", "creator"), `q${run}`);
+    const tag = `pg${run}`;
+    /** follows nextCursor to the end; `between` runs after the first page, like somebody else using the app */
+    const walk = async (who: Person | null, path: string, limit: number | "", between?: () => Promise<unknown>) => {
+      const join = path.includes("?") ? "&" : "?";
+      const items: any[] = [];
+      const totals: number[] = [];
+      let cursor: string | null = "";
+      let pages = 0;
+      let first: any;
+      do {
+        const r: Res = await call(who?.token ?? null, "GET", `${path}${join}${new URLSearchParams({ ...(limit ? { limit: String(limit) } : {}), ...(cursor ? { cursor } : {}) })}`);
+        if (r.status !== 200 || !Array.isArray(r.body.items)) return { items, ids: items.map((x) => String(x.id)), totals, pages, first: r.body, failed: r as Res | undefined };
+        first ??= r.body;
+        items.push(...r.body.items);
+        totals.push(r.body.total);
+        cursor = r.body.nextCursor;
+        if (++pages === 1) await between?.();
+      } while (cursor && pages < 60);
+      return { items, ids: items.map((x) => String(x.id)), totals, pages, first, failed: undefined as Res | undefined };
+    };
+    /** a list of more than `cap` rows: the old call still gets `cap` of them, and pages get all, each once, in the same order */
+    const pages = async (name: string, who: Person | null, path: string, cap: number, expected: number, limit = 37) => {
+      const old = (await call(who?.token ?? null, "GET", path)).body;
+      check(`${name}: a call without a limit still gets ${cap}`, old?.items?.length === Math.min(cap, expected) && old.total === expected && (expected > cap ? typeof old.nextCursor === "string" : old.nextCursor === null), { n: old?.items?.length, total: old?.total, expected, error: old?.error });
+      const all = await walk(who, path, limit);
+      check(`${name}: pages reach all ${expected}`, !all.failed && all.items.length === expected && new Set(all.ids).size === expected, { n: all.items.length, unique: new Set(all.ids).size, failed: all.failed });
+      check(`${name}: every page says how many there are`, all.totals.every((t) => t === expected), all.totals);
+      const big = await walk(who, path, "");
+      check(`${name}: the order does not depend on the page size`, JSON.stringify(big.ids) === JSON.stringify(all.ids) && JSON.stringify(old?.items?.map((x: any) => String(x.id))) === JSON.stringify(all.ids.slice(0, cap)), undefined);
+      return all;
+    };
+    const count = async (q: Piece) => Number((await q)[0].n);
+    // ties on purpose (seven rows share a moment), and moments a millisecond cannot tell apart
+    const at = (n: Piece) => sql`now() - make_interval(hours => (${n} / 7)::int) + (${n} % 2) * interval '3 microseconds'`;
+    const i = sql`i`;
+
+    await sql`
+      insert into jobs (id, owner_id, brand_name, title, body, category, platforms, budget_min, budget_max, deliverables, due, created_at, featured_until)
+      select ${tag} || '_job_' || i, ${buyer.id}, 'แบรนด์', 'หาครีเอเตอร์รีวิวสินค้า ' || i, ${tag}, 'beauty', '["tiktok"]', 500, 900, '["คลิป 1 คลิป"]', '2027-01-31', ${at(i)}, case when i % 50 = 0 then now() + interval '1 day' end
+      from generate_series(1, 330) i`;
+    const jobCount = await count(sql`select count(*)::int as n from jobs where status = 'open'`);
+    const jobs = await pages("jobs", null, "/v1/market/jobs", 300, jobCount);
+    check("jobs: promoted posts lead across pages", jobs.items.findIndex((j) => !j.featured) === jobs.items.filter((j) => j.featured).length, jobs.items.slice(0, 12).map((j) => j.featured));
+    await pages("jobs, with a filter", null, `/v1/market/jobs?category=beauty&q=${tag}`, 300, 330, 100);
+    // a post comes in on top and another goes while somebody scrolls
+    const gone = jobs.ids[3];
+    const busy = await walk(null, `/v1/market/jobs?q=${tag}`, 40, async () => {
+      await sql`insert into jobs (id, owner_id, brand_name, title, body, category, due) values (${`${tag}_job_new`}, ${buyer.id}, 'แบรนด์', 'ประกาศที่เพิ่งมา', ${tag}, 'beauty', '2027-01-31')`;
+      await sql`delete from jobs where id = ${gone}`;
+    });
+    check("jobs: nothing is skipped or repeated when posts come and go", busy.items.length === 330 && new Set(busy.ids).size === 330, { n: busy.items.length, unique: new Set(busy.ids).size });
+
+    const pkg = (price: Piece) => sql`jsonb_build_array(jsonb_build_object('tier', 'basic', 'name', 'มาตรฐาน', 'price', ${price}, 'days', 7, 'revisions', 2, 'deliverables', '["คลิป"]'::jsonb))`;
+    await sql`
+      insert into services (id, creator_id, title, category, platforms, description, packages, rating, review_count, orders, status, created_at)
+      select ${tag} || '_svc_' || i, ${other}, 'รีวิว ' || i, 'beauty', '["tiktok"]', ${tag}, ${pkg(sql`500 + (i % 9) * 100`)}, round((3 + (i % 20) * 0.1)::numeric, 1), i % 5, i % 13, 'published', ${at(i)}
+      from generate_series(1, 320) i`;
+    const svcCount = await count(sql`select count(*)::int as n from services s join creators c on c.id = s.creator_id where s.status = 'published' and c.status = 'published'`);
+    for (const sort of ["recommended", "rating", "orders", "price_asc", "price_desc"]) {
+      const got = await pages(`services by ${sort}`, null, `/v1/market/services?sort=${sort}`, 300, svcCount, 61);
+      const price = got.items.map((x) => x.startingPrice);
+      if (sort === "price_asc") check("services: cheapest first across pages", price.every((x, n) => !n || x >= price[n - 1]));
+      if (sort === "price_desc") check("services: dearest first across pages", price.every((x, n) => !n || x <= price[n - 1]));
+    }
+
+    await sql`
+      insert into creators (id, handle, name, bio, city, categories, platforms, rating, review_count, completed_orders, response_hours, on_time_pct, verified, status, rate_from, availability, joined_at)
+      select ${tag} || '_cr_' || i, ${tag} || 'cr' || i, 'ครีเอเตอร์ ' || i, ${tag}, 'กรุงเทพ', '["beauty"]', jsonb_build_array(jsonb_build_object('platform', 'tiktok', 'followers', (i % 11) * 1000, 'avgViews', 10)),
+        round((3 + (i % 20) * 0.1)::numeric, 1), i % 5, i % 17, i % 6, 80 + i % 20, i % 4 = 0, 'published', (i % 6) * 250, case when i % 9 = 0 then 'closed' else 'open' end, ${at(i)}
+      from generate_series(1, 230) i`;
+    const crCount = await count(sql`select count(*)::int as n from creators where status = 'published'`);
+    for (const sort of ["recommended", "followers", "rating", "new", "price_asc"]) await pages(`creators by ${sort}`, reader, `/v1/market/creators?sort=${sort}`, 200, crCount, 43);
+
+    await sql`
+      insert into reviews (id, order_id, creator_id, buyer_name, rating, scores, text, created_at)
+      select ${tag} || '_rev_' || i, 'none', ${me}, 'ผู้ซื้อ ' || i, 5, '{"response":5,"service":5,"skill":5,"value":5}', 'ดี', ${at(i)} from generate_series(1, 70) i`;
+    const revs = await pages("reviews", null, `/v1/market/creators/${me}/reviews`, 50, 70, 20);
+    const profile = (await call(null, "GET", `/v1/market/creators/p${run}`)).body;
+    check("reviews: a profile opens with the first page and says where it goes on", profile.reviews.length === 50 && profile.reviewsPage.total === 70 && JSON.stringify(profile.reviews.map((r: any) => r.id)) === JSON.stringify(revs.ids.slice(0, 50)), profile.reviewsPage);
+    const rest = (await call(null, "GET", `/v1/market/creators/p${run}/reviews?cursor=${profile.reviewsPage.nextCursor}`)).body;
+    check("reviews: the rest follow from there", rest.items.length === 20 && rest.nextCursor === null && rest.items[0].id === revs.ids[50], { n: rest.items?.length });
+
+    await sql`
+      insert into deal_invites (id, token, creator_id, title, price, expires_at, created_at)
+      select ${tag} || '_deal_' || i, ${tag} || '_' || i, ${me}, 'ดีล ' || i, 900, now() + interval '5 days', ${at(i)} from generate_series(1, 64) i`;
+    await pages("deal links", reader, "/v1/market/deals", 50, 64, 15);
+    check("deal links: only their own", (await stranger.get("/v1/market/deals")).body.total === 0);
+
+    await sql`
+      insert into creator_videos (id, user_id, title, url, bytes, project_json, created_at)
+      select ${tag} || '_vid_' || i, ${reader.id}, 'คลิป ' || i, 'https://example.test/' || i || '.mp4', 10, case when i % 3 = 0 then '{"v":1}'::jsonb end, ${at(i)} from generate_series(1, 320) i`;
+    await pages("videos", reader, "/v1/hub/videos", 300, 320, 24);
+    const made = await pages("videos with a project", reader, "/v1/hub/videos?project=1", 300, 106, 30);
+    check("videos: a list never carries the project itself", made.items.every((v) => v.hasProject && !v.projectJson));
+
+    await sql`
+      insert into templates (id, title, description, category, tags, aspect_ratio, duration, slot_count, spec, cover, preview_video, author_id, author_name, author_handle, price, uses, source, status, created_at)
+      select ${tag} || '_tpl_' || i, 'เทมเพลต ' || i, '', t.category, '[]', t.aspect_ratio, t.duration, t.slot_count, t.spec, t.cover, case when i % 4 = 0 then '/x.mp4' end, 'nobody', 'ใคร', 'who', (i % 3) * 20, i % 8, case when i % 5 = 0 then 'edity' else 'community' end, 'published', ${at(i)}
+      from generate_series(1, 520) i, (select * from templates order by id limit 1) t`;
+    const tplCount = await count(sql`select count(*)::int as n from templates where status = 'published'`);
+    for (const sort of ["recommended", "popular", "new"]) await pages(`templates by ${sort}`, null, `/v1/templates?sort=${sort}`, 500, tplCount, 90);
+    const paid = await count(sql`select count(*)::int as n from templates where status = 'published' and price > 0`);
+    await pages("paid templates", null, "/v1/templates?sort=paid", 500, paid, 48);
+
+    await sql`
+      insert into sounds (id, kind, title, label, category, duration, url, licence, created_at)
+      select ${tag} || '_snd_' || i, case when i % 2 = 0 then 'music' else 'sfx' end, ${tag}, 'เสียง ' || (i % 40), 'cat' || (i % 3), 3, '/x.mp3', 'CC0', now() from generate_series(1, 430) i`;
+    const sndCount = await count(sql`select count(*)::int as n from sounds where status = 'published'`);
+    await pages("sounds", null, "/v1/sounds", 400, sndCount, 100);
+    await pages("sounds of one kind, searched", null, `/v1/sounds?kind=music&q=${tag}`, 400, 215, 50);
+
+    await sql`
+      insert into credit_ledger (user_id, kind, run_id, amount, charged, balance, created_at)
+      select ${reader.id}, case when i % 2 = 0 then 'plan' else 'analyze' end, case when i <= 60 then ${tag} || (i / 2) end, -1, -1, 0, now() - make_interval(mins => i / 4) from generate_series(1, 120) i`;
+    const lines = await count(sql`select count(distinct coalesce(run_id, id::text))::int as n from credit_ledger where user_id = ${reader.id}`);
+    const credit = await pages("credit history", reader, "/v1/credits/history", 40, lines, 11);
+    check("credit history: one edit stays one line", credit.items.filter((e) => e.id === `${tag}5`).length === 1 && credit.items.find((e) => e.id === `${tag}5`).credits === -2, credit.items.find((e) => e.id === `${tag}5`));
+    const oldHistory = (await reader.get("/v1/credits/history")).body;
+    check("credit history: apps from before pages still find `entries`", oldHistory.entries.length === 40 && oldHistory.entries[0].id === oldHistory.items[0].id);
+
+    await sql`
+      insert into campaigns (id, employer_user_id, title, status, created_at)
+      select ${tag} || '_cmp_' || i, ${buyer.id}, 'แคมเปญ ' || i, case when i % 4 = 0 then 'completed' else 'open' end, ${at(i)} from generate_series(1, 130) i`;
+    const camps = await pages("campaigns", buyer, "/v1/employer/campaigns", 100, 130, 30);
+    check("campaigns: closed ones come last across pages", camps.items.findIndex((x) => x.status === "completed") === 98, camps.items.findIndex((x) => x.status === "completed"));
+    await pages("campaigns that take people", buyer, "/v1/employer/campaigns?open=1", 100, 98, 20);
+
+    await sql`
+      insert into campaign_members (id, campaign_id, creator_id, status, created_at, updated_at)
+      select ${tag} || '_mem_' || i, ${tag} || '_cmp_' || i, ${me}, case when i % 3 = 0 then 'invited' else 'applied' end, now(), ${at(i)} from generate_series(1, 130) i`;
+    const unhired = await count(sql`select count(*)::int as n from campaign_members m join campaigns c on c.id = m.campaign_id where m.creator_id = ${me} and c.status <> 'completed'`);
+    const asks = await pages("invitations", reader, "/v1/hub/invites", 100, unhired, 25);
+    const invited = asks.items.filter((x) => x.status === "invited").length;
+    check("invitations: the unanswered ones lead, and the answer counts them", invited > 0 && asks.items.slice(0, invited).every((x) => x.status === "invited") && asks.first.waiting === invited, asks.first.waiting);
+
+    await sql`
+      insert into ugc_pack_orders (id, employer_user_id, pack_id, clips_total, clips_used, price_thb, created_at)
+      select ${tag} || '_pck_' || i, ${buyer.id}, 'starter5', 5, i % 6, 100, ${at(i)} from generate_series(1, 60) i`;
+    const packs = (await buyer.get("/v1/employer/packs")).body;
+    const packs2 = (await buyer.get(`/v1/employer/packs?cursor=${packs.nextCursor}`)).body;
+    check("prepaid packs go on after the first 50", packs.orders.length === 50 && packs.total === 60 && packs2.orders.length === 10 && packs2.nextCursor === null && packs.packs.length > 0, { n: packs.orders?.length, total: packs.total });
+    check("prepaid packs with clips left", (await buyer.get("/v1/employer/packs?open=1")).body.total === 50);
+
+    await sql`
+      insert into media_inquiries (id, creator_id, brand_name, contact, status, created_at)
+      select ${tag} || '_inq_' || i, ${me}, 'แบรนด์ ' || i, 'x', case when i % 2 = 0 then 'new' else 'replied' end, ${at(i)} from generate_series(1, 75) i`;
+    const inq = await pages("inquiries", reader, "/v1/mediakit/hub/inquiries", 50, 75, 20);
+    const radar = (await reader.get("/v1/mediakit/hub/radar")).body;
+    check("inquiries: the radar opens with the first page", radar.inquiries.length === 50 && radar.inquiriesPage.total === 75 && radar.inquiries[49].id === inq.ids[49] && !!radar.inquiriesPage.nextCursor);
+
+    await sql`
+      insert into payouts (id, user_id, source, ref, gross_thb, net_thb, created_at)
+      select ${tag} || '_pay_' || i, ${reader.id}, 'order', ${tag} || ':' || i, 100, 90, ${at(i)} from generate_series(1, 115) i`;
+    await pages("payouts", reader, "/v1/hub/finance/payouts", 100, 115, 40);
+    const books = (await reader.get("/v1/hub/finance/summary")).body;
+    check("payouts: the summary opens with the first page", books.payouts.length === 100 && books.payoutsPage.total === 115 && !!books.payoutsPage.nextCursor);
+
+    await sql`
+      insert into style_packs (id, author_id, author_name, author_handle, title, price, dna, sales, created_at)
+      select ${tag} || '_stp_' || i, ${buyer.id}, 'ใคร', 'who', 'สไตล์ ' || i, 0, '{"summary":"สั้น"}', i % 6, ${at(i)} from generate_series(1, 125) i`;
+    const packCount = await count(sql`select count(*)::int as n from style_packs where status = 'published'`);
+    const styles = await pages("style packs", reader, "/v1/style-packs", 100, packCount, 30);
+    const last = styles.ids[styles.ids.length - 1];
+    check("a style pack from the last page opens by itself", (await reader.get(`/v1/style-packs/${last}`)).body.pack?.id === last && !("dna" in (await reader.get(`/v1/style-packs/${last}`)).body.pack));
+    check("a style pack that is not there", (await reader.get("/v1/style-packs/none")).status === 404);
+
+    // orders: every step, on both sides, with the details that change whose move it is
+    await sql`
+      insert into orders (id, buyer_id, buyer_name, creator_id, creator_name, title, package_name, price, buyer_fee, creator_fee, days, revisions_allowed, status, created_at, events, messages,
+        sends_product, tracking_no, product_received_at, terms_text, creator_agreed_at, spark_ads_days, spark_code, needs_post, editable_handoff)
+      select ${tag} || '_ord_' || i, case when i % 3 = 0 then ${reader.id} else ${buyer.id} end, 'ผู้ซื้อ', case when i % 3 = 0 then ${other} else ${me} end, 'ผู้ทำ', 'งาน ' || i, 'แพ็ก', 1000, 50, 100, 7, 2,
+        (array['awaiting_payment', 'in_progress', 'draft_submitted', 'revision_requested', 'draft_approved', 'posted', 'completed', 'cancelled', 'disputed', 'refunded'])[1 + (i * 7) % 10], ${at(i)},
+        jsonb_build_array(jsonb_build_object('at', to_char(now() - make_interval(mins => (i * 37) % 900), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'status', 'in_progress', 'by', 'buyer')),
+        (select coalesce(jsonb_agg(jsonb_build_object('id', 'm' || m, 'at', to_char(now() - make_interval(mins => 1000 - m), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'from', 'buyer', 'text', 'ข้อความ ' || m) order by m), '[]') from generate_series(1, i % 40) m),
+        i % 4 = 0, case when i % 8 = 0 then 'TH1' else '' end, case when i % 16 = 0 then now() end, case when i % 5 = 0 then 'ข้อตกลง' else '' end, case when i % 10 = 0 then now() end,
+        case when i % 6 = 0 then 30 else 0 end, case when i % 12 = 0 then 'code' else '' end, i % 7 <> 0, i % 9 = 0
+      from generate_series(1, 240) i`;
+    const orders = await pages("orders", reader, "/v1/market/orders", 200, 240, 33);
+    // the rules as the screens have them (nextOf on the web, employerNext and creatorNext in the apps)
+    const over = (o: any) => ["completed", "cancelled", "refunded"].includes(o.status);
+    const theirs = (o: any) => {
+      if (o.buyerId === reader.id) return ["in_progress", "revision_requested"].includes(o.status) && o.sendsProduct && !o.productReceivedAt ? !o.trackingNo : ["awaiting_payment", "draft_submitted", "posted"].includes(o.status);
+      const code = !!o.sparkAdsDays && o.needsPost !== false && !o.sparkCode;
+      if (o.status === "in_progress") return o.termsText && !o.creatorAgreedAt ? true : o.sendsProduct && !o.productReceivedAt ? !!o.trackingNo : true;
+      return ["revision_requested", "draft_approved"].includes(o.status) || (o.status === "posted" && code) || (o.status === "completed" && (code || (!!o.editableHandoff && !o.hasProject)));
+    };
+    const set = (xs: any[]) => JSON.stringify(xs.map((o) => o.id).sort());
+    const only: [string, (o: any) => boolean][] = [
+      ["state=waiting", theirs],
+      ["state=moving", (o) => !theirs(o) && !over(o)],
+      ["state=done", (o) => !theirs(o) && over(o)],
+      ["state=open", (o) => !over(o)],
+      ["state=finished", (o) => ["completed", "refunded"].includes(o.status)],
+      ["side=buyer", (o) => o.buyerId === reader.id],
+      ["side=creator&state=waiting", (o) => o.buyerId !== reader.id && theirs(o)],
+      ["side=buyer&state=done", (o) => o.buyerId === reader.id && !theirs(o) && over(o)],
+    ];
+    for (const [query, want] of only) {
+      const got = await walk(reader, `/v1/market/orders?${query}`, 17);
+      check(`orders: ${query}`, set(got.items) === set(orders.items.filter(want)) && got.totals.every((t) => t === orders.items.filter(want).length) && got.items.length > 3, { got: got.items.length, want: orders.items.filter(want).length });
+    }
+    const n = orders.first.counts;
+    const size = (want: (o: any) => boolean) => orders.items.filter(want).length;
+    check("orders: the counts match the rows", n.waiting === size(theirs) && n.moving === size(only[1][1]) && n.done === size(only[2][1]) && n.buying === 80 && n.selling === 160, n);
+    const bySide = (await reader.get("/v1/market/orders?side=buyer&limit=1")).body.counts;
+    check("orders: the counts follow the side, not the state", bySide.waiting === size((o) => o.buyerId === reader.id && theirs(o)) && bySide.buying === 80 && bySide.selling === 160, bySide);
+    const rank = (o: any) => (theirs(o) ? 0 : over(o) ? 2 : 1);
+    const turn = await walk(reader, "/v1/market/orders?sort=turn", 33);
+    check("orders by turn: what waits first, what is over last, newest first in each", turn.items.length === 240 && turn.items.every((o, x) => !x || rank(turn.items[x - 1]) < rank(o) || (rank(turn.items[x - 1]) === rank(o) && turn.items[x - 1].createdAt >= o.createdAt)));
+    const lastAt = (o: any) => [o.createdAt, o.events.at(-1)?.at, o.messages.at(-1)?.at].filter(Boolean).sort().at(-1);
+    const isDone = (o: any) => over(o) && !theirs(o);
+    const active = await walk(reader, "/v1/market/orders?sort=activity", 33);
+    check("orders by activity: the latest message or step first, what is over last", active.items.length === 240 && active.items.every((o, x) => !x || (isDone(active.items[x - 1]) ? 1 : 0) < (isDone(o) ? 1 : 0) || (isDone(active.items[x - 1]) === isDone(o) && lastAt(active.items[x - 1]) >= lastAt(o))));
+    check("orders: a page carries the newest 30 messages of each, the old call all", active.items.find((o) => o.id === `${tag}_ord_39`).messages.length === 30 && active.items.find((o) => o.id === `${tag}_ord_39`).messages.at(-1).id === "m39" && (await walk(reader, "/v1/market/orders", "")).items.find((o) => o.id === `${tag}_ord_39`).messages.length === 39);
+
+    // chat
+    const room = `${tag}_ord_1`;
+    await sql`
+      update orders set status = 'in_progress', contact_unlocked = true,
+        messages = (select jsonb_agg(jsonb_build_object('id', 'c' || m, 'at', to_char(now() - make_interval(mins => 1000 - m), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'from', 'buyer', 'text', 'ข้อความ ' || m) order by m) from generate_series(1, 130) m)
+      where id = ${room}`;
+    const whole = (await reader.get(`/v1/market/orders/${room}`)).body;
+    check("chat: an app from before pages still gets every message", whole.order.messages.length === 130 && whole.messagesPage.nextCursor === null && whole.messagesPage.total === 130, whole.messagesPage);
+    const open = (await reader.get(`/v1/market/orders/${room}?messages=40`)).body;
+    check("chat: a room opens with the newest messages, oldest of them first", open.order.messages.length === 40 && open.order.messages[0].id === "c91" && open.order.messages[39].id === "c130" && open.messagesPage.total === 130, open.messagesPage);
+    const sent = (await buyer.post(`/v1/market/orders/${room}/messages?messages=40`, { text: "ข้อความที่เพิ่งส่ง" })).body;
+    check("chat: sending answers with the newest too", sent.order.messages.length === 40 && sent.order.messages[39].text === "ข้อความที่เพิ่งส่ง" && sent.messagesPage.total === 131, sent.messagesPage);
+    let older: any[] = [];
+    let next = open.messagesPage.nextCursor;
+    let steps = 0;
+    while (next && steps++ < 20) {
+      const r = (await reader.get(`/v1/market/orders/${room}/messages?limit=25&cursor=${next}`)).body;
+      older = [...r.items, ...older];
+      next = r.nextCursor;
+    }
+    check("chat: older pages lead back to the first message, a new one in between changes nothing", older.length === 90 && older[0].id === "c1" && older[89].id === "c90" && steps === 4, { n: older.length, steps });
+    check("chat: not for others", (await stranger.get(`/v1/market/orders/${room}/messages`)).status === 404 && (await call(null, "GET", `/v1/market/orders/${room}/messages`)).status === 401);
+
+    await sql`
+      insert into review_links (id, token, owner_id, video_id, order_id, video_url, title, created_at)
+      select ${tag} || '_lnk_' || i, ${tag} || 'tk' || i, ${reader.id}, ${tag} || '_vid_' || (1 + i % 4), case when i % 10 = 0 then ${room} end, 'https://example.test/v.mp4', 'ลิงก์ ' || i, ${at(i)} from generate_series(1, 215) i`;
+    await pages("review links", reader, "/v1/reviews/mine", 200, 215, 50);
+    await pages("review links of one clip", reader, `/v1/reviews/mine?video=${tag}_vid_2`, 200, 54, 20);
+    check("review links of one order", (await reader.get(`/v1/reviews/mine?order=${room}`)).body.total === 21);
+
+    // what a cursor may not be
+    const jobCursor = (await call(null, "GET", "/v1/market/jobs?limit=2")).body.nextCursor;
+    const craft = (...x: unknown[]) => Buffer.from(JSON.stringify(x)).toString("base64url");
+    for (const [what, path] of [
+      ["rubbish", "/v1/market/jobs?cursor=%00abc"],
+      ["one of another list", `/v1/market/services?cursor=${jobCursor}`],
+      ["one of another order", `/v1/market/services?sort=rating&cursor=${(await call(null, "GET", "/v1/market/services?limit=2")).body.nextCursor}`],
+      ["a date that is none", `/v1/market/jobs?cursor=${craft("jobs", true, "2026-99-99T00:00:00Z", "x")}`],
+      ["SQL in place of a date", `/v1/market/jobs?cursor=${craft("jobs", true, "now()); drop table jobs; --", "x")}`],
+      ["a value of the wrong kind", `/v1/market/jobs?cursor=${craft("jobs", "yes", "2026-01-01T00:00:00Z", "x")}`],
+      ["too few values", `/v1/market/jobs?cursor=${craft("jobs", true)}`],
+    ]) {
+      const r = await call(null, "GET", path);
+      check(`a cursor that is ${what} is refused`, r.status === 400 && r.body.code === "cursor", r);
+    }
+    check("odd limits are brought into range", (await Promise.all(["0", "-5", "abc", "1e9", "2.9"].map((l) => call(null, "GET", `/v1/market/jobs?limit=${l}`)))).map((r) => r.body.items?.length).join() === "1,1,300,300,2");
+
+    for (const [table, kind] of [["review_links", "lnk"], ["orders", "ord"], ["style_packs", "stp"], ["payouts", "pay"], ["media_inquiries", "inq"], ["ugc_pack_orders", "pck"], ["campaign_members", "mem"], ["campaigns", "cmp"], ["sounds", "snd"], ["templates", "tpl"], ["creator_videos", "vid"], ["deal_invites", "deal"], ["reviews", "rev"], ["creators", "cr"], ["services", "svc"], ["jobs", "job"]])
+      await sql`delete from ${sql(table)} where id like ${`${tag}\\_${kind}\\_%`}`;
   }
 
   section("deleting an account");

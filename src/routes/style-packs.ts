@@ -10,6 +10,7 @@ import { byKey, fromRows, insert, save, STYLE_PACKS, STYLES } from "../db/tables
 import { requireUser, type Env } from "../lib/auth";
 import { blobPath, servedUrl } from "../lib/blob";
 import { bad, id, int, notFound, now, str, toResponse } from "../lib/http";
+import { asked, page } from "../lib/page";
 import { addPackStyle } from "../lib/payments";
 import { MARKET_CATEGORIES, STYLE_PACK_PRICE, type StylePack, type User } from "../shared/api/types";
 
@@ -70,14 +71,23 @@ export const stylePacks = new Hono<Env>()
       const uid = c.get("user")?.id;
       const q = str(c.req.query("q"), 80);
       const category = str(c.req.query("category"), 40);
-      const rows = await sql`
-        select * from style_packs where status = 'published'
+      const { rows, ...more } = await page(asked(c), {
+        name: "style-packs",
+        max: 100,
+        select: sql`*`,
+        from: sql`style_packs`,
+        order: [
+          { by: sql`sales`, type: "number", desc: true },
+          { by: sql`created_at`, type: "time", desc: true },
+          { by: sql`id`, type: "text" },
+        ],
+        where: sql`status = 'published'
         ${category ? sql`and category = ${category}` : sql``}
-        ${q ? sql`and concat_ws(' ', title, description, author_name) ilike ${contains(q)}` : sql``}
-        order by sales desc, created_at desc, id limit 100`;
+        ${q ? sql`and concat_ws(' ', title, description, author_name) ilike ${contains(q)}` : sql``}`,
+      });
       const has = await ownedBy(uid);
       const items = fromRows(STYLE_PACKS, rows).map((p) => card(p, p.authorId === uid || has.has(p.id)));
-      return c.json({ items, total: items.length });
+      return c.json({ items, ...more });
     } catch (e) {
       return toResponse(e);
     }
@@ -90,6 +100,19 @@ export const stylePacks = new Hono<Env>()
       const bought = fromRows(STYLE_PACKS, await sql`select sp.* from style_pack_purchases p join style_packs sp on sp.id = p.pack_id where p.user_id = ${u.id} order by p.created_at desc`).map((p) => card(p, true));
       const [earn] = await sql`select coalesce(sum(net_thb), 0)::int as net from payouts where user_id = ${u.id} and source = 'style_pack' and status <> 'void'`;
       return c.json({ made, bought, earningsNetThb: earn.net });
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
+  /** one pack, for its own screen: the list comes in pages, so it may not hold the one a link names */
+  .get("/:id", async (c) => {
+    try {
+      const uid = c.get("user")?.id;
+      const p = await byKey(sql, STYLE_PACKS, c.req.param("id"));
+      const owned = !!p && !!uid && (p.authorId === uid || (await ownedBy(uid)).has(p.id));
+      if (!p || (p.status !== "published" && !owned)) throw notFound("สไตล์นี้");
+      return c.json({ pack: card(p, owned) });
     } catch (e) {
       return toResponse(e);
     }

@@ -965,9 +965,42 @@ export const SOUND_CATEGORIES: Record<SoundKind, Record<string, string>> = {
   },
 };
 
-export interface Paged<T> {
-  items: T[];
+/**
+ * Where a list goes on. Ask for the next page with `?cursor=<nextCursor>` and the same filters,
+ * sort and `limit`. A list asked for without `limit` answers with as many rows as it always did.
+ */
+export interface PageInfo {
+  /** null when there is nothing after this page */
+  nextCursor: string | null;
+  /** how many there are in all, on every page */
   total: number;
+}
+
+export interface Paged<T> extends PageInfo {
+  items: T[];
+}
+
+/**
+ * GET /v1/market/orders. `side=buyer|creator` keeps the orders this person pays for or works on;
+ * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded) or
+ * finished (completed or refunded). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
+ * the latest message or step first with what is over last, anything else the newest order first.
+ * With `limit`, an order carries its newest 30 messages only.
+ */
+export interface OrdersPage extends Paged<Order> {
+  counts: OrderCounts;
+}
+
+/** this person's orders, whatever `state` was asked for; the first three follow `side`, the last two do not */
+export interface OrderCounts {
+  /** the next step is theirs */
+  waiting: number;
+  /** running, and the next step is the other side's or Edity's */
+  moving: number;
+  /** completed, cancelled or refunded, with nothing left to hand over */
+  done: number;
+  buying: number;
+  selling: number;
 }
 
 /* ---------------- admin console (/admin, /v1/admin/*) ---------------- */
@@ -1564,7 +1597,9 @@ export interface BrandViewRadar {
   inquiries30d: number;
   recentEvents?: { id: string; at: string; action: string; company: string; category: string; targetId?: string }[];
   topTargets?: { targetId: string; label: string; clicks: number }[];
+  /** what waits for an answer first; the first page of GET /v1/mediakit/hub/inquiries */
   inquiries: MediaInquiry[];
+  inquiriesPage: PageInfo;
 }
 
 /* ---------------- Thai Creator Finance & Tax Suite ---------------- */
@@ -1599,7 +1634,9 @@ export interface FinanceSummary {
   byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
   taxInfo: CreatorTaxInfo;
   /** what Edity owes or has paid this account */
+  /** the newest; the first page of GET /v1/hub/finance/payouts */
   payouts: Payout[];
+  payoutsPage: PageInfo;
 }
 
 /* ---------------- B2B Employer Plans, Campaigns & UGC Packs ---------------- */

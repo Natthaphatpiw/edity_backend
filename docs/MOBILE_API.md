@@ -54,7 +54,7 @@ The API does not check `Origin`, cookies or CSRF. CORS only limits browsers, so 
 - Money is whole baht, fields end in `Thb` or are named `price`, `amount`, `budgetMin`. Credits are whole numbers and can be negative.
 - Ids are strings with a prefix (`usr_`, `ord_`, `job_`…). Do not parse them.
 - Absent optional fields are omitted. Decode unknown keys and unknown enum values without failing: rows can carry extra keys (for example `bytes` and `status` on a sound), and enums grow.
-- Lists answer `{ "items": [...], "total": n }` (`Paged<T>`). **There is no paging**: `total` is the length of what was sent. Each list has a fixed cap, given in section 4.
+- Lists answer `{ "items": [...], "nextCursor": "…" | null, "total": n }` (`Paged<T>`) and come in pages: see 1.6.
 
 ### 1.4 Errors
 
@@ -98,6 +98,26 @@ Network timeouts: 30 s is fine for normal calls. Direct (not queued) AI calls ca
 | `data:image/…;base64,…` | `User.image` and template covers can be data URLs |
 
 ---
+
+### 1.6 Lists in pages
+
+Every list marked "pages of ≤n" in section 4 takes two parameters and answers `{items, nextCursor, total}`:
+
+| | |
+|---|---|
+| `limit` | Rows per page, 1 to n. **Send it.** Without it the answer holds n rows, as it did before there were pages, so an app from before them keeps what it had |
+| `cursor` | The `nextCursor` of the page before, untouched. Same filters, same `sort` |
+| `total` | How many rows the filters match in all, on every page. Show this one, never the number of rows read so far |
+| `nextCursor` | `null` on the last page |
+
+- A cursor names the last row sent, not a position. Rows that come or go while somebody scrolls never make another row appear twice or go missing. A row that moves to another place in the order (a post that gets promoted, an order with a new message) can come a second time: **drop rows whose `id` is already on screen.**
+- What a list is filtered or split by has to be asked of the server (`side`, `state`, `open=1`, `project=1`…). Filtering a page on the device gives short or empty pages and wrong counts.
+- 400 with `code: "cursor"`: the cursor is not one of this list in this order. Start again from the first page.
+- Pull to refresh, a changed filter and a changed sort start again without a cursor.
+
+**The messages of an order run backwards.** `GET /v1/market/orders/:id?messages=40` gives the room with its newest 40 messages and `messagesPage: {nextCursor, total}`. `GET /v1/market/orders/:id/messages?limit=40&cursor=` gives the ones before them. The messages of a page come oldest first, ready to go above what is on screen. Send `?messages=40` with `/actions`, `/messages` and `/review` too: they answer with the whole room. When such an answer arrives while older messages are on screen, keep those that are older than its first message. Without `messages` the room holds every message and `nextCursor` is null.
+
+The room draws `events` between the messages and the server always sends all events. While `nextCursor` is not null, hide the events older than the oldest message on screen, or they would pile up above it.
 
 ## 2. Sign-in
 
@@ -304,7 +324,7 @@ Header names, for the same words in the tab bar: `หน้าแรก` home, `
 | Call | Answer |
 |---|---|
 | (auth) `GET /v1/credits?run=<runId>` | `CreditSummary`; `runSpent` only when `run` is given. `typical` holds the "about N credits" numbers |
-| (auth) `GET /v1/credits/history` | `{entries: CreditEntry[]}`, newest 40, one line per edit. Labels for `what`: A.4 |
+| (auth) `GET /v1/credits/history` | `{items: CreditEntry[], nextCursor, total}`, pages of ≤40, newest first, one line per edit. The same rows are also in `entries`, the old name. Labels for `what`: A.4 |
 
 Show a history line as: `free` → `ฟรี (ปกติ N)`; positive → `+N`; 0 → `น้อยกว่า 1`.
 
@@ -393,14 +413,14 @@ Errors: 400 input, 404 nothing found, 413 source too large, 422 blocked by the p
 | (open) `GET /v1/uploads/status` | → `{ready: boolean, access: "public"\|"private"\|null, maxBytes: 524288000, prefix: string}` |
 | (auth) `POST /v1/uploads` | `{kind \| orderId, name, contentType, size?}` → `UploadTarget` `{method, url, headers}` (new), or a token for an upload in parts. Both in 5.3 |
 | (open) `GET /v1/files/*` | The file itself (1.5) |
-| (open) `GET /v1/sounds?kind=music\|sfx&category=&q=` | → `{items: Sound[], total}`, ≤400. `url` can be relative. Categories: A.1 |
+| (open) `GET /v1/sounds?kind=music\|sfx&category=&q=` | → `Paged<Sound>`, pages of ≤400. Search and category are for the server: a page is not the library. `url` can be relative. Categories: A.1 |
 | (open) `POST /v1/events` | `{kind: "view"\|"editor_open"\|"export"\|"template_use", path, visitor: 8–64 chars}` → 204. Anonymous usage count. The web keeps `v_<20 hex>` per install and sends nothing when the browser asks not to be tracked |
 
 ### 4.6 Templates `/v1/templates`
 
 | Call | Body → answer |
 |---|---|
-| (open) `GET /?q=&category=&sort=` | sort `recommended` (default), `popular`, `new`, `free`, `paid` → `{items: (Template & {saved, owned})[], total}`, ≤500. **Each item carries its full spec, so this answer is large.** Ask for it once and keep it |
+| (open) `GET /?q=&category=&sort=` | sort `recommended` (default), `popular`, `new`, `free`, `paid` → `Paged<Template & {saved, owned}>`, pages of ≤500. **Each item carries its full spec, so ask for small pages** (24) |
 | (auth) `GET /mine` | → `{made: Template[], saved: Template[], bought: Template[], earnings: number, exportsThisMonth: number}` |
 | (open) `GET /:id` | → `{template, related: Template[] ≤6}` |
 | (open) `POST /:id/use` | → `{spec: TemplateSpec, template}`. Counts a use and returns the full spec. Signed out works for free ones. 402 `plan` when it is paid and not owned |
@@ -417,7 +437,8 @@ A paid template the caller does not own comes as an **outline** everywhere: slot
 
 | Call | Body → answer |
 |---|---|
-| (open) `GET /?q=&category=` | → `{items: StylePack[], total}`, ≤100 |
+| (open) `GET /?q=&category=` | → `Paged<StylePack>`, pages of ≤100 |
+| (open) `GET /:id` | → `{pack: StylePack}`. One pack, for a screen opened by a link. 404 |
 | (auth) `GET /mine` | → `{made: StylePack[], bought: StylePack[], earningsNetThb: number}` |
 | (auth) `POST /` | `{styleProfileId, title 3–60, description ≤400, category, price: 0 or 99–299, sampleBefore?, sampleAfter?, publish?}` → `{pack}`. Samples are clips of the own library; a paid pack needs `sampleAfter` |
 | (auth) `PATCH /:id` | Same fields → `{pack}` |
@@ -429,10 +450,11 @@ A paid template the caller does not own comes as an **outline** everywhere: slot
 | Call | Answer |
 |---|---|
 | (open) `GET /meta` | `{categories, platforms, fees}`: key → Thai label maps, and the fee constants |
-| (open) `GET /services?q=&category=&platform=&minFollowers=&maxPrice=&verified=1&sort=` | sort `recommended`, `rating`, `orders`, `price_asc`, `price_desc` → `{items: ServiceCard[], total}`, ≤300 |
-| (open) `GET /services/:id` | `{service: ServiceCard, creator: CreatorProfile, reviews: Review[] ≤50, more: ServiceCard[], similar: ServiceCard[] ≤4, mine: boolean}`. 404 for drafts of others |
-| (open) `GET /creators?q=&category=&platform=&style=&deal=&minFollowers=&maxPrice=&open=1&verified=1&sort=` | sort `recommended`, `followers`, `rating`, `new`, `price_asc` → `{items: CreatorCard[], total}`, ≤200. `saved` only when signed in |
-| (open) `GET /creators/:idOrHandle` | `{creator: CreatorProfile, services: ServiceCard[], reviews: Review[] ≤50, templates: Template[] (outlines), mine: boolean, saved?: boolean}` |
+| (open) `GET /services?q=&category=&platform=&minFollowers=&maxPrice=&verified=1&sort=` | sort `recommended`, `rating`, `orders`, `price_asc`, `price_desc` → `Paged<ServiceCard>`, pages of ≤300 |
+| (open) `GET /services/:id` | `{service: ServiceCard, creator: CreatorProfile, reviews: Review[] ≤50, reviewsPage: PageInfo, more: ServiceCard[], similar: ServiceCard[] ≤4, mine: boolean}`. 404 for drafts of others |
+| (open) `GET /creators?q=&category=&platform=&style=&deal=&minFollowers=&maxPrice=&open=1&verified=1&sort=` | sort `recommended`, `followers`, `rating`, `new`, `price_asc` → `Paged<CreatorCard>`, pages of ≤200. `saved` only when signed in |
+| (open) `GET /creators/:idOrHandle` | `{creator: CreatorProfile, services: ServiceCard[], reviews: Review[] ≤50, reviewsPage: PageInfo, templates: Template[] (outlines), mine: boolean, saved?: boolean}` |
+| (open) `GET /creators/:idOrHandle/reviews` | → `Paged<Review>`, pages of ≤50, newest first. `reviewsPage.nextCursor` above goes on here |
 
 A public `CreatorProfile` never holds `userId`; `score` is there once the creator has 3 finished orders and a rating. Cards that were paid to come first carry `boosted` (`featured` on jobs). Always label them `โปรโมต`.
 
@@ -458,8 +480,9 @@ interface OrderView {
 | Call | Body |
 |---|---|
 | (auth) `POST /` | `{serviceId, tier: "basic"\|"standard"\|"premium", note? ≤1000, editableHandoff?, sparkAdsDays?: 0\|30\|90\|365}` |
-| (auth) `GET /` | → `{items: Order[], total}`, ≤200, both sides. The caller is the buyer when `buyerId` equals their user id |
-| (auth) `GET /:id` | Also moves the order on when its 72 hours ran out |
+| (auth) `GET /?side=&state=&sort=` | → `OrdersPage`, pages of ≤200. `side`: `buyer` or `creator`, else both; the caller is the buyer when `buyerId` equals their user id. `state`: `waiting` (the next step is this person's), `moving`, `done`, `open` (not completed, cancelled or refunded), `finished` (completed or refunded). `sort`: `turn` (waiting, then moving, then done, newest first in each), `activity` (latest message or step first, done last), else newest first. `counts: {waiting, moving, done, buying, selling}` is about all orders, whatever `state` says; the first three follow `side`. With `limit` an order holds its newest 30 messages only |
+| (auth) `GET /:id?messages=40` | Also moves the order on when its 72 hours ran out. `messages`: see 1.6 |
+| (auth) `GET /:id/messages` | → `Paged<OrderMessage>`, pages of ≤100, backwards from the newest: see 1.6 |
 | (auth) `POST /:id/actions` | `{action: OrderAction, note?, link?, trackingNo?, carrier?, sparkCode?, editableProject?}` |
 | (auth) `POST /:id/messages` | `{text ≤1000, as?: "creator"}`. Phone numbers and LINE ids are masked until the order is paid |
 | (auth) `POST /:id/review` | `{scores: {response, service, skill, value}: 1–5 each, text ≤800}`. Buyer, once, after `completed` |
@@ -492,7 +515,7 @@ Money: the buyer pays `price + buyerFee + 300 (editable handoff)`; the creator g
 
 | Call | Body → answer |
 |---|---|
-| (open) `GET /?q=&category=&platform=` | → `{items: JobPost[], total}`, ≤300, promoted first, then newest |
+| (open) `GET /?q=&category=&platform=` | → `Paged<JobPost>`, pages of ≤300, promoted first, then newest |
 | (auth) `GET /mine` | → `{posted: JobPost[], offered: (Proposal & {job: JobPost})[]}` |
 | (open) `GET /:id` | → `{job: JobPost & {fixedPrice?: number}, isOwner: boolean, proposals: Proposal[], employer?: EmployerPublic}`. All proposals for the owner, only the own one for a creator |
 | (auth) `POST /` | below → `{job}` |
@@ -537,7 +560,7 @@ interface StructuredBrief {
 
 | Call | Body → answer |
 |---|---|
-| (auth) `GET /` | → `{items: DealInvite[]}`, ≤50 |
+| (auth) `GET /` | → `Paged<DealInvite>`, pages of ≤50 |
 | (auth) `POST /` | `{title 4–100, clientName? ≤80, price 300–1,000,000, days 1–90 (7), revisions 0–10 (2), deliverables ≤8 × ≤120, note? ≤1000, sparkAdsDays?, editableHandoff?, sendsProduct?, termsText? ≤2000}` → `{deal}`. 403 `profile`. 20 a day, the link lives 30 days |
 | (auth) `POST /:id/cancel` | → `{deal}` |
 | (open) `GET /:token` | → `{deal: DealInvite & {creator: CreatorCard}, mine: boolean, buyerFee: number, total: number}`. `deal.orderId` only for the two parties |
@@ -556,7 +579,7 @@ Share address: `https://www.edityaicreate.com/deal/<token>`.
 | (auth) `GET /services` | → `{items: Service[]}` |
 | (auth) `POST /services`, `PUT /services/:id` | below → `{service}`. Max 12 |
 | (auth) `DELETE /services/:id` | → `{ok: true}`. 400 when it has orders: set `status: "paused"` instead |
-| (auth) `GET /videos` | → `{items: CreatorVideo[]}`, ≤300, without the project (`hasProject`) |
+| (auth) `GET /videos?project=1` | → `Paged<CreatorVideo>`, pages of ≤300, without the project (`hasProject`). `project=1`: only clips that have one |
 | (auth) `GET /videos/:id` | → `{video: CreatorVideo & {projectJson?: Project}}` |
 | (auth) `POST /videos` | below → `SavedVideo` `{video, projectSaved?: false}` |
 | (auth) `PATCH /videos/:id` | `{title}` → `{video}` |
@@ -566,9 +589,10 @@ Share address: `https://www.edityaicreate.com/deal/<token>`.
 | (auth) `POST /planner/items` | Fields below → `{item: PlannerItem}` |
 | (auth) `PATCH /planner/items/:id` | Only the keys present change; `null` clears → `{item}` |
 | (auth) `DELETE /planner/items/:id` | → `{ok: true}` |
-| (auth) `GET /finance/summary?year=2026` | → `FinanceSummary`. `byMonth`, `byBrand` only on Pro |
+| (auth) `GET /finance/summary?year=2026` | → `FinanceSummary`. `byMonth`, `byBrand` only on Pro. `payouts` is the first page of the next call |
+| (auth) `GET /finance/payouts` | → `Paged<Payout>`, pages of ≤100, newest first |
 | (auth) `PUT /finance/tax-info` | `{fullName ≤120, taxId: 13 digits, address ≤300, promptPayId: 10, 13 or 15 digits, bankName ≤60, bankAccount ≤40}`, replaces all → `{taxInfo: CreatorTaxInfo}` |
-| (auth) `GET /invites` | → `{items: CampaignInvite[]}`, ≤100 |
+| (auth) `GET /invites?unhired=1` | → `Paged<CampaignInvite> & {waiting: number}`, pages of ≤100, unanswered first. `unhired=1` leaves out those that became an order; `waiting` counts the unanswered ones |
 | (auth) `POST /invites/:id` | `{accept: boolean, price? ≥100, message? ≤1000}` → `{status: "applied"\|"declined", price?}` |
 
 (`POST /v1/hub/plan` only works when the server runs in test payment mode. Do not build on it.)
@@ -668,7 +692,8 @@ All need a signed-in user. `tier` is optional. These are direct calls, up to 60 
 | (open) `GET /:handle` | → `PublicMediaKit` |
 | (open) `POST /:handle/event` | `{action: "view"\|"ratecard"\|"clip", targetId?}` → `{ok: true}` |
 | (open) `POST /:handle/inquire` | `{brandName 2–80, contact 4–120, budget?, message ≤1000, website: ""}` → `{ok: true}`. `website` is a trap for robots: send it empty or leave it out. 8 a day per address |
-| (auth) `GET /hub/radar` | → `BrandViewRadar` |
+| (auth) `GET /hub/radar` | → `BrandViewRadar`. `inquiries` is the first page of the next call |
+| (auth) `GET /hub/inquiries` | → `Paged<MediaInquiry>`, pages of ≤50, unanswered first |
 | (auth) `PUT /hub/config` | `MediaKitConfig` → `{mediaKit}`. `accent` `#rrggbb` (default `#1E7FC2`), `headline` ≤120, `featuredIds` ≤6 |
 | (auth) `PATCH /hub/inquiries/:id` | `{status: "new"\|"replied"\|"converted"}` → `{inquiry: MediaInquiry}` |
 
@@ -680,7 +705,7 @@ Share address: `https://www.edityaicreate.com/m/<handle>`.
 
 | Call | Body → answer |
 |---|---|
-| (auth) `GET /mine` | → `{items: ReviewLink[]}`, ≤200 |
+| (auth) `GET /mine?video=&order=` | → `Paged<ReviewLink>`, pages of ≤200. `video`, `order`: only the links of one clip or one order |
 | (auth) `POST /` | `{videoId, previewUrl, unprotected?, title? ≤120, accessMode?: "public"\|"password"\|"emails", password? 6–64, allowedEmails? ≤30, expiresDays? ≤90, orderId?, note? ≤1000}` → `{review}`. 402 `plan` (free: 1 link a month, links for an order are not counted) |
 | (auth) `PATCH /:id` | `{title?, accessMode?, password?, allowedEmails?, expiresDays?}` (`expiresDays: 0` = never) → `{review}` |
 | (auth) `POST /:id/version` | `{videoId, previewUrl or unprotected: true, note?}` → `{review}`, `round` + 1 |
@@ -713,8 +738,8 @@ Share address: `https://www.edityaicreate.com/m/<handle>`.
 | (auth) `PUT /saved/:creatorId`, `DELETE` | → `{saved: true}` / `{saved: false}`, ≤200 |
 | (auth) `POST /match` | `MatchRequest` (brief 20–1500) → `MatchResponse`, ≤5 results. 402 `plan` (free: 2 a month), 429 at 40 a day. Uses credits when `by` is `ai` |
 | (auth) `GET /plan` | → `{plan: EmployerPlanId, until?, plans: Record<EmployerPlanId, EmployerPlanInfo>, matchesThisMonth, monthlySpendThb, proSavingsThb}` |
-| (auth) `GET /packs` | → `{packs: UgcPackDef[], orders: UgcPackOrder[]}`. Buy with checkout kind `ugc_pack` |
-| (auth) `GET /campaigns` | → `{items: (Campaign & {memberCount, hiredCount})[]}`, ≤100 |
+| (auth) `GET /packs?open=1` | → `{packs: UgcPackDef[], orders: UgcPackOrder[], nextCursor, total}`, `orders` in pages of ≤50. `open=1`: only those with clips left. Buy with checkout kind `ugc_pack` |
+| (auth) `GET /campaigns?open=1` | → `Paged<Campaign & {memberCount, hiredCount}>`, pages of ≤100, completed last. `open=1`: without the completed ones |
 | (auth) `POST /campaigns` | below → `{campaign}` |
 | (auth) `GET /campaigns/:id` | → `{campaign: Campaign & {jobOpen, memberCount, hiredCount}, members: CampaignMember[], pack?: UgcPackOrder}` |
 | (auth) `PATCH /campaigns/:id` | Same fields, `publish`, `status: "active"\|"completed"` → `{campaign, askedAgain: number}` (how many creators must accept the changed terms again). On a campaign made from a pack the goal, budget, ad days, handoff and head count cannot be changed |
@@ -1248,7 +1273,7 @@ One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the 
 | 3 | **Buying digital goods.** Checkout is PromptPay + slip. Credits, Pro, Employer Pro, paid templates, style packs, boosts count as digital goods in the store rules and normally have to go through Apple's and Google's own billing. Paying a creator for work on an order is a service by a person and may stay outside | Selling anything in the app | large (medium to leave it out of version 1) | `src/lib/payments.ts`, `src/routes/payments.ts`, `src/lib/plans.ts`, new `src/lib/store-billing.ts` | **Yes, one line**: the check on `payment_orders.provider` allows only `promptpay_slip`, `manual`, `simulated`. `slip_ref` (unique) can hold the store's transaction id. Avoidable only by booking store sales as `manual`, which spoils the revenue report |
 | 4 | **No report or block** for users, jobs, templates, messages | App Store rule 1.2 and Google Play's user content policy ask for both | medium | New `src/routes/reports.ts`, admin list, filters in `src/routes/market.ts` | **Yes** (`reports`, `user_blocks`). A first version without it: mail the report to the team and hide blocked people on the device only |
 | 6 | Push implemented, real delivery pending (7.1) | Confirm receipt on QA devices | external | `src/lib/push*.ts` and native settings | `2026-12-16-mobile-push.sql` |
-| 10 | **Lists have no paging**, templates come with the full spec (up to 500) | Speed on mobile data | medium | `src/routes/templates.ts`, `market.ts`, `hub.ts`: `?limit=&cursor=`, and `?view=card` without `spec` | **No** |
+| 10 | Templates come with the full spec, in a list too. (Lists have pages since 2026-12-18, 1.6) | Speed on mobile data | low | `src/routes/templates.ts`: `?view=card` without `spec` | **No** |
 | 13 | **Projects and footage do not sync** between devices (6.5) | Start on the phone, finish on the web | large | New routes and storage; not proposed for version 1 | Yes |
 
 **Nothing depends on CORS.** The API answers calls without an `Origin`. Cookies and `Origin` matter only on the sign-in host (2.4).
@@ -2360,9 +2385,42 @@ export interface Sound {
   sourceUrl: string;
 }
 
-export interface Paged<T> {
-  items: T[];
+/**
+ * Where a list goes on. Ask for the next page with `?cursor=<nextCursor>` and the same filters,
+ * sort and `limit`. A list asked for without `limit` answers with as many rows as it always did.
+ */
+export interface PageInfo {
+  /** null when there is nothing after this page */
+  nextCursor: string | null;
+  /** how many there are in all, on every page */
   total: number;
+}
+
+export interface Paged<T> extends PageInfo {
+  items: T[];
+}
+
+/**
+ * GET /v1/market/orders. `side=buyer|creator` keeps the orders this person pays for or works on;
+ * `state` is waiting, moving or done as in `counts`, open (not completed, cancelled or refunded) or
+ * finished (completed or refunded). `sort=turn` puts what waits for this person first and what is over last, `sort=activity`
+ * the latest message or step first with what is over last, anything else the newest order first.
+ * With `limit`, an order carries its newest 30 messages only.
+ */
+export interface OrdersPage extends Paged<Order> {
+  counts: OrderCounts;
+}
+
+/** this person's orders, whatever `state` was asked for; the first three follow `side`, the last two do not */
+export interface OrderCounts {
+  /** the next step is theirs */
+  waiting: number;
+  /** running, and the next step is the other side's or Edity's */
+  moving: number;
+  /** completed, cancelled or refunded, with nothing left to hand over */
+  done: number;
+  buying: number;
+  selling: number;
 }
 
 /** what the web app counts about visits (POST /v1/events). No IP or personal data is stored */
@@ -2561,7 +2619,9 @@ export interface BrandViewRadar {
   inquiries30d: number;
   recentEvents?: { id: string; at: string; action: string; company: string; category: string; targetId?: string }[];
   topTargets?: { targetId: string; label: string; clicks: number }[];
+  /** what waits for an answer first; the first page of GET /v1/mediakit/hub/inquiries */
   inquiries: MediaInquiry[];
+  inquiriesPage: PageInfo;
 }
 
 export interface CreatorTaxInfo {
@@ -2595,7 +2655,9 @@ export interface FinanceSummary {
   byBrand: { brand: string; deals: number; total: number; paid: number; waiting: number; lastAt: string; avgPayDays?: number }[];
   taxInfo: CreatorTaxInfo;
   /** what Edity owes or has paid this account */
+  /** the newest; the first page of GET /v1/hub/finance/payouts */
   payouts: Payout[];
+  payoutsPage: PageInfo;
 }
 
 export type EmployerPlanId = "free" | "pro" | "agency";
