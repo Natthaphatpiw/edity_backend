@@ -227,7 +227,7 @@ side it started on.
 
 ## Projects in the account: `/v1/projects` 🔒
 
-`src/routes/projects.ts`. The timeline of a signed-in user's project, so it opens on another device; their footage only with `keepFiles`. Rules for a client: `docs/MOBILE_API.md` 4.22. Every request may carry `X-Edity-Account`, the account the projects on the device belong to: 409 `account` when somebody else is signed in.
+`src/routes/projects.ts`. The timeline of a signed-in user's project, so it opens on another device; their footage only with `keepFiles`. Rules for a client: `docs/MOBILE_API.md` 4.22. Every request, and `POST /v1/uploads`, may carry `X-Edity-Account`, the account the projects on the device belong to: 409 `account` when somebody else is signed in.
 
 | Method | Path | Notes |
 | --- | --- | --- |

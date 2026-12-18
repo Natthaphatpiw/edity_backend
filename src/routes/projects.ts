@@ -20,7 +20,7 @@
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
-import { requireUser, type Env } from "../lib/auth";
+import { requireUser, sameAccount, type Env } from "../lib/auth";
 import { blobPath, deleteBlob, statBlob, viewableUrl } from "../lib/blob";
 import { bad, HttpError, int, notFound, str, toResponse } from "../lib/http";
 import { asked, page } from "../lib/page";
@@ -117,12 +117,7 @@ const inClips = async (userId: string) =>
   (await sql`select distinct jsonb_path_query(project_json, '$.assets[*] ? (@.source == "upload").id') #>> '{}' as id from creator_videos where user_id = ${userId} and project_json is not null`).map((r) => String(r.id));
 
 export const projects = new Hono<Env>()
-  .use("*", async (c, next) => {
-    const meant = c.req.header("x-edity-account");
-    const u = c.get("user");
-    if (meant && u && meant !== u.id) return c.json({ error: "มีอีกบัญชีเข้าสู่ระบบในเครื่องนี้แล้ว โหลดหน้านี้ใหม่", code: "account" }, 409);
-    await next();
-  })
+  .use("*", sameAccount)
 
   .get("/", async (c) => {
     try {

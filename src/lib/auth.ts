@@ -41,3 +41,14 @@ export function requireUser(c: Context<Env>): User {
   if (!u) throw unauthorized();
   return u;
 }
+
+/**
+ * Two accounts on one device: X-Edity-Account names the account the projects on the device belong to.
+ * When somebody else is signed in by now, nothing may be read, written or uploaded in their name.
+ */
+export const sameAccount: MiddlewareHandler<Env> = async (c, next) => {
+  const meant = c.req.header("x-edity-account");
+  const u = c.get("user");
+  if (meant && u && meant !== u.id) return c.json({ error: "มีอีกบัญชีเข้าสู่ระบบในเครื่องนี้แล้ว โหลดหน้านี้ใหม่", code: "account" }, 409);
+  await next();
+};

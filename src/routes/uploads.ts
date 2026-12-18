@@ -29,7 +29,7 @@ import { generateClientTokenFromReadWriteToken, handleUpload, type HandleUploadB
 import { Hono } from "hono";
 import { sql } from "../db/sql";
 import { ENV } from "../env";
-import { requireUser, type Env } from "../lib/auth";
+import { requireUser, sameAccount, type Env } from "../lib/auth";
 import { blobAccess, blobPath, blobReady, localStore } from "../lib/blob";
 import { bad, HttpError, int, notFound, str, toResponse } from "../lib/http";
 import { underDailyLimit } from "../lib/limits";
@@ -173,6 +173,7 @@ export async function uploadStatus(): Promise<UploadStatus> {
 }
 
 export const uploads = new Hono<Env>()
+  .use("*", sameAccount)
   /** the web app uploads to Blob only when ready; see the header for where files go */
   .get("/status", async (c) => c.json(await uploadStatus()))
   .post("/", async (c) => {

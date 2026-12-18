@@ -954,7 +954,7 @@ After the commit the files go: pictures, videos, review copies, documents and te
 | (auth) `DELETE /:id?version=<version>` | → `DeletedProject`, also when it was gone already. `version` is the one this device last had (0: the account never had it). 409 `conflict` with `project` when the account is at another version: nothing was deleted |
 | (auth) `POST /files` | `KeepFileRequest` → `{file: ProjectFile}`: records a file just uploaded with kind `project` |
 
-**Whose projects.** Send `X-Edity-Account: <user id>` with every one of these calls: the id of the account the local store belongs to, not the one that happens to be signed in. 409 `account` means they are not the same person any more: stop the round, change nothing on the device, and read the session again.
+**Whose projects.** Send `X-Edity-Account: <user id>` with every one of these calls: the id of the account the local store belongs to, not the one that happens to be signed in. 409 `account` means they are not the same person any more: stop the round, change nothing on the device, and read the session again. `POST /v1/uploads` takes the same header, so footage never lands in the account of whoever signed in meanwhile: send it with kind `project`.
 
 **Saving.** `id` is the project's own id, made on the device that created it. Send `baseVersion`, the version this copy came from (0 for one that was never saved), and a new `saveId` for each save; when the answer gets lost, send the same body again and nothing happens twice. Save a few seconds after the last change, when the editor closes and when the app goes to the background, not on every stroke.
 
