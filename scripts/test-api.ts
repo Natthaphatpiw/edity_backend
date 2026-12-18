@@ -1110,6 +1110,12 @@ try {
     check("editing the campaign does not bring the post back", !!(await sql`select removed_at from jobs where id = ${camp.jobId}`)[0].removed_at && (await call(null, "GET", `/v1/market/jobs/${camp.jobId}`)).status === 404);
     await post(admin, "restore", rc.id);
     check("restoring does", (await shop.get(`/v1/employer/campaigns/${camp.id}`)).body.campaign.jobOpen === true && (await seller.get("/v1/hub/invites")).body.items.some((x: any) => x.id === asked.id) && (await shop.post(`/v1/employer/campaigns/${camp.id}/members/${member.id}/hire`)).status === 200);
+    const unpaid = async () => (await shop.get(`/v1/employer/campaigns/${camp.id}`)).body.members.find((m: any) => m.id === member.id)?.order;
+    const payable = await unpaid();
+    await post(admin, "takedown", rc.id);
+    const stuck = await unpaid();
+    await post(admin, "restore", rc.id);
+    check("a hire that is not paid yet is marked in the campaign while the post is down", payable?.status === "awaiting_payment" && !("stuck" in payable) && stuck?.stuck === true && !("stuck" in (await unpaid())), [payable, stuck]);
 
     /* ---- what cannot be taken down ---- */
     await report(reader, { target: "user", id: sellerCr, reason: "fake" });

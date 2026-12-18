@@ -1026,6 +1026,12 @@ export const REMOVED_NOTES = {
   review: "ทีม Edity นำรีวิวนี้ออกแล้ว มีแค่คุณที่ยังเห็น",
 } as const;
 
+/** Order.sourceRemoved, by what the order was made from: what both sides read instead of "pay" or "wait for the money" */
+export const SOURCE_REMOVED = {
+  service: "ไปต่อไม่ได้เพราะทีม Edity นำบริการนี้ออกแล้ว ยกเลิกออเดอร์นี้ได้",
+  job: "ไปต่อไม่ได้เพราะทีม Edity นำประกาศงานนี้ออกแล้ว ยกเลิกออเดอร์นี้ได้",
+} as const;
+
 /** the longest note with a report, and with an admin's decision */
 export const REPORT_NOTE_MAX = 1000;
 
@@ -1819,7 +1825,7 @@ export interface CampaignMember {
   /** the creator's message when they applied */
   message: string;
   orderId?: string;
-  order?: { id: string; status: OrderStatus; price: number; trackingNo: string; carrier: string; sparkCode: string; reviewToken?: string; postUrl: string; dueAt?: string };
+  order?: { id: string; status: OrderStatus; price: number; trackingNo: string; carrier: string; sparkCode: string; reviewToken?: string; postUrl: string; dueAt?: string; /** not paid yet and cannot be: one side blocked the other, or the post was taken down (Order.chatClosed, Order.sourceRemoved) */ stuck?: boolean };
   note: string;
   createdAt: string;
   updatedAt: string;
