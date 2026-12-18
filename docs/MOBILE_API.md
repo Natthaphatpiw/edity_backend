@@ -2713,7 +2713,7 @@ export interface CampaignMember {
   /** the creator's message when they applied */
   message: string;
   orderId?: string;
-  order?: { id: string; status: OrderStatus; price: number; trackingNo: string; carrier: string; sparkCode: string; reviewToken?: string; postUrl: string; dueAt?: string };
+  order?: { id: string; status: OrderStatus; price: number; trackingNo: string; carrier: string; sparkCode: string; reviewToken?: string; postUrl: string; dueAt?: string; /** not paid yet and cannot be: one side blocked the other, or the post was taken down (Order.chatClosed, Order.sourceRemoved) */ stuck?: boolean };
   note: string;
   createdAt: string;
   updatedAt: string;
