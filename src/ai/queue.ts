@@ -11,10 +11,8 @@
  * - the browser polls GET /v1/ai/jobs/:id
  * Without the QStash env vars (or with AI_QUEUE=off) the browser calls the stages directly.
  */
-import { randomBytes } from "node:crypto";
 import { Client, type WorkflowContext } from "@upstash/workflow";
 import { serve } from "@upstash/workflow/hono";
-import { sql } from "../db/sql";
 import { ENV } from "../env";
 import { HttpError } from "../lib/http";
 import { DEFAULT_AI_TIER } from "../shared/ai/contracts";
@@ -22,15 +20,15 @@ import { ACCOUNT_REFUSED, AIError, interactionParams, outputText, parseJson, typ
 import { normalizeTier, resolveStageChain, type ModelTarget } from "./models";
 import { OPENAI_RESPONSES_URL, openaiErrorMessage, openaiKey, openaiOutputText, openaiRequestParams, stripNulls, type OpenAIResponseBody } from "./openai";
 import { handoffStagedClip } from "./files";
+import { claim, finish, forgetOldJobs, setRunning, type JobPlace, type JobStatus } from "./jobs";
+import { geminiBase } from "./provider-url";
 import { StepFailure, isStageName, isWorkflowSignal, personalFor, runStage, type StageDeps, type StageName } from "./stages";
 import { Meter, charge } from "../lib/credits";
 
 export const QUEUE_PATH = "/v1/workflows/ai";
-const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions";
 
 export type JobKind = StageName | "upload";
 type JobPayload = { jobId: string; kind: JobKind; body: Record<string, unknown>; userId: string | null; runId?: string | null };
-export type JobView = { id: string; kind: string; status: "queued" | "running" | "done" | "failed"; result?: unknown; error?: string; errorStatus?: number };
 
 const flag = (v: string | undefined) => /^(1|true|on|yes)$/i.test((v ?? "").trim());
 const intEnv = (v: string | undefined, fallback: number) => {
@@ -62,46 +60,16 @@ const qstash = () =>
   (client ??= new Client({ token: process.env.QSTASH_TOKEN ?? "", ...(process.env.QSTASH_URL ? { baseUrl: process.env.QSTASH_URL } : {}) }));
 const runId = (jobId: string) => `wfr_${jobId}`;
 
-/* ---------------------------------------------------------------- the job table */
-
-type JobRow = { id: string; user_id: string | null; kind: string; status: JobView["status"]; result: unknown; error: string | null; error_status: number | null };
-
-export async function getJob(id: string): Promise<(JobView & { userId: string | null }) | null> {
-  if (!/^job_[A-Za-z0-9_-]{16,40}$/.test(id)) return null;
-  const [r] = await sql<JobRow[]>`select id, user_id, kind, status, result, error, error_status from ai_jobs where id = ${id}`;
-  if (!r) return null;
-  return {
-    id: r.id,
-    kind: r.kind,
-    status: r.status,
-    userId: r.user_id,
-    ...(r.status === "done" ? { result: r.result } : {}),
-    ...(r.status === "failed" ? { error: r.error ?? "งาน AI ไม่สำเร็จ", errorStatus: r.error_status ?? 502 } : {}),
-  };
-}
-
-async function setRunning(id: string) {
-  await sql`update ai_jobs set status = 'running', updated_at = now() where id = ${id} and status = 'queued'`;
-}
-
-/** the first outcome wins: a job that is already done or failed stays that way */
-async function finish(id: string, out: { result: unknown } | { error: string; status: number }): Promise<boolean> {
-  const rows =
-    "result" in out
-      ? await sql`update ai_jobs set status = 'done', result = ${sql.json(out.result as never)}, updated_at = now()
-                  where id = ${id} and status in ('queued', 'running') returning id`
-      : await sql`update ai_jobs set status = 'failed', error = ${out.error.slice(0, 500)}, error_status = ${out.status}, updated_at = now()
-                  where id = ${id} and status in ('queued', 'running') returning id`;
-  return rows.length > 0;
-}
-
 /* ---------------------------------------------------------------- submit / cancel */
 
-/** saves the job and hands it to QStash; returns the id the browser polls */
-export async function enqueue(kind: JobKind, body: Record<string, unknown>, userId: string | null, editRunId?: string): Promise<string> {
-  const jobId = `job_${randomBytes(18).toString("base64url")}`;
+/**
+ * Saves the job and hands it to QStash; returns the id the browser polls. With a `step`, a job that
+ * already does this step of this edit is returned as it is, and nothing new starts.
+ */
+export async function enqueue(kind: JobKind, body: Record<string, unknown>, userId: string | null, place: JobPlace = {}): Promise<{ id: string; status: JobStatus }> {
+  let job: Awaited<ReturnType<typeof claim>>;
   try {
-    await sql`insert into ai_jobs (id, user_id, kind) values (${jobId}, ${userId}, ${kind})`;
+    job = await claim(kind, userId, place);
   } catch (e) {
     // 503 makes the browser run the stage directly instead
     if ((e as { code?: string }).code === "42P01") {
@@ -110,13 +78,14 @@ export async function enqueue(kind: JobKind, body: Record<string, unknown>, user
     } else console.error("[queue] could not save the job:", e instanceof Error ? e.message : e);
     throw new AIError("คิวงาน AI ใช้ไม่ได้ชั่วคราว", 503);
   }
-  // housekeeping: the browser stops polling long before a day is up
-  void sql`delete from ai_jobs where created_at < now() - interval '1 day'`.catch(() => undefined);
+  if (!job.fresh) return job;
+  const jobId = job.id;
+  void forgetOldJobs().catch(() => undefined);
   try {
     await qstash().trigger({
       url: ENV.publicUrl + QUEUE_PATH,
       workflowRunId: jobId,
-      body: { jobId, kind, body, userId, runId: editRunId ?? null } satisfies JobPayload,
+      body: { jobId, kind, body, userId, runId: place.runId ?? null } satisfies JobPayload,
       // deliveries to our endpoint that fail (500, timeout) are retried; then failureFunction runs
       retries: 3,
       label: kind,
@@ -128,7 +97,7 @@ export async function enqueue(kind: JobKind, body: Record<string, unknown>, user
     await finish(jobId, { error: "ส่งงานเข้าคิวไม่สำเร็จ", status: 503 });
     throw new AIError("ส่งงานเข้าคิวไม่สำเร็จ ลองใหม่อีกครั้ง", 503);
   }
-  return jobId;
+  return job;
 }
 
 /** stops a job the browser no longer waits for (so it stops spending AI tokens) */
@@ -176,7 +145,7 @@ async function interactGemini(context: WorkflowContext<JobPayload>, name: string
   let token: string | undefined;
   for (let hop = 0; hop < 4; hop++) {
     const res = await step(context.call<RawInteraction | string>(hop ? `${name}-more${hop}` : name, {
-      url: INTERACTIONS_URL,
+      url: `${geminiBase()}/v1/interactions`,
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify(token ? { ...params, continuation_token: token } : params),

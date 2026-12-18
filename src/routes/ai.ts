@@ -7,6 +7,10 @@
  *             the browser polls GET /v1/ai/jobs/:id (see ai/queue.ts)
  * GET /status says whether the queue is on.
  *
+ * A call that also names its step in the edit (X-Edity-Step, or `step` of POST /jobs) is kept for seven
+ * days and is never done or charged twice: asking again gives the same answer (see ai/jobs.ts). That is how
+ * an app goes on with an edit after it was closed; GET /jobs lists what there is.
+ *
  * Every route except GET /status needs a signed-in user (401, code "signin") with credits left
  * (402, code "credits"). A call that succeeds is priced from the tokens it used and taken from
  * the account (lib/credits.ts); a failed call costs nothing. The web app sends X-Edity-Run so
@@ -22,7 +26,9 @@ import { Meter, allow, charge, nextPreviewAt, runOf, startPreview, tierFor } fro
 import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
-import { cancelJob, enqueue, getJob, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
+import { getJob, jobOfStep, listJobs, resumable, stepOf } from "../ai/jobs";
+import { once } from "../ai/once";
+import { cancelJob, enqueue, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage, type SourceImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
 import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
@@ -32,24 +38,27 @@ const direct = (name: StageName) => async (c: Context<Env>) => {
   try {
     const user = requireUser(c);
     const runId = runOf(c);
-    await allow(user, runId);
-    const body = (await c.req.json()) as Record<string, unknown>;
-    const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
-    body.tier = tier;
-    const t0 = Date.now();
-    const meter = new Meter();
-    const result = await runStage(name, body, {
-      run: async (call) => {
-        const r = await runJson(call);
-        meter.addProvider(r.provider, r.model, r.usage);
-        return r as never;
-      },
-      personal: (b) => personalFor(user.id, b),
-      // one repair round for revise, if the first answer came back quickly enough
-      canRepair: () => Date.now() - t0 <= 45_000,
+    return await once(c, name, stepOf(c), async () => {
+      await allow(user, runId);
+      const body = (await c.req.json()) as Record<string, unknown>;
+      const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
+      body.tier = tier;
+      return async () => {
+        const t0 = Date.now();
+        const meter = new Meter();
+        const result = await runStage(name, body, {
+          run: async (call) => {
+            const r = await runJson(call);
+            meter.addProvider(r.provider, r.model, r.usage);
+            return r as never;
+          },
+          personal: (b) => personalFor(user.id, b),
+          // one repair round for revise, if the first answer came back quickly enough
+          canRepair: () => Date.now() - t0 <= 45_000,
+        });
+        return { result: result as object, charge: (ref) => charge(user.id, { kind: name, meter, runId, tier, ...ref }) };
+      };
     });
-    await charge(user.id, { kind: name, meter, runId, tier });
-    return c.json(result as object);
   } catch (e) {
     return toResponse(e);
   }
@@ -81,7 +90,7 @@ const signedIn = async (c: Context<Env>, next: () => Promise<void>) => {
 
 const routes = new Hono<Env>()
   .use("*", signedIn)
-  .get("/status", (c) => {
+  .get("/status", async (c) => {
     const providers = configuredProviders();
     const reviewPolicies = reviewByTier();
     return c.json({
@@ -92,6 +101,8 @@ const routes = new Hono<Env>()
       // true: send stages to POST /jobs. Inputs over queueMaxBytes still go direct.
       queue: queueReady(),
       queueMaxBytes: queueMaxBytes(),
+      // true: name each call's step, and an edit can go on after the app was closed
+      resume: await resumable(),
       // what the image tool can do here: free search always, AI pictures per provider key
       images: providersReady(),
       // Backward-compatible flat review policy (reflects default tier) + per-tier policy
@@ -138,6 +149,7 @@ const routes = new Hono<Env>()
    * `{ mode: "search", query, look }` → a free-to-use picture with its credit
    * `{ mode: "generate", provider: "gemini"|"openai", prompt, look, aspect }` → an AI picture
    * Answers `{ image: { data (base64), mimeType, width?, height?, transparent, whiteBackground?, credit } }`.
+   * A drawing that names its step (X-Edity-Run, X-Edity-Step) is kept and charged once, like a stage.
    */
   .post("/image", async (c) => {
     try {
@@ -157,22 +169,26 @@ const routes = new Hono<Env>()
       const runId = runOf(c);
       const meter = new Meter();
       if (b.mode === "generate") {
-        await allow(user, runId);
-        const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
-        const image = await generateImage({
-          provider,
-          subject: b.prompt ?? b.query ?? "",
-          look,
-          style: b.style as ImageStudioStyle | undefined,
-          aspect: b.aspect ?? "1:1",
-          enhance: b.enhance === true,
-          source: sourceOf(b.source),
-          userId: user.id,
-          onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+        return await once(c, "image", stepOf(c), async () => {
+          await allow(user, runId);
+          const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
+          const source = sourceOf(b.source);
+          return async () => {
+            const image = await generateImage({
+              provider,
+              subject: b.prompt ?? b.query ?? "",
+              look,
+              style: b.style as ImageStudioStyle | undefined,
+              aspect: b.aspect ?? "1:1",
+              enhance: b.enhance === true,
+              source,
+              userId: user.id,
+              onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+            });
+            meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
+            return { result: { image }, charge: (ref) => charge(user.id, { kind: "image", meter, runId, ...ref }) };
+          };
         });
-        meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
-        await charge(user.id, { kind: "image", meter, runId });
-        return c.json({ image });
       }
       if (b.mode !== "search") throw new AIError("mode ต้องเป็น search หรือ generate", 400);
       // free-library pictures stay usable at 0 credits: the only cost is a few tokens to turn
@@ -189,16 +205,26 @@ const routes = new Hono<Env>()
     }
   })
 
+  /** my jobs, newest first: `?run=` one edit, `?project=` one editor project, `?before=` the next page, `?limit=` up to 100 */
+  .get("/jobs", async (c) => {
+    try {
+      const q = c.req.query();
+      c.header("cache-control", "no-store");
+      return c.json(await listJobs(requireUser(c).id, { runId: q.run, projectId: q.project, before: q.before, limit: Number(q.limit) || undefined }));
+    } catch (e) {
+      return toResponse(e);
+    }
+  })
+
   /**
    * Queues a stage (`kind` = a stage name) or the hand-off of a staged clip to Gemini
    * (`kind: "upload"`, body `{ blobUrl, name, mimeType }`). Answers 202 `{ id }`.
+   * With `step` (and X-Edity-Run), a job that already does this step is answered instead: 200 `{ id, status }`.
    */
   .post("/jobs", async (c) => {
     try {
-      if (!queueReady()) throw new AIError("คิวงาน AI ยังไม่เปิด", 503);
       const raw = await c.req.text();
-      if (Buffer.byteLength(raw) > queueMaxBytes()) throw new AIError("งานนี้ใหญ่เกินคิว ส่งตรงแทน", 413);
-      let parsed: { kind?: unknown; body?: unknown };
+      let parsed: { kind?: unknown; body?: unknown; step?: unknown; projectId?: unknown };
       try {
         parsed = JSON.parse(raw) as typeof parsed;
       } catch {
@@ -209,11 +235,17 @@ const routes = new Hono<Env>()
       if (!parsed.body || typeof parsed.body !== "object" || Array.isArray(parsed.body)) throw new AIError("ข้อมูลงานไม่ถูกต้อง", 400);
       const user = requireUser(c);
       const runId = runOf(c);
+      const place = stepOf(c, parsed.step, parsed.projectId);
+      // already paid for or under way: neither the credits nor the queue matter
+      const known = await jobOfStep(kind, user.id, place);
+      if (known) return c.json(known, 200);
+      if (!queueReady()) throw new AIError("คิวงาน AI ยังไม่เปิด", 503);
+      if (Buffer.byteLength(raw) > queueMaxBytes()) throw new AIError("งานนี้ใหญ่เกินคิว ส่งตรงแทน", 413);
       await allow(user, runId);
       const body = parsed.body as Record<string, unknown>;
       if (kind !== "upload") body.tier = await tierFor(user.id, runId, normalizeTier(body.tier));
-      const id = await enqueue(kind as JobKind, body, user.id, runId);
-      return c.json({ id, status: "queued" }, 202);
+      const job = await enqueue(kind as JobKind, body, user.id, place);
+      return c.json({ id: job.id, status: job.status }, job.status === "queued" ? 202 : 200);
     } catch (e) {
       return toResponse(e);
     }

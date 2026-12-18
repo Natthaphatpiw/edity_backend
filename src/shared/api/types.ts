@@ -105,6 +105,40 @@ export interface TierTypicalCredits {
   template: number;
 }
 
+/**
+ * One queued AI stage of the signed-in user (GET /v1/ai/jobs). An edit is several of them with the same
+ * `runId`; `step` says which part of that edit each one is, so an app that was closed finds its place again.
+ */
+export interface AIJob {
+  id: string;
+  /** a stage name ("plan", "revise"…), "upload" (the hand-off of a clip), "image" or "hooks" */
+  kind: string;
+  status: "queued" | "running" | "done" | "failed";
+  runId?: string;
+  step?: string;
+  projectId?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** the result is kept until then */
+  expiresAt: string;
+  /** where the finished result is: GET this path, as often as needed, at no cost */
+  resultPath?: string;
+  /** whole credits taken for it; 0 while it runs and when it failed */
+  credits: number;
+  /** nothing was taken from the account (trial account, free preview) */
+  free: boolean;
+  error?: string;
+  errorStatus?: number;
+}
+export interface AIJobList {
+  /** newest first */
+  jobs: AIJob[];
+  /** days a result is kept */
+  keepDays: number;
+  /** pass as `before` for the next page; missing on the last one */
+  nextBefore?: string;
+}
+
 /** GET /v1/credits */
 export interface CreditSummary {
   credits: number;

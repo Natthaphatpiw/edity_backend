@@ -355,13 +355,14 @@ Order of use, queueing and the full inputs are in section 5.
 | (open) `GET /status` | → see below |
 | (auth) `GET /preview` | → `{available: boolean, nextAt: string\|null}`. Free try-out for an account at 0 credits: once in 30 days, verified email, status `standard` |
 | (auth) `POST /preview` | Header `X-Edity-Run` required → `{ok: true}`. Calls with that run id are then free for 2 h or 0.65 USD of AI cost, always in the balanced tier |
-| (auth) `POST /jobs` | `{kind, body}` → **202** `{id, status: "queued"}`. `kind` = a stage name, or `"upload"` |
-| (auth) `GET /jobs/:id` | → `{id, kind, status: "queued"\|"running"\|"done"\|"failed", result?, error?, errorStatus?}`. Kept for one day, only for its owner |
+| (auth) `GET /jobs` | → `AIJobList`, newest first, without the results. `?run=`, `?project=`, `?limit=` (50, at most 100), `?before=` = `nextBefore` of the page before |
+| (auth) `POST /jobs` | `{kind, body, step?, projectId?}` → **202** `{id, status: "queued"}`, or **200** `{id, status}` when this step of this run already has a job (5.5). `kind` = a stage name, or `"upload"` |
+| (auth) `GET /jobs/:id` | → `{id, kind, status: "queued"\|"running"\|"done"\|"failed", createdAt, result?, error?, errorStatus?}`. Kept for 7 days, only for its owner, then 404 |
 | (auth) `DELETE /jobs/:id` | → `{ok: true}` |
 | (auth) `POST /upload` | `{blobUrl, name, mimeType}` or multipart (`file`, `name`, `mimeType`; under 4.5 MB) → `GeminiFile {name, uri, mimeType, state}` |
 | (auth) `GET /files/:id` | `:id` is `name` without `files/` → `GeminiFile`; `state` `PROCESSING` or `ACTIVE`. 422 failed, 404 after 48 h |
 | (auth) `POST /refine`, `/analyze`, `/clarify`, `/synthesize`, `/plan`, `/review`, `/revise`, `/style-reference`, `/pictures`, `/overlays`, `/template` | 5.5 |
-| (auth) `POST /image` | below. Never queued, up to 150 s |
+| (auth) `POST /image` | below. Never queued, up to 150 s. Name its step and a drawn picture is kept for 7 days (5.5) |
 
 ```ts
 // GET /v1/ai/status
@@ -372,6 +373,7 @@ interface AIStatus {
   models: Record<string, string>;
   queue: boolean;                                       // true: send stages through POST /jobs
   queueMaxBytes: number;                                // 600000; larger bodies go direct
+  resume: boolean;                                      // true: name each step, an edit can go on later (5.5)
   images: { search: boolean; gemini: boolean; openai: boolean };
   review: "always" | "auto";
   reviewByTier: Record<"pro" | "balanced", "always" | "auto">;   // { pro: "always", balanced: "auto" }
@@ -384,6 +386,17 @@ interface AIStatus {
       overlays: { base: number; each: number; max: number };   // max 4
     };
   };
+}
+
+// GET /v1/ai/jobs
+interface AIJobList { jobs: AIJob[]; keepDays: number; nextBefore?: string }
+interface AIJob {
+  id: string; kind: string; status: "queued" | "running" | "done" | "failed";
+  runId?: string; step?: string; projectId?: string;
+  createdAt: string; updatedAt: string; expiresAt: string;
+  resultPath?: string;                                  // done: GET it, as often as needed, at no cost
+  credits: number; free: boolean;                       // whole credits taken; 0 while it runs and when it failed
+  error?: string; errorStatus?: number;
 }
 ```
 
@@ -681,7 +694,7 @@ All need a signed-in user. `tier` is optional. These are direct calls, up to 60 
 |---|---|---|
 | (auth) `POST /script` | `{product 2–160, sellingPoints? ≤600, goal? ≤80, durationSec 15–180, tone? ≤80, avoid? ≤600}` → `{script: ScriptData}` | By use; free plan 3 a month (402 `plan`) |
 | (auth) `POST /compliance` | `{text ≤5000}` → `{flags: ScriptComplianceFlag[], safeScore: number}` | Free, word list only |
-| (auth) `POST /hooks` | `{title, product?, durationSec 6–900, lines: {from, to, text}[] ≤200}` → `HookPicks`. A pick with `from = to = 0` is words only: keep the clip's own opening | 8 credits |
+| (auth) `POST /hooks` | (kept by step, 5.5) `{title, product?, durationSec 6–900, lines: {from, to, text}[] ≤200}` → `HookPicks`. A pick with `from = to = 0` is words only: keep the clip's own opening | 8 credits |
 | (auth) `POST /lemon8` | `{title, product?, script ≤4000}` → `Lemon8Copy` | 5 credits |
 | (auth) `POST /smart-brief` | `{productName, goal, category, targetAudience?, keyPoints?, evergreen?, threeHooks?, sparkAdsDays?, editableHandoff?}` → `{draft: SmartBriefDraft}` | By use |
 | (auth) `POST /proposal-coach` | `{jobId, angle? ≤300}` → `{message, sampleHook, suggestedPrice, suggestedDays}` | By use |
@@ -1083,7 +1096,7 @@ Give one edit one run id and send it as `X-Edity-Run` on every `/v1/ai/*` call.
 
 ```
 if status.queue and body < queueMaxBytes − 1024:
-    POST /v1/ai/jobs {kind, body} → id
+    POST /v1/ai/jobs {kind, body, step, projectId} → id
     poll GET /v1/ai/jobs/:id after 800 ms, then +400 ms each time up to 3000 ms
       done   → result (exactly what the direct route answers)
       failed → error, errorStatus (treat errorStatus like an HTTP status)
@@ -1095,7 +1108,24 @@ else:
     POST /v1/ai/<stage> with a timeout of 300 s
 ```
 
-**Use jobs whenever the queue is on.** iOS and Android stop long requests when the app goes to the background; a job goes on, and its result waits for a day. Save `{runId, jobId, step, inputs}` on disk so that the app can pick the edit up again.
+**Use jobs whenever the queue is on.** iOS and Android stop long requests when the app goes to the background; a job goes on, and its result waits for 7 days.
+
+**Going on after the app was closed** (`resume: true` in `/status`). Give every call its step: `step` in `POST /jobs`, or the headers `X-Edity-Step` and `X-Edity-Project` on a direct stage. The server does and charges a step of a run once; asked for again it gives the stored answer, also with no credits left. So the app saves the run id, the inputs, the creator's answers and the job ids on disk before it waits, and on reopening walks the same steps with the same run id: finished ones come back at once, the missing ones run.
+
+| Step | Name |
+|---|---|
+| Hand-off of a clip (`kind: "upload"`) | `upload:<assetId>` |
+| `pictures`, `refine`, `clarify`, `synthesize`, `plan`, `review`, `revise`, `style-reference` | the stage name; the second review is `review:repair` |
+| `overlays` | `overlays:<assetId>` |
+| `analyze` | `analyze:<assetId>:<start of the part in seconds>` |
+| `template`, `POST /v1/ai/image` (`generate`), `POST /v1/ai-tools/hooks` | `template`, `image`, `hooks`. Each request is a run of its own |
+
+- A direct stage that answers 409 `running` is under way already: poll `/jobs/<id>` from its body.
+- A saved job id that answers 404 has expired. Say so and let the creator decide: running it again costs credits again.
+- A failed step cost nothing. Asked for again it runs anew.
+- Change of plan (other answers, another request): use a new run id, or a new step name.
+- Pictures and openings are always direct calls, so the headers carry the step and a 409 `running` names the job to wait for. 410 `expired` means the stored answer is gone.
+- A picture nobody waits for any more: `GET /v1/ai/jobs?run=` and `DELETE` the running job, then it is not charged.
 
 **What ends the run:** cancel, 401, 402 `credits`, 403 `suspended`. Any other failure of a stage falls back (column "If it fails"). Failed calls cost nothing. The credit and account checks run when the job is created, so `POST /jobs` itself answers 402 or 403 with the normal `code`. A job that failed later carries only `error` and `errorStatus`.
 
@@ -1282,7 +1312,7 @@ Built: 4.21. Templates and style packs are not covered yet.
 
 ### 7.3 The whole cut as one job
 
-One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the server and stops for the questions. It would survive the app being closed, but it needs stored run state, so a table. Not needed for a first version.
+One job `POST /v1/ai/jobs {kind: "edit"}` that runs steps 4 to 11 of 5.6 on the server and stops for the questions. It would finish the whole cut while the app is closed. Today only the stage in progress goes on, and the rest waits until the app opens again (5.5). It needs stored run state, so a table. Not needed for a first version.
 
 ---
 

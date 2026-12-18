@@ -14,7 +14,9 @@ import { Hono } from "hono";
 import { sql } from "../db/sql";
 import { byKey, CREATORS, JOBS } from "../db/tables";
 import { runJson } from "../ai/gemini";
+import { stepOf } from "../ai/jobs";
 import { normalizeTier } from "../ai/models";
+import { once } from "../ai/once";
 import { requireUser, type Env } from "../lib/auth";
 import { allow, charge, Meter, runOf } from "../lib/credits";
 import { bad, HttpError, notFound, now, str, toResponse } from "../lib/http";
@@ -207,6 +209,7 @@ export const aiTools = new Hono<Env>()
    * Three openings for one finished clip. `lines` are what is said, in seconds on that clip; each
    * pick is a moment worth opening with (the browser cuts it to the front) and words for the
    * screen. A clip with no lines gets three on-screen openings over its own first seconds.
+   * With X-Edity-Run and X-Edity-Step the picks are kept and charged once (ai/once.ts).
    */
   .post("/hooks", async (c) => {
     try {
@@ -221,50 +224,53 @@ export const aiTools = new Hono<Env>()
       const tier = normalizeTier(b.tier);
       const price = TOOL_CREDITS.hooks;
       const runId = runOf(c);
-      await allow(u, runId, price);
-      const meter = new Meter();
-      const r = await runJson<{ picks?: { label?: string; reason?: string; from?: number; to?: number; headline?: string }[] }>({
-        stage: "repurpose",
-        tier,
-        system: `เลือกช่วงเปิดคลิป 3 แบบจากคลิปที่ตัดเสร็จแล้ว เพื่อทำเป็น 3 เวอร์ชันไปทดลองว่าแบบไหนคนหยุดดูมากกว่า
+      return await once(c, "hooks", stepOf(c), async () => {
+        await allow(u, runId, price);
+        return async () => {
+          const meter = new Meter();
+          const r = await runJson<{ picks?: { label?: string; reason?: string; from?: number; to?: number; headline?: string }[] }>({
+            stage: "repurpose",
+            tier,
+            system: `เลือกช่วงเปิดคลิป 3 แบบจากคลิปที่ตัดเสร็จแล้ว เพื่อทำเป็น 3 เวอร์ชันไปทดลองว่าแบบไหนคนหยุดดูมากกว่า
 - แต่ละแบบเลือกช่วงจาก lines ยาว 1.5 ถึง 5 วินาที เริ่มต้นและจบตรงกับประโยค from/to เป็นวินาทีในคลิป
 - 3 แบบต้องต่างมุมกันจริง เช่น ผลลัพธ์ ปัญหา คำถาม ห้ามใช้ช่วงซ้ำกัน
 - headline คือข้อความขึ้นจอช่วงเปิด ไม่เกิน 32 ตัวอักษร ใช้เฉพาะสิ่งที่พูดในคลิป ห้ามแต่งตัวเลขหรือสรรพคุณเพิ่ม
 - label ชื่อมุมสั้น ๆ 2 ถึง 4 คำ, reason หนึ่งประโยคว่าทำไมช่วงนี้ทำให้คนหยุดดู
 - ถ้า lines ว่าง ให้ from และ to เป็น 0 ทั้งสามแบบ และเขียน headline จากชื่อคลิป
 ห้ามใช้อีโมจิ`,
-        input: JSON.stringify({ title: str(b.title, 120), product: str(b.product, 160), durationSec, lines }),
-        schema: {
-          type: "object",
-          properties: {
-            picks: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: { label: { type: "string" }, reason: { type: "string" }, from: { type: "number" }, to: { type: "number" }, headline: { type: "string" } },
-                required: ["label", "reason", "from", "to", "headline"],
+            input: JSON.stringify({ title: str(b.title, 120), product: str(b.product, 160), durationSec, lines }),
+            schema: {
+              type: "object",
+              properties: {
+                picks: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: { label: { type: "string" }, reason: { type: "string" }, from: { type: "number" }, to: { type: "number" }, headline: { type: "string" } },
+                    required: ["label", "reason", "from", "to", "headline"],
+                  },
+                },
               },
+              required: ["picks"],
             },
-          },
-          required: ["picks"],
-        },
-      });
-      meter.addProvider(r.provider, r.model, r.usage);
-      const picks = (r.data.picks ?? []).slice(0, 3).map((p) => {
-        const from = Math.max(0, Number(p.from) || 0);
-        const to = Math.min(durationSec, Number(p.to) || 0);
-        const usable = lines.length > 0 && to - from >= 1 && from < durationSec - 1;
-        return {
-          label: str(p.label, 40) || "แบบเปิด",
-          reason: str(p.reason, 200),
-          from: usable ? Math.round(from * 100) / 100 : 0,
-          to: usable ? Math.round(Math.min(to, from + 6) * 100) / 100 : 0,
-          headline: str(p.headline, 60),
+          });
+          meter.addProvider(r.provider, r.model, r.usage);
+          const picks = (r.data.picks ?? []).slice(0, 3).map((p) => {
+            const from = Math.max(0, Number(p.from) || 0);
+            const to = Math.min(durationSec, Number(p.to) || 0);
+            const usable = lines.length > 0 && to - from >= 1 && from < durationSec - 1;
+            return {
+              label: str(p.label, 40) || "แบบเปิด",
+              reason: str(p.reason, 200),
+              from: usable ? Math.round(from * 100) / 100 : 0,
+              to: usable ? Math.round(Math.min(to, from + 6) * 100) / 100 : 0,
+              headline: str(p.headline, 60),
+            };
+          });
+          if (picks.length < 3) throw new HttpError(502, "AI เลือกช่วงเปิดไม่สำเร็จ ลองใหม่อีกครั้ง ยังไม่ได้ตัดเครดิต");
+          return { result: { picks } satisfies HookPicks, charge: (ref) => charge(u.id, { kind: "hooks", meter, runId, tier, flat: price, ...ref }) };
         };
       });
-      if (picks.length < 3) throw new HttpError(502, "AI เลือกช่วงเปิดไม่สำเร็จ ลองใหม่อีกครั้ง ยังไม่ได้ตัดเครดิต");
-      await charge(u.id, { kind: "hooks", meter, runId, tier, flat: price });
-      return c.json({ picks } satisfies HookPicks);
     } catch (e) {
       return toResponse(e);
     }
