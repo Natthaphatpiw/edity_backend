@@ -227,14 +227,14 @@ side it started on.
 
 ## Projects in the account: `/v1/projects` 🔒
 
-`src/routes/projects.ts`. The timeline of a signed-in user's project, so it opens on another device; their footage only with `keepFiles`. Rules for a client: `docs/MOBILE_API.md` 4.22.
+`src/routes/projects.ts`. The timeline of a signed-in user's project, so it opens on another device; their footage only with `keepFiles`. Rules for a client: `docs/MOBILE_API.md` 4.22. Every request may carry `X-Edity-Account`, the account the projects on the device belong to: 409 `account` when somebody else is signed in.
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/` | `CloudProjects`: `Paged<CloudProject> & { max }` |
 | GET | `/:id?have=` | `{ project, data?, files }`; `files[].url` is signed, and `data` is left out when `have` is the version it is at |
 | PUT | `/:id` | `SaveProjectRequest` → `{ project, missing }`. 409 `conflict` when the account has a newer version, 404 `deleted`, 402 `plan` over the plan's number (10 free, 200 Pro), 413 over 3.5 MB |
-| DELETE | `/:id` | With the files no other project uses |
+| DELETE | `/:id?version=` | With the files no other project uses. `version` is the one this device had: 409 `conflict` when the account is at another, and nothing is deleted. → `DeletedProject` |
 | POST | `/files` | `KeepFileRequest` → `{ file }`. Counts against the plan's storage together with the video library (413 `storage`) |
 
 ## Payments: `/v1/payments`

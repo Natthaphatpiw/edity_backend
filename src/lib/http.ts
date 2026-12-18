@@ -29,7 +29,8 @@ export const now = () => new Date().toISOString();
 export const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 export function str(v: unknown, max = 2000): string {
-  return typeof v === "string" ? v.trim().slice(0, max) : "";
+  // cut in the middle of an emoji: the half that is left is not text a database takes
+  return typeof v === "string" ? v.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, "") : "";
 }
 export function int(v: unknown, fallback = 0): number {
   const n = Math.round(Number(v));

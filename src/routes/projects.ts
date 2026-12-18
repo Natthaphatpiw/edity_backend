@@ -5,14 +5,18 @@
  *   GET    /:id       one with its timeline, and links to the files that are kept. ?have=<version>
  *                     leaves the timeline out when that is the version it is at
  *   PUT    /:id       SaveProjectRequest → SavedProject
- *   DELETE /:id       the project, and the files no other project uses
+ *   DELETE /:id       the project, and the files no other project uses. ?version=<the one this device had>
  *   POST   /files     KeepFileRequest → ProjectFile: records a file that was just uploaded (kind "project")
  *
  * Only the timeline is kept for every project. The user's own footage is kept when they ask for it
  * (`keepFiles`), counts against their plan's storage, and is deleted with the last project that uses it.
  *
  * Two devices: a save says which version it was made from. When the account has a newer one it is
- * refused (409 "conflict") and nothing is merged: that device keeps its own as a copy.
+ * refused (409 "conflict") and nothing is merged: that device keeps its own as a copy. A delete says it
+ * too, so one that was made without a line cannot take away what another device did since.
+ *
+ * Two accounts on one device: X-Edity-Account names the account the projects on the device belong to.
+ * When somebody else is signed in by now, nothing is read or written (409 "account").
  */
 import { Hono } from "hono";
 import { sql, tx, type Q } from "../db/sql";
@@ -22,7 +26,7 @@ import { bad, HttpError, int, notFound, str, toResponse } from "../lib/http";
 import { asked, page } from "../lib/page";
 import { planOf, storageUsed } from "../lib/plans";
 import { ASPECT_SIZES, type AspectRatio, type MediaAsset, type Project } from "../shared/editor/types";
-import type { CloudProject, CloudProjectDetail, CloudProjects, KeepFileRequest, ProjectFile, SavedProject, SaveProjectRequest } from "../shared/api/types";
+import type { CloudProject, CloudProjectDetail, CloudProjects, DeletedProject, KeepFileRequest, ProjectFile, SavedProject, SaveProjectRequest } from "../shared/api/types";
 
 const MAX_BYTES = 3_500_000;
 const MAX_THUMB = 60_000;
@@ -71,8 +75,8 @@ function timelineFrom(v: unknown, id: string): Project {
   const assets = p.assets.map(({ thumbnail: _t, gemini: _g, ...a }): MediaAsset => (a.source === "upload" ? { ...a, url: "" } : a));
   const text = JSON.stringify({ ...p, name: str(p.name, 120), assets });
   if (Buffer.byteLength(text, "utf8") > MAX_BYTES) throw new HttpError(413, "โปรเจกต์ใหญ่เกิน 3.5 MB จึงเก็บในบัญชีไม่ได้ แยกเป็นสองโปรเจกต์ก่อน");
-  // Postgres keeps no null character inside JSON
-  return JSON.parse(text, (_k, x) => (typeof x === "string" && x.includes("\0") ? x.replaceAll("\0", "") : x)) as Project;
+  // Postgres keeps no null character and no half of an emoji inside JSON
+  return JSON.parse(text, (_k, x) => (typeof x === "string" ? x.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "") : x)) as Project;
 }
 
 const lengthOf = (p: Project) => p.clips.reduce((m, c) => Math.max(m, (Number(c?.start) || 0) + (Number(c?.duration) || 0)), 0);
@@ -108,7 +112,18 @@ export async function sweepProjectFiles(): Promise<number> {
   return rows.length;
 }
 
+/** the user's own footage that clips in their video library were cut from */
+const inClips = async (userId: string) =>
+  (await sql`select distinct jsonb_path_query(project_json, '$.assets[*] ? (@.source == "upload").id') #>> '{}' as id from creator_videos where user_id = ${userId} and project_json is not null`).map((r) => String(r.id));
+
 export const projects = new Hono<Env>()
+  .use("*", async (c, next) => {
+    const meant = c.req.header("x-edity-account");
+    const u = c.get("user");
+    if (meant && u && meant !== u.id) return c.json({ error: "มีอีกบัญชีเข้าสู่ระบบในเครื่องนี้แล้ว โหลดหน้านี้ใหม่", code: "account" }, 409);
+    await next();
+  })
+
   .get("/", async (c) => {
     try {
       const u = requireUser(c);
@@ -231,12 +246,18 @@ export const projects = new Hono<Env>()
   .delete("/:id", async (c) => {
     try {
       const u = requireUser(c);
-      const gone = await tx(async (q) => {
-        const [r] = await q`delete from projects where user_id = ${u.id} and id = ${c.req.param("id")} returning asset_ids`;
-        return r ? dropFiles(q, u.id, r.asset_ids as string[]) : [];
+      const version = int(c.req.query("version"), -1);
+      const done = await tx(async (q) => {
+        await q`select 1 from users where id = ${u.id} for update`;
+        const [cur] = await q`select ${columns} from projects p where p.user_id = ${u.id} and p.id = ${c.req.param("id")}`;
+        if (!cur) return { gone: [] };
+        if (cur.version !== version) return { conflict: view(cur) };
+        await q`delete from projects where user_id = ${u.id} and id = ${c.req.param("id")}`;
+        return { gone: await dropFiles(q, u.id, cur.asset_ids as string[]) };
       });
-      await deleteFiles(u.id, gone);
-      return c.json({ ok: true });
+      if (done.conflict) return c.json({ error: "อีกเครื่องหนึ่งทำงานต่อในโปรเจกต์นี้แล้ว จึงยังไม่ลบ", code: "conflict", project: done.conflict }, 409);
+      await deleteFiles(u.id, done.gone);
+      return c.json({ ok: true, inClips: await inClips(u.id) } satisfies DeletedProject);
     } catch (e) {
       return toResponse(e);
     }

@@ -951,8 +951,10 @@ After the commit the files go: pictures, videos, review copies, documents and te
 | (auth) `GET /` | → `CloudProjects` (`Paged<CloudProject> & {max}`), newest change first, pages of ≤100 |
 | (auth) `GET /:id?have=<version>` | → `CloudProjectDetail`: the timeline and links to the files that are kept. `data` is left out when `have` is the version it is at. 404 `deleted` |
 | (auth) `PUT /:id` | `SaveProjectRequest` → `SavedProject` |
-| (auth) `DELETE /:id` | → `{ok: true}`, also when it was gone already |
+| (auth) `DELETE /:id?version=<version>` | → `DeletedProject`, also when it was gone already. `version` is the one this device last had (0: the account never had it). 409 `conflict` with `project` when the account is at another version: nothing was deleted |
 | (auth) `POST /files` | `KeepFileRequest` → `{file: ProjectFile}`: records a file just uploaded with kind `project` |
+
+**Whose projects.** Send `X-Edity-Account: <user id>` with every one of these calls: the id of the account the local store belongs to, not the one that happens to be signed in. 409 `account` means they are not the same person any more: stop the round, change nothing on the device, and read the session again.
 
 **Saving.** `id` is the project's own id, made on the device that created it. Send `baseVersion`, the version this copy came from (0 for one that was never saved), and a new `saveId` for each save; when the answer gets lost, send the same body again and nothing happens twice. Save a few seconds after the last change, when the editor closes and when the app goes to the background, not on every stroke.
 
@@ -963,6 +965,8 @@ After the commit the files go: pictures, videos, review copies, documents and te
 | 404 `deleted` | It was deleted on another device. Keep the local one, not synced, and offer to save it again (as `baseVersion: 0`) |
 | 402 `plan` | The plan's number of projects (`max`) is used up. The project stays on this device |
 | 413 | Over 3.5 MB of timeline |
+
+**Deleting.** Remember the version with the wish to delete, in case there is no line. On 409 `conflict` another device has worked on it since: forget the wish, put the project back in the list and say so. `inClips` names the footage that clips in the video library were cut from. Take the other files of the deleted project off the device, never those: the clip opens as a project with them. So delete files only after this answer; without a line they wait with the wish.
 
 **Files.** They are matched by `asset.id`, so an id never changes once the project was saved. For each id in `missing`: upload the original with kind `project` (4.5, 5.3), then `POST /files`. When another device was first the answer is its file, and the second copy is deleted. On phones do this on Wi-Fi unless the user allows mobile data. On the other device load `files[].url` when it is needed (the links work for 12 to 24 hours; ask for the project again after that) and put the file in the local store under the same asset id. An imported asset with no file there and none here is a gap: show which clip it is and let the user pick the file on this device.
 

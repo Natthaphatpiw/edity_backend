@@ -2007,10 +2007,22 @@ try {
     check("uploads go to their own folder only", token === 200 && wrong === 400, { token, wrong });
 
     await put(me, "p2", { baseVersion: 1, keepFiles: true });
-    await me.del("/v1/projects/p1");
+    const late = await me.del("/v1/projects/p1?version=2");
+    check("a delete from before the last change takes nothing away", late.status === 409 && late.body.code === "conflict" && late.body.project.version === 3 && (await me.del("/v1/projects/p1")).status === 409 && !!(await me.get("/v1/projects/p1")).body.data, late.body);
+    const as = (id: string) => ({ authorization: `Bearer ${me.token}`, "x-edity-account": id });
+    const wrongPerson = [await call(null, "GET", "/v1/projects", undefined, as(other.id)), await call(null, "PUT", "/v1/projects/p5", { baseVersion: 0, saveId: "x", device: "", data: project("p5") }, as(other.id)), await call(null, "DELETE", "/v1/projects/p1?version=3", undefined, as(other.id))];
+    check("a device that still holds another account's projects is told, and nothing happens", wrongPerson.every((r) => r.status === 409 && r.body.code === "account") && (await call(null, "GET", "/v1/projects", undefined, as(me.id))).body.total === 3, wrongPerson.map((r) => r.body));
+    await sql`insert into creator_videos (id, user_id, title, url, bytes, project_json) values (${`vid_${run}`}, ${me.id}, 'ตัดเสร็จ', 'https://x.example/v', 1, ${sql.json(project("p1") as never)}), (${`vid2_${run}`}, ${me.id}, 'คลิปเดี่ยว', 'https://x.example/w', 1, null)`;
+    const gone1 = await me.del("/v1/projects/p1?version=3");
+    check("the footage of clips in the library is named, so a device keeps it", gone1.status === 200 && [...gone1.body.inClips].sort().join() === "a1,a2", gone1.body);
+    await sql`delete from creator_videos where user_id = ${me.id}`;
     check("deleted: a file another project uses stays", (await stored()) === 1 && (await me.get("/v1/projects/p1")).body.code === "deleted" && (await me.del("/v1/projects/p1")).status === 200);
     const off = await put(me, "p2", { baseVersion: 2, keepFiles: false });
     check("turned off, its files go", off.body.project?.keepFiles === false && (await stored()) === 0, off.body);
+    const half = await put(me, "p6", { data: project("p6", { name: `${"ก".repeat(119)}\u{1F600}`, clips: [{ id: "c1", trackId: "t1", start: 0, duration: 1, text: "ดี\uD83D" }] }) });
+    const read6 = (await me.get("/v1/projects/p6")).body;
+    check("half an emoji does not stop a save", half.status === 200 && read6.project?.name === "ก".repeat(119) && read6.data?.clips[0].text === "ดี", half.body);
+    await me.del("/v1/projects/p6?version=1");
     await put(me, "p2", { baseVersion: 3, keepFiles: true });
     await keep(me, "a1", "kept");
     await put(me, "p2", { baseVersion: 4, data: project("p2", { assets: [asset("a2")] }) });
@@ -2071,6 +2083,9 @@ try {
       tt.state.followers = 13_400;
       const swept = await call(null, "GET", "/v1/cron/sweep", undefined, { authorization: "Bearer sweep-secret" });
       check("the daily reading adds a day", swept.body.channels === 1 && (await ch()).days.map((d: any) => d.followers).join() === "13000,13400", swept.body);
+      tt.state.handle = "edity.new";
+      const renamed = [await me.post("/v1/hub/channel/refresh"), await me.post("/v1/hub/channel/connected", { code: "test-code", state: (await link(me)).searchParams.get("state") })];
+      check("a new name on TikTok, here or while connecting again: the history stays", renamed.every((r) => r.body.handle === "edity.new" && r.body.days.length === 2), renamed.map((r) => r.body.days));
       tt.state.down = true;
       check("TikTok does not answer: said so, and nothing is lost", (await me.post("/v1/hub/channel/refresh")).status === 502 && (await ch()).latest.followers === 13_400);
       tt.state.down = false;

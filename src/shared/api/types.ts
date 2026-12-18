@@ -2278,6 +2278,16 @@ export interface SavedProject {
   missing: string[];
 }
 
+/**
+ * DELETE /v1/projects/:id?version=<the version this device last had, 0 for one that was only here>. 409 with code "conflict"
+ * (and `project`) = another device worked on it since: nothing was deleted, and the project goes back in the list.
+ */
+export interface DeletedProject {
+  ok: true;
+  /** asset ids the clips in the video library were cut from: these files stay on the device, so a clip still opens as a project */
+  inClips: string[];
+}
+
 /** POST /v1/projects/files, after the upload (POST /v1/uploads kind "project") */
 export interface KeepFileRequest {
   assetId: string;

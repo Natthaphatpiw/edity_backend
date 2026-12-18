@@ -75,7 +75,7 @@ export async function saveGrant(userId: string, g: Grant) {
     insert into channels (user_id, open_id, token, token_until, refresh_until)
     values (${userId}, ${g.openId}, ${seal(g.tokens)}, ${g.until.toISOString()}, ${g.refreshUntil.toISOString()})
     on conflict (user_id) do update set open_id = excluded.open_id, token = excluded.token, token_until = excluded.token_until,
-      refresh_until = excluded.refresh_until, expired = false, synced_at = null, updated_at = now()`;
+      refresh_until = excluded.refresh_until, expired = false, synced_at = case when channels.open_id = excluded.open_id then channels.synced_at end, updated_at = now()`;
 }
 
 /** a token that works for the next minutes. The row is locked meanwhile: a refresh token works once */
@@ -97,10 +97,11 @@ export async function syncChannel(userId: string): Promise<boolean> {
     if (!token) return false;
     const [me, videos] = await Promise.all([profileOf(token), videosOf(token, MAX_CLIPS)]);
     await tx(async (q) => {
-      const [ch] = await q`select handle from channels where user_id = ${userId} and token is not null for update`;
+      const [ch] = await q`select handle, synced_at from channels where user_id = ${userId} and token is not null for update`;
       if (!ch) return; // disconnected meanwhile
-      // numbers typed in for another channel do not belong in this one's history
-      if (ch.handle && me.handle && ch.handle !== me.handle) {
+      // the first reading of this TikTok account: numbers from before, under another name, were another channel's.
+      // Later a new name is only a new name, and the history stays
+      if (!ch.synced_at && ch.handle && me.handle && ch.handle !== me.handle) {
         await q`delete from channel_days where user_id = ${userId}`;
         await q`delete from channel_clips where user_id = ${userId}`;
       }
