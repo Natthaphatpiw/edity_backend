@@ -2222,6 +2222,8 @@ export interface CloudProject {
   version: number;
   /** the device that saved it last, e.g. "iPhone" */
   device: string;
+  /** the save that made this version: a device that never heard back finds its own save here, and it is no conflict */
+  saveId: string;
   keepFiles: boolean;
   /** the user's own files it uses, and how many of them are kept here */
   files: number;
@@ -2246,11 +2248,11 @@ export interface ProjectFile {
   url: string;
 }
 
-/** GET /v1/projects/:id */
+/** GET /v1/projects/:id?have=<version> */
 export interface CloudProjectDetail {
   project: CloudProject;
-  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it */
-  data: Project;
+  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it. Left out when `have` is the version it is at */
+  data?: Project;
   files: ProjectFile[];
 }
 

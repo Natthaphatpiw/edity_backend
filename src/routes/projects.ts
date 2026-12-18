@@ -2,7 +2,8 @@
  * Editor projects kept in the account, so one started on the web goes on in the apps (/v1/projects).
  *
  *   GET    /          the account's projects, newest change first
- *   GET    /:id       one with its timeline, and links to the files that are kept
+ *   GET    /:id       one with its timeline, and links to the files that are kept. ?have=<version>
+ *                     leaves the timeline out when that is the version it is at
  *   PUT    /:id       SaveProjectRequest → SavedProject
  *   DELETE /:id       the project, and the files no other project uses
  *   POST   /files     KeepFileRequest → ProjectFile: records a file that was just uploaded (kind "project")
@@ -42,6 +43,7 @@ const view = (r: Row): CloudProject => ({
   ...(r.thumb ? { thumb: String(r.thumb) } : {}),
   version: Number(r.version),
   device: String(r.device),
+  saveId: String(r.save_id),
   keepFiles: !!r.keep_files,
   files: (r.asset_ids as string[]).length,
   filesKept: Number(r.files_kept),
@@ -165,12 +167,13 @@ export const projects = new Hono<Env>()
   .get("/:id", async (c) => {
     try {
       const u = requireUser(c);
-      const [r] = await sql`select ${columns}, p.data from projects p where p.user_id = ${u.id} and p.id = ${c.req.param("id")}`;
+      const have = int(c.req.query("have"), 0);
+      const [r] = await sql`select ${columns}, case when p.version = ${have} then null else p.data end as data from projects p where p.user_id = ${u.id} and p.id = ${c.req.param("id")}`;
       if (!r) throw new HttpError(404, "โปรเจกต์นี้ถูกลบจากบัญชีแล้ว", "deleted");
       const ids = r.asset_ids as string[];
       const files = ids.length ? await sql`select * from project_media where user_id = ${u.id} and asset_id in ${sql(ids)}` : [];
       c.header("cache-control", "no-store");
-      return c.json({ project: view(r), data: r.data as Project, files: files.map(fileView) } satisfies CloudProjectDetail);
+      return c.json({ project: view(r), ...(r.data ? { data: r.data as Project } : {}), files: files.map(fileView) } satisfies CloudProjectDetail);
     } catch (e) {
       return toResponse(e);
     }

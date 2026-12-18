@@ -949,7 +949,7 @@ After the commit the files go: pictures, videos, review copies, documents and te
 | Call | Body → answer |
 |---|---|
 | (auth) `GET /` | → `CloudProjects` (`Paged<CloudProject> & {max}`), newest change first, pages of ≤100 |
-| (auth) `GET /:id` | → `CloudProjectDetail`: the timeline and links to the files that are kept. 404 `deleted` |
+| (auth) `GET /:id?have=<version>` | → `CloudProjectDetail`: the timeline and links to the files that are kept. `data` is left out when `have` is the version it is at. 404 `deleted` |
 | (auth) `PUT /:id` | `SaveProjectRequest` → `SavedProject` |
 | (auth) `DELETE /:id` | → `{ok: true}`, also when it was gone already |
 | (auth) `POST /files` | `KeepFileRequest` → `{file: ProjectFile}`: records a file just uploaded with kind `project` |
@@ -959,7 +959,7 @@ After the commit the files go: pictures, videos, review copies, documents and te
 | Answer | What to do |
 |---|---|
 | 200 | Keep `project.version`. `missing` lists the files still to upload while `keepFiles` is on |
-| 409 `conflict`, with `project` | Another device saved a newer one. Take that one, and keep this device's as a new project named "… (สำเนาจากเครื่องนี้)". Nothing is merged and nothing is thrown away |
+| 409 `conflict`, with `project` | When `project.saveId` is a save of this device whose answer never came: no conflict, take its `version` and save again. Otherwise another device saved a newer one. Take that one, and keep this device's as a new project named "… (สำเนาจากเครื่องนี้)". Nothing is merged and nothing is thrown away |
 | 404 `deleted` | It was deleted on another device. Keep the local one, not synced, and offer to save it again (as `baseVersion: 0`) |
 | 402 `plan` | The plan's number of projects (`max`) is used up. The project stays on this device |
 | 413 | Over 3.5 MB of timeline |
@@ -3256,6 +3256,8 @@ export interface CloudProject {
   version: number;
   /** the device that saved it last, e.g. "iPhone" */
   device: string;
+  /** the save that made this version: a device that never heard back finds its own save here, and it is no conflict */
+  saveId: string;
   keepFiles: boolean;
   /** the user's own files it uses, and how many of them are kept here */
   files: number;
@@ -3280,11 +3282,11 @@ export interface ProjectFile {
   url: string;
 }
 
-/** GET /v1/projects/:id */
+/** GET /v1/projects/:id?have=<version> */
 export interface CloudProjectDetail {
   project: CloudProject;
-  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it */
-  data: Project;
+  /** as it was saved: uploads have no `url`, no thumbnail and no AI upload in it. Left out when `have` is the version it is at */
+  data?: Project;
   files: ProjectFile[];
 }
 

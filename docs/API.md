@@ -232,7 +232,7 @@ side it started on.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/` | `CloudProjects`: `Paged<CloudProject> & { max }` |
-| GET | `/:id` | `{ project, data, files }`; `files[].url` is signed |
+| GET | `/:id?have=` | `{ project, data?, files }`; `files[].url` is signed, and `data` is left out when `have` is the version it is at |
 | PUT | `/:id` | `SaveProjectRequest` → `{ project, missing }`. 409 `conflict` when the account has a newer version, 404 `deleted`, 402 `plan` over the plan's number (10 free, 200 Pro), 413 over 3.5 MB |
 | DELETE | `/:id` | With the files no other project uses |
 | POST | `/files` | `KeepFileRequest` → `{ file }`. Counts against the plan's storage together with the video library (413 `storage`) |

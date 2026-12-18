@@ -221,9 +221,10 @@ export async function listJobs(userId: string, o: { runId?: string; projectId?: 
   if (!(await resumable())) return { jobs: [], keepDays: JOB_KEEP_DAYS };
   await giveUpLost(userId);
   const limit = Math.max(1, Math.min(100, Math.round(o.limit ?? 50) || 50));
-  // an id breaks ties, so jobs of the same moment are neither skipped nor repeated
+  // an id breaks ties, so jobs of the same moment are neither skipped nor repeated. `::text` first: as a
+  // timestamp the driver would cut it to milliseconds, and skip the jobs of that millisecond
   const [at, last] = (o.before ?? "").split("~");
-  const before = last && Number.isFinite(Date.parse(at)) ? sql`and (j.created_at, j.id) < (${at}::timestamptz, ${last})` : sql``;
+  const before = last && Number.isFinite(Date.parse(at)) ? sql`and (j.created_at, j.id) < (${at}::text::timestamptz, ${last})` : sql``;
   const rows = await sql`
     select j.id, j.kind, j.status, j.run_id, j.step, j.project_id, j.created_at, j.updated_at, j.error, j.error_status,
       to_char(j.created_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as exact,

@@ -1969,8 +1969,9 @@ try {
     check("nobody else opens, changes or deletes it", (await other.get("/v1/projects/p1")).status === 404 && (await other.del("/v1/projects/p1")).status === 200 && (await me.get("/v1/projects/p1")).status === 200 && (await call(null, "GET", "/v1/projects")).status === 401);
     const b = await put(me, "p1", { baseVersion: 1, saveId: "s2", device: "iPhone", data: project("p1", { name: "แก้จากโทรศัพท์" }) });
     check("the next save is the next version", b.body.project?.version === 2 && b.body.project.name === "แก้จากโทรศัพท์" && b.body.project.device === "iPhone", b.body);
+    check("asked with the version it is at, the timeline stays home", !("data" in (await me.get("/v1/projects/p1?have=2")).body) && !!(await me.get("/v1/projects/p1?have=1")).body.data);
     const clash = await put(me, "p1", { baseVersion: 1, saveId: "s3" });
-    check("an older one is refused, with what is there", clash.status === 409 && clash.body.code === "conflict" && clash.body.project.version === 2 && clash.body.project.device === "iPhone", clash.body);
+    check("an older one is refused, with what is there", clash.status === 409 && clash.body.code === "conflict" && clash.body.project.version === 2 && clash.body.project.device === "iPhone" && clash.body.project.saveId === "s2", clash.body);
     check("broken ones are refused", (await Promise.all([put(me, "p9", { data: project("p8") }), put(me, "p9", { data: { id: "p9" } }), put(me, "p9", { data: null }), put(me, "p9", { data: project("p9", { aspectRatio: "7:1" }) })])).every((r) => r.status === 400));
     check("and one that is too large", (await put(me, "p9", { data: project("p9", { background: "x".repeat(3_600_000) }) })).status === 413);
     check("one that was deleted does not come back by itself", (await put(me, "p7", { baseVersion: 4 })).body.code === "deleted");
