@@ -8,10 +8,15 @@
  *   running or done, and nothing is run or charged a second time. A failed one cost nothing and is run anew.
  *
  * Seven days: long enough to come back to a clip after a weekend or a trip, and past the 48 hours Gemini
- * keeps the footage, after which the missing stages need a new upload anyway. A result is some 10 to 100 KB.
+ * keeps the footage, after which the missing stages need a new upload anyway. A result is some 10 to 100 KB;
+ * a drawn picture is 1 to 2 MB, so its file goes to Blob (`ai-made/<user>/`) and the row keeps where it is.
  */
 import { randomBytes } from "node:crypto";
+import type { Context } from "hono";
 import { sql } from "../db/sql";
+import { blobPath, blobPathname, blobReady, deleteBlob, putPrivateFile, readBlob } from "../lib/blob";
+import { runOf } from "../lib/credits";
+import { HttpError } from "../lib/http";
 import type { AIJob, AIJobList } from "../shared/api/types";
 
 export const JOB_KEEP_DAYS = 7;
@@ -36,6 +41,9 @@ export const placeOf = (runId: string | undefined, step: unknown, projectId: unk
   step: runId && typeof step === "string" && STEP.test(step) ? step : undefined,
   projectId: typeof projectId === "string" && PROJECT.test(projectId) ? projectId : undefined,
 });
+
+/** the step this request is for, as an app names it in its headers (or in the body of POST /jobs) */
+export const stepOf = (c: Context, step: unknown = c.req.header("x-edity-step"), project: unknown = c.req.header("x-edity-project")) => placeOf(runOf(c), step, project);
 
 /* ---------------- before the migration has run ---------------- */
 
@@ -70,13 +78,15 @@ export async function getJob(id: string): Promise<(JobView & { userId: string | 
   let [r] = await read();
   if (r?.user_id && (r.status === "queued" || r.status === "running") && (await giveUpLost(r.user_id))) [r] = await read();
   if (!r) return null;
+  const result = r.status === "done" ? await unpacked(r.result) : undefined;
+  if (r.status === "done" && !result) return null;
   return {
     id: r.id,
     kind: r.kind,
     status: r.status,
     userId: r.user_id,
     createdAt: iso(r.created_at),
-    ...(r.status === "done" ? { result: r.result } : {}),
+    ...(result ? { result } : {}),
     ...(r.status === "failed" ? { error: r.error ?? "งาน AI ไม่สำเร็จ", errorStatus: r.error_status ?? 502 } : {}),
   };
 }
@@ -87,13 +97,56 @@ export async function setRunning(id: string) {
 
 /** the first outcome wins: a job that is already done or failed stays that way */
 export async function finish(id: string, out: { result: unknown } | { error: string; status: number }): Promise<boolean> {
-  const rows =
-    "result" in out
-      ? await sql`update ai_jobs set status = 'done', result = ${sql.json(out.result as never)}, updated_at = now()
-                  where id = ${id} and status in ('queued', 'running') returning id`
-      : await sql`update ai_jobs set status = 'failed', error = ${out.error.slice(0, 500)}, error_status = ${out.status}, updated_at = now()
+  if ("result" in out) {
+    const result = await packed(id, out.result);
+    const won = await sql`update ai_jobs set status = 'done', result = ${sql.json(result as never)}, updated_at = now()
+                          where id = ${id} and status in ('queued', 'running') returning id`;
+    if (!won.length) await dropPictures([{ file: pictureIn(result)?.file }]);
+    return won.length > 0;
+  }
+  const rows = await sql`update ai_jobs set status = 'failed', error = ${out.error.slice(0, 500)}, error_status = ${out.status}, updated_at = now()
                   where id = ${id} and status in ('queued', 'running') returning id`;
   return rows.length > 0;
+}
+
+/* ---------------- pictures ---------------- */
+
+type Picture = { data?: string; mimeType?: string; file?: string };
+const pictureIn = (result: unknown) => (result as { image?: Picture } | null)?.image;
+const PICTURES = "ai-made";
+
+/** a drawn picture goes to Blob; everything else, or when Blob does not take it, stays in the row as it is */
+async function packed(id: string, result: unknown): Promise<unknown> {
+  const image = pictureIn(result);
+  if (!image?.data || !blobReady()) return result;
+  const { data, ...rest } = image;
+  const [job] = await sql`select user_id from ai_jobs where id = ${id}`;
+  if (!job?.user_id) return result;
+  try {
+    const type = image.mimeType ?? "image/png";
+    const file = await putPrivateFile(`${PICTURES}/${job.user_id}/${id}.${type.split("/")[1] ?? "png"}`, Buffer.from(data, "base64"), type);
+    return { ...(result as object), image: { ...rest, file } };
+  } catch (e) {
+    console.warn("[jobs] the picture stays in the table:", e instanceof Error ? e.message : e);
+    return result;
+  }
+}
+
+/** the result as it was answered the first time; null when its picture is not there any more */
+async function unpacked(result: unknown): Promise<unknown> {
+  const image = pictureIn(result);
+  if (!image?.file) return result;
+  const { file, ...rest } = image;
+  const p = blobPathname(file);
+  const r = p && blobReady() ? await readBlob(p) : null;
+  if (!r || r.status === 404) return null;
+  if (!r.ok) throw new HttpError(502, "เปิดภาพที่เก็บไว้ไม่สำเร็จ ลองใหม่อีกครั้ง");
+  return { ...(result as object), image: { ...rest, data: Buffer.from(await r.arrayBuffer()).toString("base64") } };
+}
+
+/** removes the files of rows that are gone (`file` = result.image.file) */
+async function dropPictures(rows: Iterable<{ file?: unknown }>) {
+  for (const { file } of rows) if (typeof file === "string") await deleteBlob(file, blobPath(PICTURES));
 }
 
 /** ends the user's jobs that nothing will ever finish, so nobody waits for them. A late answer is not charged */
@@ -134,7 +187,10 @@ export async function claim(kind: string, userId: string | null, place: JobPlace
   const step = userId && place.runId ? place.step : undefined;
   if (step) {
     // a kept result that has run out is not found any more, and must not hold the step either
-    await sql`delete from ai_jobs where user_id = ${userId} and run_id = ${place.runId!} and kind = ${kind} and step = ${step} and created_at <= now() - make_interval(hours => ${keepHours(kind)})`;
+    await dropPictures(
+      await sql`delete from ai_jobs where user_id = ${userId} and run_id = ${place.runId!} and kind = ${kind} and step = ${step}
+                and created_at <= now() - make_interval(hours => ${keepHours(kind)}) returning result->'image'->>'file' as file`,
+    );
     for (let i = 0; i < 2; i++) {
       const old = await jobOfStep(kind, userId!, place);
       if (old) return { ...old, fresh: false };
@@ -153,7 +209,9 @@ export async function claim(kind: string, userId: string | null, place: JobPlace
 
 /** removes what is past its time. Called when a job starts, and by the daily sweep */
 export async function forgetOldJobs(): Promise<number> {
-  return (await sql`delete from ai_jobs where created_at < now() - make_interval(days => ${JOB_KEEP_DAYS})`).count;
+  const gone = await sql`delete from ai_jobs where created_at < now() - make_interval(days => ${JOB_KEEP_DAYS}) returning result->'image'->>'file' as file`;
+  await dropPictures(gone);
+  return gone.length;
 }
 
 /* ---------------- my jobs ---------------- */

@@ -148,6 +148,15 @@ export async function putDataUrl(pathNoExt: string, dataUrl: string): Promise<st
 }
 
 /**
+ * Stores a file that is only ever read by this API. Its name cannot be guessed and its folder is not one
+ * of the public ones of routes/files.ts, so the address it returns opens nothing on its own.
+ */
+export async function putPrivateFile(path: string, body: Buffer, contentType: string): Promise<string> {
+  const res = await put(blobPath(path), body, { access: await blobAccess(), contentType, addRandomSuffix: true, token: ENV.blobToken });
+  return fileUrl(res.pathname);
+}
+
+/**
  * Stores a file of the shared library (a sound) at a fixed pathname, so uploading it again
  * replaces it. Returns the URL browsers load it from.
  */

@@ -340,7 +340,7 @@ Order of use, queueing and the full inputs are in section 5.
 | (auth) `POST /upload` | `{blobUrl, name, mimeType}` or multipart (`file`, `name`, `mimeType`; under 4.5 MB) → `GeminiFile {name, uri, mimeType, state}` |
 | (auth) `GET /files/:id` | `:id` is `name` without `files/` → `GeminiFile`; `state` `PROCESSING` or `ACTIVE`. 422 failed, 404 after 48 h |
 | (auth) `POST /refine`, `/analyze`, `/clarify`, `/synthesize`, `/plan`, `/review`, `/revise`, `/style-reference`, `/pictures`, `/overlays`, `/template` | 5.5 |
-| (auth) `POST /image` | below. Never queued, up to 150 s |
+| (auth) `POST /image` | below. Never queued, up to 150 s. Name its step and a drawn picture is kept for 7 days (5.5) |
 
 ```ts
 // GET /v1/ai/status
@@ -668,7 +668,7 @@ All need a signed-in user. `tier` is optional. These are direct calls, up to 60 
 |---|---|---|
 | (auth) `POST /script` | `{product 2–160, sellingPoints? ≤600, goal? ≤80, durationSec 15–180, tone? ≤80, avoid? ≤600}` → `{script: ScriptData}` | By use; free plan 3 a month (402 `plan`) |
 | (auth) `POST /compliance` | `{text ≤5000}` → `{flags: ScriptComplianceFlag[], safeScore: number}` | Free, word list only |
-| (auth) `POST /hooks` | `{title, product?, durationSec 6–900, lines: {from, to, text}[] ≤200}` → `HookPicks`. A pick with `from = to = 0` is words only: keep the clip's own opening | 8 credits |
+| (auth) `POST /hooks` | (kept by step, 5.5) `{title, product?, durationSec 6–900, lines: {from, to, text}[] ≤200}` → `HookPicks`. A pick with `from = to = 0` is words only: keep the clip's own opening | 8 credits |
 | (auth) `POST /lemon8` | `{title, product?, script ≤4000}` → `Lemon8Copy` | 5 credits |
 | (auth) `POST /smart-brief` | `{productName, goal, category, targetAudience?, keyPoints?, evergreen?, threeHooks?, sparkAdsDays?, editableHandoff?}` → `{draft: SmartBriefDraft}` | By use |
 | (auth) `POST /proposal-coach` | `{jobId, angle? ≤300}` → `{message, sampleHook, suggestedPrice, suggestedDays}` | By use |
@@ -1051,11 +1051,14 @@ else:
 | `pictures`, `refine`, `clarify`, `synthesize`, `plan`, `review`, `revise`, `style-reference` | the stage name; the second review is `review:repair` |
 | `overlays` | `overlays:<assetId>` |
 | `analyze` | `analyze:<assetId>:<start of the part in seconds>` |
+| `template`, `POST /v1/ai/image` (`generate`), `POST /v1/ai-tools/hooks` | `template`, `image`, `hooks`. Each request is a run of its own |
 
 - A direct stage that answers 409 `running` is under way already: poll `/jobs/<id>` from its body.
 - A saved job id that answers 404 has expired. Say so and let the creator decide: running it again costs credits again.
 - A failed step cost nothing. Asked for again it runs anew.
 - Change of plan (other answers, another request): use a new run id, or a new step name.
+- Pictures and openings are always direct calls, so the headers carry the step and a 409 `running` names the job to wait for. 410 `expired` means the stored answer is gone.
+- A picture nobody waits for any more: `GET /v1/ai/jobs?run=` and `DELETE` the running job, then it is not charged.
 
 **What ends the run:** cancel, 401, 402 `credits`, 403 `suspended`. Any other failure of a stage falls back (column "If it fails"). Failed calls cost nothing. The credit and account checks run when the job is created, so `POST /jobs` itself answers 402 or 403 with the normal `code`. A job that failed later carries only `error` and `errorStatus`.
 

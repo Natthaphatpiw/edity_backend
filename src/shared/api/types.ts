@@ -111,7 +111,7 @@ export interface TierTypicalCredits {
  */
 export interface AIJob {
   id: string;
-  /** a stage name ("plan", "revise"…) or "upload" (the hand-off of a clip) */
+  /** a stage name ("plan", "revise"…), "upload" (the hand-off of a clip), "image" or "hooks" */
   kind: string;
   status: "queued" | "running" | "done" | "failed";
   runId?: string;

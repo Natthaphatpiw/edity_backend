@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { AIError, STAGES } from "./gemini";
 import { openaiDirectImagePrompt, openaiKey, openaiTranslateQuery } from "./openai";
+import { geminiBase } from "./provider-url";
 import { IMAGE_LOOKS, IMAGE_STUDIO_STYLES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 import type { ImageCredit } from "../shared/editor/types";
 
@@ -132,7 +133,7 @@ Transparent cutout required: ${transparent ? "YES (must include 'isolated on a t
       (override && !/^openai:|^(gpt-|o1|o3|o4)/i.test(override) ? override.replace(/^gemini:/i, "").split(":")[0] : "") ||
       STAGES.pictures.model;
     try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      const r = await fetch(`${geminiBase()}/v1beta/models/${model}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
@@ -179,7 +180,7 @@ async function geminiImage(prompt: string, aspect: string, transparent: boolean,
     const cutout = transparent && TRANSPARENT_GEMINI.has(model);
     const text = transparent && !cutout ? prompt.replace("isolated on a transparent background", "isolated on a plain pure white background") : prompt;
     try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      const r = await fetch(`${geminiBase()}/v1beta/models/${model}:generateContent`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
@@ -532,7 +533,7 @@ async function englishQuery(q: string, onUse?: OnUse): Promise<string> {
     (override && !/^openai:|^(gpt-|o1|o3|o4)/i.test(override) ? override.replace(/^gemini:/i, "").split(":")[0] : "") ||
     STAGES.pictures.model;
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    const r = await fetch(`${geminiBase()}/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({

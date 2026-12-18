@@ -7,6 +7,9 @@
  *
  * The API accepts GEMINI_BASE_URL only for an address on this machine (src/ai/provider-url.ts).
  *
+ * Pictures come back as plain two-coloured squares, each in another colour ("image"); the words an art
+ * director or a translator would write are the question itself ("words").
+ *
  *   GET  /_calls                                 how often each stage was asked for
  *   POST /_control {"delay":{"plan":20000},"fail":{"review":true}}
  *        delay: milliseconds before a stage answers ("*" = every stage); fail: refuse a stage until set to false
@@ -14,6 +17,7 @@
  */
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
+import { crc32, deflateSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 /** the smallest value a schema allows */
@@ -38,6 +42,7 @@ function stageOf(schema, text) {
   if (has("pictures")) return "pictures";
   if (has("bestStart")) return "overlays";
   if (has("textRoles")) return "style";
+  if (has("picks")) return "hooks";
   return "template";
 }
 
@@ -55,6 +60,30 @@ function jsonAfter(text, label) {
     }
   }
   return null;
+}
+
+/** a PNG of one colour with a lighter disc, different for every `n` */
+function drawn(n, side = 512) {
+  const base = [[79, 140, 255], [255, 122, 89], [52, 168, 120], [176, 110, 220], [235, 170, 40]][n % 5];
+  const rows = Buffer.alloc(side * (side * 3 + 1));
+  for (let y = 0; y < side; y++)
+    for (let x = 0; x < side; x++) {
+      const disc = (x - side / 2) ** 2 + (y - side / 2) ** 2 < (side / 4) ** 2;
+      for (let c = 0; c < 3; c++) rows[y * (side * 3 + 1) + 1 + x * 3 + c] = disc ? Math.min(255, base[c] + 70) : base[c];
+    }
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(data.length + 12);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "latin1");
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0);
+  head.writeUInt32BE(side, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 const LINES = ["สวัสดีค่ะ วันนี้มีของดีมาเล่า", "ตัวนี้ใช้มาสองอาทิตย์แล้ว", "เนื้อบางเบา ซึมไวมาก", "ใครสนใจดูรายละเอียดได้เลย"];
@@ -110,7 +139,21 @@ const answers = {
   pictures: (v, text) => ({ pictures: [...text.matchAll(/ภาพที่ (\d+)|รูปที่ (\d+)/g)].map((m) => Number(m[1] ?? m[2])).filter((n, i, a) => a.indexOf(n) === i).map((index) => ({ index, description: "ภาพสินค้า", shows: "สินค้าหนึ่งชิ้น", text: "", kind: "product", readsSmall: true, focusX: 50, focusY: 50 })) }),
   overlays: (v) => ({ ...v, description: "คลิปเสริม", shows: "ภาพสินค้าใกล้ ๆ", bestStart: 0, bestEnd: 3 }),
   style: (v) => v,
-  template: (v) => v,
+  hooks: (v, text) => {
+    let lines = [];
+    try {
+      lines = JSON.parse(text).lines ?? [];
+    } catch {
+      /* no lines: words over the clip's own opening */
+    }
+    return { picks: ["ผลลัพธ์", "ปัญหา", "คำถาม"].map((label, i) => ({ label, reason: "ประโยคนี้บอกเรื่องได้ทันที", from: lines[i]?.from ?? 0, to: lines[i]?.to ?? 0, headline: (lines[i]?.text ?? "ของดีที่อยากบอกต่อ").slice(0, 32) })) };
+  },
+  template: (v, _text, schema) => ({
+    ...v,
+    title: "รีวิวของใหม่ 3 ช่วง",
+    description: "เหมาะกับคลิปรีวิวสินค้าสั้น ๆ",
+    slots: ["เปิดด้วยของ", "ใช้จริงให้ดู", "ชวนกดตะกร้า"].map((label) => ({ ...blank(schema.properties.slots.items), label, hint: "ถือใกล้กล้อง", duration: 4 })),
+  }),
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -157,6 +200,17 @@ export function startFakeAI(port, o = {}) {
     const file = /\/(files\/[\w-]+)$/.exec(url.pathname);
     if (file) return files.has(file[1]) ? json(200, files.get(file[1])) : json(404, { error: { code: 404, message: "not found" } });
 
+    if (/:generateContent$/.test(url.pathname) && req.method === "POST") {
+      const b = body();
+      const stage = b.generationConfig?.responseModalities?.includes("IMAGE") ? "image" : "words";
+      state.calls[stage] = (state.calls[stage] ?? 0) + 1;
+      console.log(`[fake-ai] ${stage} (${state.calls[stage]})`);
+      await sleep(stage === "words" ? 0 : (state.delay[stage] ?? state.delay["*"]));
+      if (state.fail[stage]) return json(400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "simulated failure" } });
+      const asked = b.contents?.[0]?.parts?.map((p) => p.text ?? "").join("").split("\n").at(-1) ?? "";
+      const part = stage === "image" ? { inlineData: { mimeType: "image/png", data: drawn(state.calls.image - 1).toString("base64") } } : { text: asked };
+      return json(200, { candidates: [{ finishReason: "STOP", content: { parts: [part] } }], usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 1_200 } });
+    }
     if (/\/interactions$/.test(url.pathname) && req.method === "POST") {
       const b = body();
       const schema = (Array.isArray(b.response_format) ? b.response_format[0] : b.response_format)?.schema ?? {};
@@ -167,7 +221,7 @@ export function startFakeAI(port, o = {}) {
       await sleep(state.delay[stage] ?? state.delay["*"]);
       // 400: the API tries its other models, then gives up without waiting
       if (state.fail[stage]) return json(400, { error: { code: 400, message: "simulated failure" } });
-      const answer = answers[stage](blank(schema), text);
+      const answer = answers[stage](blank(schema), text, schema);
       return json(200, {
         id: `int_${randomBytes(6).toString("hex")}`,
         object: "interaction",

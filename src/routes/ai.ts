@@ -26,66 +26,43 @@ import { Meter, allow, charge, nextPreviewAt, runOf, startPreview, tierFor } fro
 import { PRICING_STAGE, PRO_PLAN_DISCOUNT_PCT, SIGNUP_BONUS, imageCostUsd, typicalCredits } from "../lib/pricing";
 import { handoffStagedClip, settle, videoMime, type GeminiFile } from "../ai/files";
 import { STAGE_NAMES, isStageName, personalFor, runStage, type StageName } from "../ai/stages";
-import { claim, finish, getJob, jobOfStep, listJobs, placeOf, resumable } from "../ai/jobs";
+import { getJob, jobOfStep, listJobs, resumable, stepOf } from "../ai/jobs";
+import { once } from "../ai/once";
 import { cancelJob, enqueue, queueMaxBytes, queueReady, type JobKind } from "../ai/queue";
 import { generateImage, providersReady, searchImage, type SourceImage } from "../ai/images";
 import { overlaysTypical, picturesTypical } from "../ai/pictures-cost";
 import { DEFAULT_AI_TIER, MAX_USER_OVERLAYS, MAX_USER_PICTURES, type ImageLook, type ImageProvider, type ImageStudioStyle } from "../shared/ai/contracts";
 
-/** the step of the edit this request is for, as an app names it */
-const stepOf = (c: Context<Env>, step: unknown = c.req.header("x-edity-step"), project: unknown = c.req.header("x-edity-project")) => placeOf(runOf(c), step, project);
-
 /** runs one stage in this request */
 const direct = (name: StageName) => async (c: Context<Env>) => {
-  let jobId: string | undefined;
   try {
     const user = requireUser(c);
     const runId = runOf(c);
-    const place = stepOf(c);
-    const known = await jobOfStep(name, user.id, place);
-    // the app gave up on the queue and runs it here: the queued one must not run as well
-    if (known?.status === "queued") await cancelJob(known.id);
-    else if (known) return await answerOf(c, known.id);
-    await allow(user, runId);
-    const body = (await c.req.json()) as Record<string, unknown>;
-    const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
-    body.tier = tier;
-    if (place.step && (await resumable())) {
-      const job = await claim(name, user.id, place, { direct: true });
-      if (!job.fresh) return await answerOf(c, job.id);
-      jobId = job.id;
-    }
-    const t0 = Date.now();
-    const meter = new Meter();
-    const result = await runStage(name, body, {
-      run: async (call) => {
-        const r = await runJson(call);
-        meter.addProvider(r.provider, r.model, r.usage);
-        return r as never;
-      },
-      personal: (b) => personalFor(user.id, b),
-      // one repair round for revise, if the first answer came back quickly enough
-      canRepair: () => Date.now() - t0 <= 45_000,
+    return await once(c, name, stepOf(c), async () => {
+      await allow(user, runId);
+      const body = (await c.req.json()) as Record<string, unknown>;
+      const tier = await tierFor(user.id, runId, normalizeTier(body.tier));
+      body.tier = tier;
+      return async () => {
+        const t0 = Date.now();
+        const meter = new Meter();
+        const result = await runStage(name, body, {
+          run: async (call) => {
+            const r = await runJson(call);
+            meter.addProvider(r.provider, r.model, r.usage);
+            return r as never;
+          },
+          personal: (b) => personalFor(user.id, b),
+          // one repair round for revise, if the first answer came back quickly enough
+          canRepair: () => Date.now() - t0 <= 45_000,
+        });
+        return { result: result as object, charge: (ref) => charge(user.id, { kind: name, meter, runId, tier, ...ref }) };
+      };
     });
-    // `ref` ties the charge to the job. One that was given up on meanwhile is not charged
-    if (!jobId || (await finish(jobId, { result }))) await charge(user.id, { kind: name, meter, runId, tier, ...(jobId ? { ref: `job:${jobId}` } : {}) });
-    return c.json(result as object);
   } catch (e) {
-    if (jobId) {
-      const known = e instanceof AIError || e instanceof HttpError;
-      await finish(jobId, known ? { error: e.message, status: e.status } : { error: "เซิร์ฟเวอร์ขัดข้อง ลองใหม่อีกครั้ง", status: 500 }).catch(() => undefined);
-    }
     return toResponse(e);
   }
 };
-
-/** what a step that was asked for before has to say: its result, or 409 with the job to wait for */
-async function answerOf(c: Context<Env>, id: string) {
-  const job = await getJob(id);
-  if (job?.status === "done") return c.json(job.result as object);
-  if (job?.status === "failed") throw new AIError(job.error ?? "งาน AI ไม่สำเร็จ", job.errorStatus ?? 502);
-  return c.json({ error: "ขั้นนี้กำลังทำอยู่แล้ว", code: "running", id }, 409);
-}
 
 /** a job is visible to whoever started it (jobs from before sign-in was required: whoever has the id) */
 async function ownJob(c: Context<Env>) {
@@ -172,6 +149,7 @@ const routes = new Hono<Env>()
    * `{ mode: "search", query, look }` → a free-to-use picture with its credit
    * `{ mode: "generate", provider: "gemini"|"openai", prompt, look, aspect }` → an AI picture
    * Answers `{ image: { data (base64), mimeType, width?, height?, transparent, whiteBackground?, credit } }`.
+   * A drawing that names its step (X-Edity-Run, X-Edity-Step) is kept and charged once, like a stage.
    */
   .post("/image", async (c) => {
     try {
@@ -191,22 +169,26 @@ const routes = new Hono<Env>()
       const runId = runOf(c);
       const meter = new Meter();
       if (b.mode === "generate") {
-        await allow(user, runId);
-        const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
-        const image = await generateImage({
-          provider,
-          subject: b.prompt ?? b.query ?? "",
-          look,
-          style: b.style as ImageStudioStyle | undefined,
-          aspect: b.aspect ?? "1:1",
-          enhance: b.enhance === true,
-          source: sourceOf(b.source),
-          userId: user.id,
-          onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+        return await once(c, "image", stepOf(c), async () => {
+          await allow(user, runId);
+          const provider: ImageProvider = b.provider === "openai" ? "openai" : "gemini";
+          const source = sourceOf(b.source);
+          return async () => {
+            const image = await generateImage({
+              provider,
+              subject: b.prompt ?? b.query ?? "",
+              look,
+              style: b.style as ImageStudioStyle | undefined,
+              aspect: b.aspect ?? "1:1",
+              enhance: b.enhance === true,
+              source,
+              userId: user.id,
+              onUse: (u) => (u.provider === "openai" ? meter.addOpenAI(u.model, u.usage) : meter.addContent(u.model, u.usage)),
+            });
+            meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
+            return { result: { image }, charge: (ref) => charge(user.id, { kind: "image", meter, runId, ...ref }) };
+          };
         });
-        meter.addUsd(imageCostUsd(image.model, provider === "openai" ? process.env.OPENAI_IMAGE_QUALITY?.split("#")[0].trim() || "medium" : undefined), image.model);
-        await charge(user.id, { kind: "image", meter, runId });
-        return c.json({ image });
       }
       if (b.mode !== "search") throw new AIError("mode ต้องเป็น search หรือ generate", 400);
       // free-library pictures stay usable at 0 credits: the only cost is a few tokens to turn

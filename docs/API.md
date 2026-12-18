@@ -45,7 +45,7 @@ The body is not compared: a step name stands for one question within a run, and 
 | POST | `/style-reference` | `{ file, name, duration, note? }` → `{ dna: StyleDNA, model }` |
 | POST | `/template` | `{ prompt, aspectRatio?, seconds?, base? }` → `{ spec: TemplateSpec, model }` |
 
-| POST | `/image` | `{ mode: "search", query, look }` or `{ mode: "generate", provider, prompt, look, aspect }` → `{ image }` |
+| POST | `/image` | `{ mode: "search", query, look }` or `{ mode: "generate", provider, prompt, look, aspect }` → `{ image }`. Never queued. A `generate` call that names its step is kept for 7 days like a stage; its file then lies in Blob under `ai-made/<user>/`, which no address opens |
 | GET | `/preview` | `{ available, nextAt }`: may this account cut 15 seconds free now? Only a verified account with no credits left, once every 30 days |
 | POST | `/preview` | Opens the free preview for the run named in `X-Edity-Run`. The calls of that run are free for two hours or until they cost `PREVIEW_MAX_USD`, then answer 402 |
 
@@ -238,7 +238,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 | --- | --- | --- |
 | POST | `/script` | Three openings and a shot list, with the claim check done. Free: 3 a month |
 | POST | `/compliance` | `{ text }` → risky phrases. Word rules only: no AI, no credits. A reminder, not legal advice |
-| POST | `/hooks` | Three openings picked from a finished clip's own lines (flat price) |
+| POST | `/hooks` | Three openings picked from a finished clip's own lines (flat price). With `X-Edity-Run` and `X-Edity-Step` the picks are kept and charged once, like a stage |
 | POST | `/lemon8` | Cover title, caption and tags for the 3:4 version (flat price) |
 | POST | `/smart-brief` | A first draft of a hiring brief |
 | POST | `/proposal-coach` | `{ jobId, angle? }` → a first draft of an offer |

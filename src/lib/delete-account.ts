@@ -118,7 +118,7 @@ export async function deleteAccount(me: User): Promise<void> {
   });
 
   // after the commit: a file that could not be deleted does not bring the account back
-  for (const kind of ["images", "videos", "previews", "docs"]) await deleteFolder(blobPath(kind, me.id), keep);
+  for (const kind of ["images", "videos", "previews", "docs", "ai-made"]) await deleteFolder(blobPath(kind, me.id), keep);
   for (const t of templates) await deleteFolder(blobPath("templates", t));
 }
 
