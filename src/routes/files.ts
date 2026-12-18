@@ -9,11 +9,13 @@
  *   prefixes: every other path outside this API's own prefix is a 404.
  * - everything else needs the signed link the API handed out (`?exp=…&sig=…`)
  *
- * Covers, sounds and pictures are small and opened by many, so they pass through here once and the
- * CDN keeps them. Clips and private files are answered with a redirect to a signed R2 link: their
- * bytes never pass through this server, and neither does its time limit.
+ * Everything passes through here, with Range, so clips can seek; the CDN keeps what is public. With
+ * R2_DIRECT=1 clips and private files are answered with a redirect to a signed R2 link instead, which
+ * costs no transfer here. It is off because on the night of the move (18 December 2026) R2's own links
+ * stalled for viewers in Bangkok, while this server in Singapore read the same files without trouble.
  */
 import { Hono } from "hono";
+import { ENV } from "../env";
 import type { Env } from "../lib/auth";
 import { blobPath, blobPathname, blobReady, readBlob, storeLink, verifyFileSignature } from "../lib/blob";
 import { HttpError, notFound, toResponse } from "../lib/http";
@@ -34,10 +36,11 @@ export const files = new Hono<Env>().get("/*", async (c) => {
     const p = blobReady() ? (blobPathname(c.req.url) ?? sound) : null;
     if (!p) throw notFound("ไฟล์");
     const within = (folders: string[]) => folders.some((folder) => p.startsWith(`${blobPath(folder)}/`));
-    if (!sound && !within(SMALL)) {
-      const published = within(LARGE);
-      if (!published && !verifyFileSignature(p, c.req.query("exp"), c.req.query("sig")))
-        throw new HttpError(403, "ลิงก์ไฟล์หมดอายุ เปิดหน้าเดิมใหม่อีกครั้ง");
+    const small = !!sound || within(SMALL);
+    const published = small || within(LARGE);
+    if (!published && !verifyFileSignature(p, c.req.query("exp"), c.req.query("sig")))
+      throw new HttpError(403, "ลิงก์ไฟล์หมดอายุ เปิดหน้าเดิมใหม่อีกครั้ง");
+    if (ENV.r2.direct && !small) {
       // the R2 link outlives this answer by at least 11 hours, wherever the answer was kept
       const keep = published ? "public, max-age=3600, s-maxage=3600" : "private, max-age=3600";
       return new Response(null, { status: 302, headers: { location: storeLink(p, new URL(c.req.url).hostname), "cache-control": keep } });
@@ -50,7 +53,7 @@ export const files = new Hono<Env>().get("/*", async (c) => {
       const v = r.headers.get(k);
       if (v) h.set(k, v);
     }
-    h.set("cache-control", "public, max-age=31536000, s-maxage=31536000, immutable");
+    h.set("cache-control", published ? "public, max-age=31536000, s-maxage=31536000, immutable" : "private, max-age=3600");
     // user uploads: shown in <img>/<audio> on the web app, never run as a page on this origin
     h.set("content-security-policy", "sandbox; default-src 'none'; img-src 'self'; media-src 'self'");
     h.set("x-content-type-options", "nosniff");

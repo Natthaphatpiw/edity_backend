@@ -56,6 +56,8 @@ export const ENV = {
     url: (process.env.R2_URL || "").trim().replace(/\/+$/, ""),
     keyId: (process.env.R2_ACCESS_KEY_ID || "").trim(),
     secret: (process.env.R2_SECRET_ACCESS_KEY || "").trim(),
+    /** R2_DIRECT=1: clips and private files come straight from R2 instead of through this API (routes/files.ts) */
+    direct: process.env.R2_DIRECT === "1",
   },
   /** folder inside the bucket, so several environments can share one */
   blobPrefix: (process.env.BLOB_PREFIX || "edity").replace(/^\/+|\/+$/g, ""),

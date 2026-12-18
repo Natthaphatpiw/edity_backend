@@ -71,6 +71,7 @@ const slipServer = createServer((req, res) => {
 }).listen(SLIP_PORT);
 
 const { app } = await import("../src/app");
+const { ENV } = await import("../src/env");
 const { sql } = await import("../src/db/sql");
 const r2 = await import("../src/lib/r2");
 const { fileUrl, viewableUrl } = await import("../src/lib/blob");
@@ -122,11 +123,11 @@ async function file(pathname: string, type: string, text = randomBytes(40).toStr
 }
 /** the names in the store that begin with `prefix` */
 const inStore = async (prefix: string) => (await r2.listObjects(prefix)).map((f) => f.key);
-/** opens a link the way a player does: the API sends it on to the store */
+/** opens a link the way a player does, wherever the API sends it */
 async function openLink(link: string): Promise<{ status: number; text: string }> {
   const u = new URL(link);
   const r = await app.request(u.pathname + u.search);
-  if (r.status !== 302) return { status: r.status, text: "" };
+  if (r.status !== 302) return { status: r.status, text: r.ok ? await r.text() : "" };
   const f = await fetch(r.headers.get("location")!);
   return { status: f.status, text: await f.text() };
 }
@@ -833,9 +834,15 @@ try {
   check("the file goes where the API says", (await send("APP CLIP!")) === 200 && target.url.includes(`/v1/files/edity/videos/${creator.id}/`) && !target.parts, target);
   check("and is never written over", (await send("ANOTHER 1")) === 412);
   check("the library takes it", (await creator.post("/v1/hub/videos", { url: target.url, title: "จากแอป", duration: 3, width: 1080, height: 1920 })).body.video?.bytes === 9);
-  const opened = await app.request(new URL(target.url).pathname);
-  const middle = await fetch(opened.headers.get("location")!, { headers: { range: "bytes=4-7" } });
-  check("a clip opens from the store itself, and can be read from the middle", opened.status === 302 && middle.status === 206 && (await middle.text()) === "CLIP" && middle.headers.get("content-type") === "video/mp4", opened.headers.get("location"));
+  const clip = new URL(target.url).pathname;
+  const part = { headers: { range: "bytes=4-7" } };
+  const through = await app.request(clip, part);
+  check("a clip opens through the API, and can be read from the middle", through.status === 206 && (await through.text()) === "CLIP" && through.headers.get("content-type") === "video/mp4" && through.headers.get("content-range") === "bytes 4-7/9", through.status);
+  ENV.r2.direct = true;
+  const opened = await app.request(clip);
+  const middle = await fetch(opened.headers.get("location")!, part);
+  check("with R2_DIRECT it comes from the store itself", opened.status === 302 && middle.status === 206 && (await middle.text()) === "CLIP" && middle.headers.get("content-type") === "video/mp4", opened.headers.get("location"));
+  ENV.r2.direct = false;
 
   const MB = 1048576;
   const bytes17 = randomBytes(17 * MB);

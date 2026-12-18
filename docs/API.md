@@ -314,7 +314,7 @@ Small text helpers, priced like any AI call unless noted. All but `/compliance` 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/<pathname>` | Opens a stored file. Covers (`${prefix}/templates/…`), library sounds (`${prefix}/sounds/…`), profile pictures (`${prefix}/images/…`) and library videos (`${prefix}/videos/…`) are public. Covers, sounds and pictures are streamed (with `Range`) and kept by the CDN; videos and private files answer 302 to a signed link of the store, good for 12 to 24 hours. Private files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it. A path outside this API's own `BLOB_PREFIX` is a 404, except library sounds (`<any prefix>/sounds/music\|sfx/…`), so a local API reading another environment's rows can still play them |
+| GET | `/<pathname>` | Opens a stored file. Covers (`${prefix}/templates/…`), library sounds (`${prefix}/sounds/…`), profile pictures (`${prefix}/images/…`) and library videos (`${prefix}/videos/…`) are public. All are streamed (with `Range`) and the public ones kept by the CDN. With `R2_DIRECT=1`, videos and private files answer 302 to a signed link of the store instead, good for 12 to 24 hours: a client has to follow it. Private files need `?exp=…&sig=…`, which the API adds to order delivery links (valid 12 to 24 hours); 403 without it. A path outside this API's own `BLOB_PREFIX` is a 404, except library sounds (`<any prefix>/sounds/music\|sfx/…`), so a local API reading another environment's rows can still play them |
 
 ## Visits: `/v1/events`
 
