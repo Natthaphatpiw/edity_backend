@@ -149,7 +149,7 @@ side it started on.
 | POST | `/services` | Service fields + `publish?` → `{ service }`. Up to 12; title ≥ 8 characters, description ≥ 30, 1–3 packages (price 100–1,000,000, 1–90 days, 0–10 revisions, at least one deliverable). Published only when the profile is published |
 | PUT | `/services/:id` | Fields to change, `publish: true` (400, code `profile`, when the profile is a draft) or `status: "paused" \| "draft"` |
 | DELETE | `/services/:id` | Refused when the service has orders: pause it instead |
-| GET | `/videos` | `{ items: CreatorVideo[] }` |
+| GET | `/videos?project=1` | `Paged<CreatorVideo>`; `project=1`: only clips that still have their project |
 | POST | `/videos` | `{ url, title, duration, width, height, thumb?, source: "upload" \| "edity", projectJson?, aspectRatio?, parentVideoId?, variantLabel? }` → `{ video, projectSaved? }`. `projectSaved: false` = the clip is in, its project was too large to keep (over 1,000,000 characters). After uploading with `kind: "video"`. Free: 5 clips, 2 GB, 250 MB a file; Pro: 300 clips, 10 GB, 500 MB a file. The file's real size is read from Blob and checked against the plan (413, code `storage`) |
 | PATCH | `/videos/:id` | `{ title }` |
 | GET | `/videos/:id` | One clip |
