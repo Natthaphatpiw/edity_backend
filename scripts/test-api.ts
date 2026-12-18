@@ -856,6 +856,19 @@ try {
   check("what is missing is named, with a new link", missing.left.length === 1 && missing.left[0].n === 2 && (await r2.headObject(new URL(parted.url).pathname.slice(10))) === null, missing);
   check("nobody else finishes it, nor with a changed ticket", (await finish(brand)).status === 400 && (await finish(creator, `x${parted.parts.ticket}`)).status === 400);
   await sendPart(missing.left[0]);
+  // R2 may drop a part it has just listed, when an earlier try of it was cut off
+  const real = globalThis.fetch;
+  let dropped = false;
+  globalThis.fetch = async (to, o) => {
+    if (!String(to).includes("uploadId=")) return real(to, o);
+    if (o?.method === "POST") return (dropped = true), new Response("<Error><Code>InvalidPart</Code></Error>", { status: 400 });
+    const r = await real(to, o);
+    return dropped && (o?.method ?? "GET") === "GET" ? new Response((await r.text()).replace(/<Part><PartNumber>2<[\s\S]*?<\/Part>/, "")) : r;
+  };
+  const refused = (await finish()).body;
+  globalThis.fetch = real;
+  check("a part the store dropped is asked for again", dropped && refused.left?.map((p: { n: number }) => p.n).join() === "2", refused);
+  await sendPart(refused.left[0]);
   const joined = [await finish(), await finish()];
   check("then it is whole, also when asked twice", joined.every((r) => r.status === 200 && r.body.url === parted.url && !r.body.left.length), joined);
   const whole17 = await r2.getObject(new URL(parted.url).pathname.slice(10));

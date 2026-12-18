@@ -139,9 +139,13 @@ export async function listParts(key: string, uploadId: string): Promise<Part[] |
   return every(xml, "Part").map((p) => ({ n: Number(tag(p, "PartNumber")), size: Number(tag(p, "Size")), etag: plain(tag(p, "ETag")) }));
 }
 
-export async function joinParts(key: string, uploadId: string, parts: Part[]) {
+/** false when the store no longer has one of these parts. R2 can drop one it has just listed, when an earlier try of it was cut off */
+export async function joinParts(key: string, uploadId: string, parts: Part[]): Promise<boolean> {
   const body = `<CompleteMultipartUpload>${parts.map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>${p.etag}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;
-  const xml = await (await ok(await call("POST", key, { query: { uploadId }, body, headers: { "content-type": "application/xml" } }), "join parts")).text();
+  const r = await call("POST", key, { query: { uploadId }, body, headers: { "content-type": "application/xml" } });
+  if (r.status === 400 && tag(await r.clone().text(), "Code") === "InvalidPart") return false;
+  const xml = await (await ok(r, "join parts")).text();
   // S3 may begin its answer with 200 and fail afterwards
   if (xml.includes("<Error>")) throw new Error(`R2 join parts: ${tag(xml, "Code")}`);
+  return true;
 }

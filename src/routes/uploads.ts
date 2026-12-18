@@ -151,15 +151,18 @@ async function uploadTarget(u: User, b: Record<string, unknown>, host: string): 
 async function finishUpload(u: User, ticket: string, host: string): Promise<UploadFinish> {
   const t = unseal(ticket, u);
   const url = fileUrl(t.path);
-  const there = await listParts(t.path, t.id);
-  if (!there) {
-    // joined before, and only the answer was lost
-    if ((await headObject(t.path))?.size === t.size) return { url, left: [] };
-    throw new HttpError(410, "อัปโหลดนี้หมดเวลาแล้ว เริ่มส่งใหม่อีกครั้ง");
+  for (let tries = 1; ; tries++) {
+    const there = await listParts(t.path, t.id);
+    if (!there) {
+      // joined before, and only the answer was lost
+      if ((await headObject(t.path))?.size === t.size) return { url, left: [] };
+      throw new HttpError(410, "อัปโหลดนี้หมดเวลาแล้ว เริ่มส่งใหม่อีกครั้ง");
+    }
+    const left = partsLeft(t, new Set(there.map((p) => p.n)), host);
+    // a part that is gone after all is in the next list of what is left
+    if (left.length || (await joinParts(t.path, t.id, there))) return { url, left };
+    if (tries === 3) throw new Error("R2 join parts: InvalidPart");
   }
-  const left = partsLeft(t, new Set(there.map((p) => p.n)), host);
-  if (!left.length) await joinParts(t.path, t.id, there);
-  return { url, left };
 }
 
 export const uploadStatus = (): UploadStatus => ({ ready: blobReady(), maxBytes: MAX_BYTES });
