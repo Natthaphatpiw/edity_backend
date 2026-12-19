@@ -63,6 +63,8 @@ export const app = new Hono<Env>()
       origin: (origin) => (originAllowed(origin) ? origin : null),
       allowHeaders: ["Content-Type", "Authorization", "X-Edity-Run", "X-Edity-Step", "X-Edity-Project", "X-Edity-Account", "X-Review-Pass", "Range"],
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+      // nothing here reads a cookie. It is for the website's downloads: a browser opens a second line only for a request with cookies (src/lib/api/download.ts there)
+      credentials: true,
       maxAge: 600,
     }),
   )

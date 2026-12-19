@@ -12,8 +12,9 @@
  * Everything passes through here, with Range, so clips can seek; the CDN keeps what is public. With
  * R2_DIRECT=1 clips and private files are answered with a redirect to a signed R2 link instead, which
  * costs no transfer here. It is off because parts of a clip that nobody has read yet come very slowly
- * from R2 to Bangkok. Measured on 19 December 2026 with a new 120 MB file, a piece of 1 MB at a time:
- * 30 of 35 took more than 8 seconds over R2's own link, none of 35 through this server in Singapore.
+ * from R2 to Bangkok. Measured on 19 December 2026 with pieces of 2 MB: 32 of 48 took more than 5
+ * seconds over R2's own link, 22 of 150 through this server in Singapore. The old Vercel store had the
+ * same 22 of 150, so what is left is the line between Vercel and Bangkok, and the clients leave a bad one.
  */
 import { Hono } from "hono";
 import { ENV } from "../env";
