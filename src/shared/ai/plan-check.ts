@@ -122,9 +122,12 @@ export function checkPlan(
         findings.push(`รอยตัดที่ ${f1(t)}s อยู่กลางประโยค "${line.text.slice(0, 30)}" (${f1(line.start)}–${f1(line.end)}s)`);
       }
     }
+    const out = (script.cutTexts ?? []).filter((x) => x.assetId === u.assetId);
     for (const s of u.silenceReview ?? []) {
       if (s.verdict !== "keep" || s.end - s.start < 0.4) continue;
       const mid = (s.start + s.end) / 2;
+      // cut on purpose: a burned-in text that must go is on screen
+      if (out.some((x) => mid > x.start && mid < x.end)) continue;
       if (!kept(u.assetId, mid) && mine.some((g) => g.to <= s.start + 0.3) && mine.some((g) => g.from >= s.end - 0.3)) {
         findings.push(`ช่วง ${f1(s.start)}–${f1(s.end)}s ควรเก็บไว้ (${s.reason.slice(0, 40)}) แต่ถูกตัดออก`);
       }

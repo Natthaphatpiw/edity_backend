@@ -372,7 +372,7 @@ export function compileScript(
     /** the user asked for the product name to stay up the whole time */
     holdCards?: boolean;
   },
-): { project: Project; stats: CompileStats; warnings: string[] } {
+): { project: Project; stats: CompileStats; warnings: string[]; textsLeft: string[] } {
   const warnings: string[] = [];
   let p: Project = { ...base, aspectRatio: script.aspectRatio };
   const main = mainTrack(p);
@@ -387,7 +387,7 @@ export function compileScript(
   const entries: MapEntry[] = [];
   let t = 0;
   const mainClips: VideoClip[] = [];
-  const cut = clearCutTexts(snapSegmentsToSilences(script.segments, understanding), script.ops, understanding);
+  const cut = clearCutTexts(script, snapSegmentsToSilences(script.segments, understanding), understanding);
   for (const g of cut.segments) {
     const asset = p.assets.find((a) => a.id === g.assetId)!;
     const c = makeVideoClip(asset, t, g.from, g.to) as VideoClip;
@@ -443,7 +443,7 @@ export function compileScript(
   });
   const keepAt = (at: number) => keepOnScreen(at, entries, framings, aspectOf, frameAspect, understanding);
   p = applyOps(p, ops, { entries, total, mainId: main.id, understanding, defaultAssetId: script.segments[0]?.assetId ?? "", style, safe, closeups, keepAt }, stats, warnings);
-  return { project: pruneTracks(p), stats, warnings };
+  return { project: pruneTracks(p), stats, warnings, textsLeft: cut.left };
 }
 
 /** where an op falls on the timeline: one span per time its moment plays */

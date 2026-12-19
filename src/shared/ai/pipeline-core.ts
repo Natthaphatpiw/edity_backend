@@ -222,5 +222,7 @@ export function assembleCut(o: CutInput): Cut {
   const holdCards = holdWish(o.typed) ?? !!o.heldCards;
   if (!v.script.segments.length) return { project: o.project, script: v.script, stats: null, errors: v.errors, warnings: v.warnings, holdCards };
   const out = compileScript(base, v.script, o.understanding, o.style, { platform: o.brief.platform, surface: surfaceFor(o.brief), holdCards });
+  if (out.textsLeft.length)
+    v.script.summary = `${v.script.summary ?? ""} ข้อความ ${out.textsLeft.map((t) => `“${t}”`).join(" ")} ที่ติดมากับคลิปยังเห็นอยู่ เพราะตัดออกแล้วจะเสียคำพูดหรือเนื้อคลิปส่วนใหญ่`.trim();
   return { project: out.project, script: v.script, stats: out.stats, errors: v.errors, warnings: [...v.warnings, ...out.warnings], holdCards };
 }

@@ -236,7 +236,15 @@ The times were off because the reader looked at 1.5 pictures a second. Measured 
 Two things follow:
 
 - `lookFps` in `src/ai/stages.ts` sets the rate from the length of the clip. Clients leave `fps` out; 1 means only the words matter. A window of 121 s at 3 fps took 25 s (balanced) and 39 s (pro).
-- `src/shared/ai/cut-text.ts` runs on the final edges of every cut. A text shown for 0.6 s or less in the whole cut was meant to go, so 0.5 s on both sides of it goes too. It stops at words the plan keeps and at texts the plan keeps, and what is placed by the clock of the cut moves along.
+- `src/shared/ai/cut-text.ts` runs on the final edges of every cut. A text goes out whole, with up to 0.5 s on both sides, when the plan names it in `cutTexts` or when the cut shows it for 0.6 s or less. It stops at words and texts the plan keeps, and what is placed by the clock of the cut moves along. A named text stays when words are spoken over it, or when taking it out would leave less than half of the cut; the summary then says it can still be seen.
+
+Better times were not enough. With the first fix in place, two real runs on the phones still showed the placeholder in full. In one the AI offered to hide the text and keep the picture, and then zoomed in on the jar. In the other the plan left the text out and the plan check asked for it back, because the reader had marked that pause as worth keeping. So:
+
+- The questions, the plan and the review are all told the same thing (`BURNED_IN` in `src/ai/prompts.ts`): the only way to take such a text out is to cut its time out.
+- The plan names the texts that must go in `cutTexts`, and the code does the cutting.
+- `plan-check.ts` no longer asks for a pause back when a named text is on screen in it.
+
+Six runs from the questions to the finished cut, on the saved readings of the two clips: the first run on `talk_label`, before the change to the plan check, kept both labels. In the other five the placeholder was on screen for 0 s. Then the whole flow on the phones: the saved files had no frame with the placeholder, every other text stayed, and only the two fillers of the spoken clip were gone.
 
 ## Not verified
 

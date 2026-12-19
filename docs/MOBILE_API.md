@@ -3838,6 +3838,8 @@ export interface EditScript {
   sourceVolume: number;
   segments: PlanSegment[];
   ops: PlanOp[];
+  /** texts burned into the footage that may not be in the cut; the compiler takes their time out (cut-text.ts) */
+  cutTexts?: { assetId: string; start: number; end: number; text: string }[];
   review?: { issues: string[]; fixes: string[]; warnings: string[] };
   /** the user's pictures the plan leaves out, each with a reason the creator will read */
   skippedPictures?: { pictureId: string; reason: string }[];

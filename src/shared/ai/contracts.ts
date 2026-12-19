@@ -381,6 +381,8 @@ export interface EditScript {
   sourceVolume: number;
   segments: PlanSegment[];
   ops: PlanOp[];
+  /** texts burned into the footage that may not be in the cut; the compiler takes their time out (cut-text.ts) */
+  cutTexts?: { assetId: string; start: number; end: number; text: string }[];
   review?: { issues: string[]; fixes: string[]; warnings: string[] };
   /** the user's pictures the plan leaves out, each with a reason the creator will read */
   skippedPictures?: { pictureId: string; reason: string }[];
@@ -572,6 +574,10 @@ export const editScriptSchemaFor = (opts: { pictures: boolean; overlays: boolean
       "ลำดับช่วงที่เก็บไว้บนแทร็กหลัก (ช่วงที่ไม่อยู่ในนี้ = ถูกตัดออก)",
     ),
     ops: arr(opSchema(opts)),
+    cutTexts: arr(
+      obj({ assetId: str(), start: num("source seconds ตาม existingText"), end: num("source seconds ตาม existingText"), text: str("ตาม existingText") }),
+      "ข้อความที่ฝังมากับฟุตเทจและต้องไม่เหลือในคลิป: ข้อความตัวอย่างที่ลืมแก้ หรือที่ผู้ใช้สั่งเอาออก ระบบจะตัดช่วงเวลานั้นทิ้งทั้งช่วง (ปกติว่าง)",
+    ),
     review: obj({ issues: arr(str()), fixes: arr(str()), warnings: arr(str()) }),
     ...(opts.pictures
       ? {
@@ -590,7 +596,7 @@ export const editScriptSchemaFor = (opts: { pictures: boolean; overlays: boolean
         }
       : {}),
   },
-  ["version", "summary", "aspectRatio", "filterPreset", "sourceVolume", "segments", "ops"],
+  ["version", "summary", "aspectRatio", "filterPreset", "sourceVolume", "segments", "ops", "cutTexts"],
 );
 export const EDIT_SCRIPT_SCHEMA = editScriptSchemaFor({ pictures: false, overlays: false });
 /** the same script, for an edit that comes with the user's own pictures */

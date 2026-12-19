@@ -925,10 +925,12 @@ try {
   check("the timeline as the AI reads it", (await edit("/timeline", { project: cut.body.project, playhead: 1 })).status === 200);
   // a text burned into the footage that the plan cuts out goes whole, though its times were read a little off
   const read = { assetId: "ast_a", duration: 20, transcript: [], existingText: [] as object[] };
-  const pieces = async (segments: number[][], seen: object, ops: object[] = []) => {
-    const r = (await edit("/compile", { project: { assets: [footage] }, script: { segments: segments.map(([from, to]) => ({ assetId: "ast_a", from, to })), ops }, understanding: [{ ...read, ...seen }] })).body.project?.clips ?? [];
+  const pieces = async (segments: number[][], seen: object, ops: object[] = [], out: object[] = []) => {
+    const script = { segments: segments.map(([from, to]) => ({ assetId: "ast_a", from, to })), ops, summary: "ตัดให้แล้ว", cutTexts: out.map((x) => ({ assetId: "ast_a", ...x })) };
+    const { body } = await edit("/compile", { project: { assets: [footage] }, script, understanding: [{ ...read, ...seen }] });
+    const r = body.project?.clips ?? [];
     const video = r.filter((x: any) => x.type === "video").map((x: any) => [x.trimStart, x.trimStart + x.duration].map((n) => Math.round(n * 100) / 100).join("-")).join(" ");
-    return { video, text: r.filter((x: any) => x.type === "text").map((x: any) => Math.round(x.start * 100) / 100).join(" ") };
+    return { video, text: r.filter((x: any) => x.type === "text").map((x: any) => Math.round(x.start * 100) / 100).join(" "), summary: body.script?.summary };
   };
   const label = (start: number, end: number, text = "ชื่อสินค้า") => ({ start, end, text, region: "top" });
   const line = (start: number, end: number) => ({ start, end, text: "เนื้อบางเบามาก" });
@@ -943,6 +945,21 @@ try {
   check("nor the start of the next one", next.video === "4.2-9", next);
   const only = await pieces([[3, 3.5]], { existingText: [label(2, 3.1)] });
   check("a cut is never left empty", only.video === "3-3.5", only);
+  // the plan can also name a text that must go, and still keep its time by mistake
+  const named = await pieces([[0, 2], [2.4, 4.05], [4.4, 7]], { existingText: [label(0, 1.8, "ใช้มา 1 เดือน"), label(2.4, 4), label(4.4, 7, "ข้อดี")] }, [], [label(2.4, 4)]);
+  check("a text the plan names is cut out, kept or not", named.video === "0-1.9 4.4-7" && named.summary === "ตัดให้แล้ว", named);
+  const between = await pieces([[0, 12]], { existingText: [label(4, 6)], transcript: [line(1, 3.9), line(6.1, 11)] }, [], [label(4, 6)]);
+  check("up to the words on both sides", between.video === "0-3.98 6.02-12", between);
+  const over = await pieces([[0, 12]], { existingText: [label(4, 6)], transcript: [line(3, 7)] }, [], [label(4, 6)]);
+  check("words spoken over it stay, and the cut says so", over.video === "0-12" && over.summary.includes("ชื่อสินค้า"), over);
+  const most = await pieces([[0, 6]], { existingText: [label(1, 6)] }, [], [label(1, 6)]);
+  check("so does most of the clip", most.video === "0-6" && most.summary.includes("ชื่อสินค้า"), most);
+  const quiet = { understanding: [{ ...read, silenceReview: [{ start: 4, end: 6, verdict: "keep", reason: "มีข้อความให้อ่าน" }] }], project: { assets: [footage] } };
+  const gap = { segments: [{ assetId: "ast_a", from: 0, to: 4 }, { assetId: "ast_a", from: 6, to: 12 }], ops: [] };
+  const held = (await edit("/check", { ...quiet, script: gap })).body.findings, let_go = (await edit("/check", { ...quiet, script: { ...gap, cutTexts: [{ assetId: "ast_a", ...label(4, 6) }] } })).body.findings;
+  check("a pause to keep is asked back, unless a text in it must go", held.some((f: string) => f.includes("4.0–6.0")) && !let_go.some((f: string) => f.includes("4.0–6.0")), { held, let_go });
+  const odd = await pieces([[0, 6]], {}, [], [{ start: "x" }, { start: 5, end: 2, text: "a" }]);
+  check("a text with no time is passed over", odd.video === "0-6", odd);
   check("a plan is checked", Array.isArray((await edit("/check", { project: { assets: [footage] }, script: plan })).body.findings));
   check("a cut without AI", (await edit("/local", { prompt: "รีวิว 10 วิ", project: { assets: [footage] } })).body.script?.segments.length > 0);
   check("a plan with nothing in it", (await edit("/compile", { project: { assets: [footage] }, script: { segments: [] } })).status === 400);

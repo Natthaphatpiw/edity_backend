@@ -90,6 +90,7 @@ function scriptOf(v: unknown): EditScript {
   return {
     ...v,
     segments: rows(v.segments),
+    cutTexts: rows(v.cutTexts, (x) => !!str(x.assetId) && isNum(x.start) && isNum(x.end)).map((x) => ({ ...x, text: str(x.text, 200) })),
     ops: rows(v.ops).map((op) => texts(op, ["tool", "timeRef", "assetId", "text", "preset", "color", "background", "imageQuery", "imagePrompt", "pictureId", "overlayId", "soundId", "why"])),
   } as unknown as EditScript;
 }
