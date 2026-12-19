@@ -97,7 +97,8 @@ function catalog(): AppCatalog {
     editor: {
       aspects: ASPECT_SIZES,
       animations: presets.ANIMATION_LABELS,
-      transitions: Object.fromEntries(APP_TRANSITIONS.map((k) => [k, presets.TRANSITION_LABELS[k]])),
+      // all twenty: since 2026-12-19 the phone apps mix the two clips of a cut the way the web editor does
+      transitions: presets.TRANSITION_LABELS,
       motions: presets.MOTION_LABELS,
       frames: presets.FRAME_LABELS,
       effects: presets.EFFECT_LABELS,
@@ -110,12 +111,6 @@ function catalog(): AppCatalog {
   };
   return (built = { version: createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 16), ...content });
 }
-
-/**
- * The transitions the phone apps can draw today. The web editor has more (wipes, spin, circle, shake);
- * a phone shows those as a straight cut, so its picker does not offer them until the apps learn them.
- */
-const APP_TRANSITIONS = ["none", "fade", "flash", "zoom", "slide-left", "slide-up", "whip", "blur", "dip-black"] as const;
 
 export const appInfo = new Hono()
   .get("/config", async (c) => {
