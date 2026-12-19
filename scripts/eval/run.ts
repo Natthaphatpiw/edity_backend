@@ -212,7 +212,7 @@ async function main() {
           const r = keep(
             await stage<{ analysis: ChunkAnalysis }>(
               "analyze",
-              { file: { uri: footFile.uri, mimeType: footFile.mimeType }, assetName: asset.name, start: win.start, end: win.end, duration: asset.duration, silences: silences.filter((x) => x.end > win.start && x.start < win.end), brief, fps: asset.duration <= 150 ? 1.5 : 1 },
+              { file: { uri: footFile.uri, mimeType: footFile.mimeType }, assetName: asset.name, start: win.start, end: win.end, duration: asset.duration, silences: silences.filter((x) => x.end > win.start && x.start < win.end), brief },
               run,
             ),
           );

@@ -15,7 +15,7 @@ Every stage is one `POST /v1/ai/<name>` and one line in `credit_ledger` with `ki
 | Stage | Its one job | Who reads the answer | Model (env) | Sees | Thinking | Measured, one call |
 | --- | --- | --- | --- | --- | --- | --- |
 | `refine` | Turns the creator's words into a brief | analyze, clarify, plan, review | `GEMINI_MODEL_REFINE` gemini-3.8-flash | text, may use `google_search` | low | 4.2k in, 0.9k out, 8 s, $0.013 |
-| `analyze` | Watches the footage: what is said and when, scenes, where the face is, pauses, claims, products | clarify, plan, review, the compiler, the plan checks | `GEMINI_MODEL_ANALYZE` gemini-4-hydrogen | video by Files API, medium resolution, 1.5 fps (1 fps over 150 s), one call per 120 s window | medium | 10.6k in, 5.0k out, 21 s, $0.053 (45 s clip) |
+| `analyze` | Watches the footage: what is said and when, scenes, where the face is, pauses, claims, products | clarify, plan, review, the compiler, the plan checks | `GEMINI_MODEL_ANALYZE` gemini-4-hydrogen | video by Files API, medium resolution, 4 fps (3 over 75 s, 2 over 150 s, 1 when only the words matter), one call per 120 s window | medium | 10.6k in, 5.0k out, 21 s, $0.053 (45 s clip) |
 | `clarify` | Two calls: what is still unclear (`assess`), then the questions to ask | the questions screen | `GEMINI_MODEL_CLARIFY` gemini-4-hydrogen | text | low | not in the eval; one ledger row: 6.9k in, 4.0k out, 3.4 credits |
 | `synthesize` | Answers → preferences | plan, review, the plan checks | same as clarify | text | low | not in the eval |
 | `plan` | Writes the edit: kept stretches and every text, caption, sound, zoom, picture | review, the validator, the compiler | `GEMINI_MODEL_PLAN` gemini-4-neon | text (brief, understanding, preferences, style, memory, pictures list) | medium | 19.6k in, 7.4k out, 46 s, $0.156 |
@@ -217,6 +217,26 @@ One full run through the web app on the final code (local API, 2026-12-11, 375 p
 The composer had quoted "about 35 credits a clip plus about 1 for 3 pictures". All three pictures were placed on the lines that talk about them (the review screenshot full screen during the texture line, the orange during the scent line, the promotion sign as a card above the call-to-action at the end), and the summary the creator reads says so. The `pictures` read is its own ledger row. The clip came out at 30 s from 45 s with 11 texts and no validator errors.
 
 The same page was also run while the provider refused every call: the creator sees the quick cut from `local-planner.ts`, one line saying some of the work did not succeed and offering to cut again, one line saying the pictures could not be read and were placed by the clip's rhythm, and no charge. The footage upload now answers that refusal with the same plain 503 as the stages (it was a generic 500).
+
+## Text burned into the footage
+
+A cut can throw out a text that is part of the picture (a placeholder, an old price). On 2026-12-19 one of them still flashed for 0.4 s in the saved file: the reader had said the text ended at 3.8 s, it ended at 4.29 s, and the plan cut at 3.85 s.
+
+The times were off because the reader looked at 1.5 pictures a second. Measured on four template previews whose text times are known (31 texts, balanced) and on `talk.mp4` (45 s, pro, two runs each):
+
+| | 1.5 fps | 4 fps |
+| --- | --- | --- |
+| Text still there after the end it gave, worst | 0.60 s | 0.30 s |
+| Text there before the start it gave, worst | 0.33 s | 0.35 s |
+| Spoken phrases heard right | 91% | 91% |
+| Mean error of the speech times | 0.01 s | 0.01 s |
+| Input tokens for 45 s | 10.6k | 19.3k |
+| Cost of the call, pro / balanced | $0.108 / $0.051 | $0.123 / $0.070 |
+
+Two things follow:
+
+- `lookFps` in `src/ai/stages.ts` sets the rate from the length of the clip. Clients leave `fps` out; 1 means only the words matter. A window of 121 s at 3 fps took 25 s (balanced) and 39 s (pro).
+- `src/shared/ai/cut-text.ts` runs on the final edges of every cut. A text shown for 0.6 s or less in the whole cut was meant to go, so 0.5 s on both sides of it goes too. It stops at words the plan keeps and at texts the plan keeps, and what is placed by the clock of the cut moves along.
 
 ## Not verified
 

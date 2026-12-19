@@ -15,6 +15,7 @@ const FILES = [
   "lib/ai/template-spec.ts",
   "lib/ai/cards.ts",
   "lib/ai/compiler.ts",
+  "lib/ai/cut-text.ts",
   "lib/ai/framing.ts",
   "lib/ai/library-asset.ts",
   "lib/ai/local-planner.ts",

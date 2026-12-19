@@ -138,6 +138,12 @@ const videoPart = (
   },
 });
 
+/**
+ * Pictures a second the clip reader looks at. Text burned into the footage is timed by them: at 1.5 the
+ * times were up to 0.6 s off, at 4 up to 0.35 s (docs/AI.md). 1 is asked for when only the words matter.
+ */
+const lookFps = (asked: number | undefined, duration: number) => (asked === 1 ? 1 : duration <= 75 ? 4 : duration <= 150 ? 3 : 2);
+
 /** Guaranteed pacing tightness slider (0-100%) when LLM clarify didn't include one in brief mode. */
 function defaultPacingQuestion(understanding: unknown): ClarifyQuestion {
   const hasMusic = Array.isArray(understanding) && understanding.some((u) => !!(u as { hasExistingMusic?: boolean })?.hasExistingMusic);
@@ -230,7 +236,7 @@ const stages = {
       durationSec: Number.isFinite(b.duration) ? b.duration : undefined,
       system: ANALYZE_SYSTEM,
       // v1 Interactions: a multi-part prompt is ONE user_input step
-      input: [{ type: "user_input", content: [videoPart(b.file, b), { type: "text", text: analyzeInput(b) }] }],
+      input: [{ type: "user_input", content: [videoPart(b.file, { ...b, fps: lookFps(b.fps, b.duration) }), { type: "text", text: analyzeInput(b) }] }],
       schema: CHUNK_SCHEMA,
     });
     return { analysis: data, model };

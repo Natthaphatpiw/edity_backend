@@ -16,6 +16,7 @@ import { FONT_META } from "../editor/font-meta";
 import { findLibraryItem, resolveSfxId } from "../library/catalog";
 import { libraryAssetFromItem } from "./library-asset";
 import { isProductCard, settleCards } from "./cards";
+import { clearCutTexts } from "./cut-text";
 import { frameEntries, keepOnScreen, zoomCentre } from "./framing";
 import { POSITIONS, SAFE_ZONE, captionYFor, safeAreaFor, safeBox, type SafeArea, type SafeSurface } from "./catalog";
 
@@ -386,8 +387,8 @@ export function compileScript(
   const entries: MapEntry[] = [];
   let t = 0;
   const mainClips: VideoClip[] = [];
-  const snappedSegs = snapSegmentsToSilences(script.segments, understanding);
-  for (const g of snappedSegs) {
+  const cut = clearCutTexts(snapSegmentsToSilences(script.segments, understanding), script.ops, understanding);
+  for (const g of cut.segments) {
     const asset = p.assets.find((a) => a.id === g.assetId)!;
     const c = makeVideoClip(asset, t, g.from, g.to) as VideoClip;
     c.trackId = main.id;
@@ -434,7 +435,7 @@ export function compileScript(
   const safe = safeAreaFor(where?.platform, where?.surface, script.aspectRatio);
   const closeups = closeupSpans(entries, total, understanding);
   const map = mapper(entries);
-  const ops = settleCards(script.ops, {
+  const ops = settleCards(cut.ops, {
     toTimeline: (op) => opSpans(op, map, total).at(-1) ?? null,
     closeups,
     cuts: entries.map((e) => e.tlStart),

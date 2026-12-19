@@ -923,6 +923,26 @@ try {
   const patched = await edit("/apply", { project: cut.body.project, patches: [{ op: "update", why: "เบาลง", clipIds: [vc?.id], set: [{ field: "volume", value: "0.5" }] }] });
   check("a change asked for in words is applied", patched.body.project?.clips.find((x: any) => x.id === vc?.id)?.volume === 0.5, patched.body);
   check("the timeline as the AI reads it", (await edit("/timeline", { project: cut.body.project, playhead: 1 })).status === 200);
+  // a text burned into the footage that the plan cuts out goes whole, though its times were read a little off
+  const read = { assetId: "ast_a", duration: 20, transcript: [], existingText: [] as object[] };
+  const pieces = async (segments: number[][], seen: object, ops: object[] = []) => {
+    const r = (await edit("/compile", { project: { assets: [footage] }, script: { segments: segments.map(([from, to]) => ({ assetId: "ast_a", from, to })), ops }, understanding: [{ ...read, ...seen }] })).body.project?.clips ?? [];
+    const video = r.filter((x: any) => x.type === "video").map((x: any) => [x.trimStart, x.trimStart + x.duration].map((n) => Math.round(n * 100) / 100).join("-")).join(" ");
+    return { video, text: r.filter((x: any) => x.type === "text").map((x: any) => Math.round(x.start * 100) / 100).join(" ") };
+  };
+  const label = (start: number, end: number, text = "ชื่อสินค้า") => ({ start, end, text, region: "top" });
+  const line = (start: number, end: number) => ({ start, end, text: "เนื้อบางเบามาก" });
+  const flash = await pieces([[0, 2], [3.85, 4.3], [4.3, 6.8]], { existingText: [label(0, 1.8, "ใช้มา 1 เดือน"), label(2.4, 3.8), label(4.4, 7, "ข้อดี")] }, [{ tool: "text", text: "ซึมไว", timeRef: "timeline", start: 3, end: 4 }]);
+  check("what was left of a cut text goes too", flash.video === "0-1.9 4.3-6.8", flash);
+  check("and what is timed on the cut follows the pictures", flash.text === "2.45", flash);
+  const near = await pieces([[0, 5], [8.1, 12]], { existingText: [label(6, 8)], transcript: [line(1, 4.9), line(8.15, 11)] });
+  check("but never a word that is kept", near.video === "0-5 8.1-12", near);
+  const jump = await pieces([[0, 4], [4.8, 9]], { existingText: [label(2, 8)] });
+  check("nor a text that is kept, cut or not", jump.video === "0-4 4.8-9", jump);
+  const next = await pieces([[4, 9]], { existingText: [label(2, 4.1), label(4.2, 8, "ข้อดี")] });
+  check("nor the start of the next one", next.video === "4.2-9", next);
+  const only = await pieces([[3, 3.5]], { existingText: [label(2, 3.1)] });
+  check("a cut is never left empty", only.video === "3-3.5", only);
   check("a plan is checked", Array.isArray((await edit("/check", { project: { assets: [footage] }, script: plan })).body.findings));
   check("a cut without AI", (await edit("/local", { prompt: "รีวิว 10 วิ", project: { assets: [footage] } })).body.script?.segments.length > 0);
   check("a plan with nothing in it", (await edit("/compile", { project: { assets: [footage] }, script: { segments: [] } })).status === 400);

@@ -1211,7 +1211,7 @@ Time the server gives each stage: pictures 90 s, overlays 120, style-reference 2
 2. Credits: below 1 → `GET /v1/ai/preview`. `available` → offer the free 15 seconds (`POST /v1/ai/preview` with the run id first; then: balanced tier, one clip only, its first 24 s re-encoded at 2/3 size before the upload, no questions, and a result of at most 15 s at 2/3 size with the watermark `ตัวอย่างจาก Edity`). Else top-up.
 3. At the same time: sound analysis per clip (6.1), `/pictures`, `/overlays`, and the style reference.
 4. `/refine`. `previousBrief` goes along on a follow-up. With only a reference clip and no text, the prompt is `ตัดคลิปนี้ให้เหมือนสไตล์คลิปตัวอย่างของฉัน: <StyleDNA.summary>`.
-5. Upload each clip (5.4). Read it in windows of 120 s with 1.5 s overlap. Window *i* is `start = 120·i`, `end = min(duration, start + 121.5)`. Up to 4 `/analyze` calls at once over all clips. `fps` 1.5 when the clip is ≤150 s, else 1. `silences` = those inside the window.
+5. Upload each clip (5.4). Read it in windows of 120 s with 1.5 s overlap. Window *i* is `start = 120·i`, `end = min(duration, start + 121.5)`. Up to 4 `/analyze` calls at once over all clips. Leave `fps` out: the API picks it from the length of the clip. Send 1 only to read the words. `silences` = those inside the window.
 6. `/v1/edit/understanding` joins the windows → `VideoUnderstanding` (one `AssetUnderstanding` per clip) and the product names to confirm. All windows failed → go on with `understanding: null`.
 7. Questions (5.7), then `/synthesize`.
 8. `/plan`.
