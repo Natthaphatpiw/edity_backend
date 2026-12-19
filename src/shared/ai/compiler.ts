@@ -5,11 +5,13 @@
  * LLMs decide WHAT to do; this code guarantees it is executable and maps source
  * times onto the final timeline.
  */
-import { IMAGE_FRAMES, LOOP_MOTIONS, OVERLAY_LAYOUTS, type CompileStats, type EditScript, type OverlayLayout, type PictureLayout, type PlanOp, type PlanSegment, type TimedText, type VideoUnderstanding } from "./contracts";
+import { IMAGE_FRAMES, LOOP_MOTIONS, MOVE_TECHNIQUES, OVERLAY_LAYOUTS, SPEED_CURVE_IDS, VOICE_IDS, type CompileStats, type EditScript, type OverlayLayout, type PictureLayout, type PlanOp, type PlanSegment, type TimedText, type VideoUnderstanding } from "./contracts";
 import { FACE_BOX, LAYOUT_RULES, PICTURE_AREA, boxOf, layoutFor, placeCard, placeCenterPop, placePackshot, placePicture, secondsFor, shapeFor, type Busy, type Placement } from "./picture-layout";
-import type { AnimationType, AspectRatio, AudioClip, Clip, ClipAnimation, ClipKeys, EffectKind, ImageFrame, LoopMotion, LoopMotionType, MediaAsset, Project, TextClip, TransitionType, VideoClip } from "../editor/types";
+import type { AnimationType, AspectRatio, AudioClip, Clip, ClipAnimation, ClipKeys, EffectKind, ImageFrame, LoopMotion, LoopMotionType, MediaAsset, Project, TextClip, TransitionType, VideoClip, VoiceKind } from "../editor/types";
 import { ASPECT_SIZES } from "../editor/types";
-import { addAsset, addClip, makeAudioClip, makeVideoClip, mainTrack, pruneTracks, uid } from "../editor/ops";
+import { addAsset, addClip, makeAudioClip, makeParallax, makeVideoClip, mainTrack, pruneTracks, uid } from "../editor/ops";
+import { curveAverage, speedPreset } from "../editor/speed";
+import { applyTechnique, type TechniqueId } from "../editor/techniques";
 import { ANIMATION_LABELS, DEFAULT_FILTER, DEFAULT_TRANSFORM, EFFECT_LABELS, FILTER_PRESETS, MOTION_DEFAULTS, TEXT_PRESETS, TRANSITION_LABELS, presetIdOf } from "../editor/presets";
 import { roleOfPreset, type StyleDNA } from "./reference";
 import { FONT_META } from "../editor/font-meta";
@@ -118,15 +120,30 @@ export function validateScript(input: EditScript, project: Project): ValidationR
       warnings.push(`ไม่รู้จักทรานสิชัน "${transition}"`);
       transition = "none";
     }
-    segs.push({ ...g, from, to, speed: isNum(g.speed) ? clamp(g.speed, 0.5, 3) : 1, transition, why: g.why ?? "" });
+    const seg: PlanSegment = { assetId: g.assetId, from, to, speed: isNum(g.speed) ? clamp(g.speed, 0.5, 3) : 1, transition, why: g.why ?? "" };
+    // speed that changes inside the segment: the segment's own speed becomes the average of the curve
+    const curve = g.speedCurve && g.speedCurve !== "none" ? speedPreset(g.speedCurve) : undefined;
+    if (g.speedCurve && g.speedCurve !== "none" && !(curve && (SPEED_CURVE_IDS as readonly string[]).includes(g.speedCurve))) warnings.push(`segments[${i}]: ไม่รู้จักเส้นโค้งความเร็ว "${g.speedCurve}"`);
+    else if (curve && to - from < 1.2) warnings.push(`segments[${i}]: ช่วงสั้นเกินไปสำหรับเส้นโค้งความเร็ว จึงเล่นความเร็วปกติ`);
+    else if (curve) {
+      seg.speedCurve = curve.id;
+      seg.speed = clamp(curveAverage({ points: curve.points }), 0.1, 10);
+    }
+    if (g.reverse === true) seg.reverse = true;
+    if (isNum(g.stabilize) && g.stabilize >= 1) seg.stabilize = clamp(Math.round(g.stabilize), 1, 3);
+    segs.push(seg);
   });
   if (segs.length === 0) errors.push("ต้องมี segments อย่างน้อย 1 ช่วง");
   s.segments = segs;
+  if (s.voice !== undefined && !(VOICE_IDS as readonly string[]).includes(s.voice)) {
+    if (s.voice && s.voice !== "none") warnings.push(`ไม่รู้จักเสียง "${s.voice}" ใช้เสียงจริง`);
+    s.voice = undefined;
+  }
 
   const ops: PlanOp[] = [];
   (s.ops ?? []).forEach((op, i) => {
     const where = `ops[${i}] (${op.tool})`;
-    if (!["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image", "overlay"].includes(op.tool)) {
+    if (!["text", "captions", "sfx", "music", "zoom", "sticker", "effect", "image", "overlay", "move"].includes(op.tool)) {
       errors.push(`${where}: ไม่รู้จักเครื่องมือ`);
       return;
     }
@@ -174,6 +191,10 @@ export function validateScript(input: EditScript, project: Project): ValidationR
     if (op.animationOut && !ANIMATION_LABELS[op.animationOut]) op.animationOut = undefined;
     if (op.tool === "effect" && !EFFECT_LABELS[op.effect ?? ""]) {
       errors.push(`${where}: ไม่รู้จักเอฟเฟกต์ "${op.effect}"`);
+      return;
+    }
+    if (op.tool === "move" && !(MOVE_TECHNIQUES as readonly string[]).includes(op.technique ?? "")) {
+      warnings.push(`${where}: ไม่รู้จักเทคนิค "${op.technique ?? ""}" ข้ามไป`);
       return;
     }
     if (op.tool === "sticker" && !op.emoji) {
@@ -397,6 +418,10 @@ export function compileScript(
     c.volume = script.sourceVolume;
     c.filter = { ...filter };
     c.aiNote = g.why || "ช่วงที่ AI เลือกเก็บไว้";
+    const curve = g.speedCurve ? speedPreset(g.speedCurve) : undefined;
+    if (curve) c.speedCurve = { preset: curve.id, points: curve.points.map((pt) => [pt[0], pt[1]] as [number, number]) };
+    const todo = { ...(g.reverse ? { reverse: true } : {}), ...(g.stabilize ? { stabilize: g.stabilize } : {}), ...(script.voice ? { voice: script.voice as VoiceKind } : {}) };
+    if (Object.keys(todo).length) c.todo = todo;
     if (g.transition !== "none") c.transition = { type: g.transition as TransitionType, duration: Math.min(TRANSITION_SECONDS[g.transition] ?? 0.35, c.duration / 2) };
     entries.push({ assetId: g.assetId, from: g.from, to: g.to, tlStart: t, speed: g.speed, clipId: c.id });
     mainClips.push(c);
@@ -921,6 +946,7 @@ function applyEachOp(project: Project, ops: PlanOp[], ctx: OpContext, stats: Com
           fadeOut: 1.2,
         }) as Omit<AudioClip, "trackId">;
         clip.aiNote = op.why || "เพลงประกอบจาก AI";
+        if (op.beats) clip.todo = { beats: true };
         p = addClip(p, clip);
         stats.music++;
         break;
@@ -948,6 +974,28 @@ function applyEachOp(project: Project, ops: PlanOp[], ctx: OpContext, stats: Com
             }),
           };
         }
+        break;
+      }
+      case "move": {
+        // a camera move on the main clip under this moment: the editor's own techniques, written as ordinary keyframes
+        const r = primary(op);
+        if (!r) break;
+        const target = p.clips.find((c): c is VideoClip => c.type === "video" && c.trackId === main.id && r.start >= c.start - 1e-6 && r.start < c.start + c.duration - 0.1);
+        if (!target) break;
+        const strength = (isNum(op.strength) ? clamp(Math.round(op.strength), 0, 2) : 1) as 0 | 1 | 2;
+        const note = `${target.aiNote ?? ""} · ${op.why || "ขยับภาพ"}`;
+        if (op.technique === "parallax") {
+          p = makeParallax(p, target.id, strength, op.why || "ชั้นคนของพารัลแลกซ์");
+          stats.zooms++;
+          break;
+        }
+        const focus = { x: isNum(op.focusX) ? clamp(op.focusX / 100, 0, 1) : 0.5, y: isNum(op.focusY) ? clamp(op.focusY / 100, 0, 1) : 0.42 };
+        const made = applyTechnique(target, op.technique as TechniqueId, r.start - target.start, { strength, dur: clamp(r.end - r.start, 0.2, 1.2), focus, fill: true });
+        if (!made) break;
+        const blur = isNum(op.motionBlur) ? clamp(op.motionBlur, 0, 1) : 0;
+        const next = { ...made.clip, aiNote: note, ...(blur > 0 ? { motionBlur: Math.max(blur, target.motionBlur ?? 0) } : {}) } as VideoClip;
+        p = { ...p, clips: p.clips.map((c) => (c.id === target.id ? next : c)) };
+        stats.zooms++;
         break;
       }
       case "sticker": {
@@ -1233,6 +1281,8 @@ function applyEachOp(project: Project, ops: PlanOp[], ctx: OpContext, stats: Com
       clip.muted = mute;
       clip.volume = mute ? 0 : 0.65;
       clip.aiNote = op.why || `คลิปเสริม (${mode})`;
+      // people only, the rest see-through: for a clip laid over the picture, not for one that fills the frame
+      if (op.cutout && mode !== "cutaway") (clip as VideoClip).cutout = true;
       const ow = ovAsset.width || 1080;
       const oh = ovAsset.height || 1920;
       const oAspect = ow / Math.max(1, oh);

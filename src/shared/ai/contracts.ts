@@ -113,7 +113,15 @@ export interface AssetUnderstanding extends ChunkAnalysis {
 
 export type VideoUnderstanding = AssetUnderstanding[];
 
-export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect" | "image" | "overlay";
+export type OpTool = "text" | "captions" | "sfx" | "music" | "zoom" | "sticker" | "effect" | "image" | "overlay" | "move";
+
+/** camera moves the "move" tool can write on the main footage (the editor's one-press techniques, plus parallax) */
+export const MOVE_TECHNIQUES = ["punch-in", "punch-out", "slow-zoom", "reframe", "parallax"] as const;
+export type MoveTechnique = (typeof MOVE_TECHNIQUES)[number];
+/** speed that changes inside one segment (ids of SPEED_PRESETS in editor/speed.ts) */
+export const SPEED_CURVE_IDS = ["montage", "hero", "bullet", "jump", "flash-in", "flash-out"] as const;
+/** voices the editor can put on the speech (VOICES in editor/bake.ts) */
+export const VOICE_IDS = ["high", "low", "robot", "phone", "echo"] as const;
 
 /* ---------------- illustrations: the image tool ---------------- */
 export type ImageProvider = "gemini" | "openai";
@@ -362,6 +370,17 @@ export interface PlanOp {
   clipTo?: number;
   /** mute the overlay clip audio so the main speaker's voice stays clear (default true) */
   muteOverlay?: boolean;
+  // ---- move tool (camera moves on the main footage) ----
+  /** which move (MOVE_TECHNIQUES) */
+  technique?: string;
+  /** 0 light, 1 medium, 2 strong */
+  strength?: number;
+  /** move: blur along the move, 0..1 */
+  motionBlur?: number;
+  /** overlay: keep only the people of the overlay clip (background removed) */
+  cutout?: boolean;
+  /** music: mark the beats on the music clip so cuts can be snapped to them */
+  beats?: boolean;
 }
 
 export interface PlanSegment {
@@ -371,6 +390,12 @@ export interface PlanSegment {
   speed: number;
   transition: string;
   why: string;
+  /** speed that changes inside the segment (SPEED_CURVE_IDS); replaces `speed` */
+  speedCurve?: string;
+  /** play this segment backwards */
+  reverse?: boolean;
+  /** take out camera shake: 0 off, 1 light, 2 medium, 3 strong */
+  stabilize?: number;
 }
 
 export interface EditScript {
@@ -379,6 +404,8 @@ export interface EditScript {
   aspectRatio: CreativeBrief["aspectRatio"];
   filterPreset: string;
   sourceVolume: number;
+  /** a voice put on all the speech of the cut (VOICE_IDS); absent = the real voice */
+  voice?: string;
   segments: PlanSegment[];
   ops: PlanOp[];
   /** texts burned into the footage that may not be in the cut; the compiler takes their time out (cut-text.ts) */
@@ -494,6 +521,7 @@ const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
       "zoom",
       "sticker",
       "effect",
+      "move",
       ...(opts.pictures ? (["image"] as const) : []),
       ...(opts.overlays ? (["overlay"] as const) : []),
     ]),
@@ -533,6 +561,10 @@ const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
     imagePrompt: str("image: คำบรรยายภาพเป็นภาษาอังกฤษสำหรับให้ AI วาด (ใช้เมื่ออนุญาตให้ AI สร้างภาพ) บอกวัตถุ/คน มุม แสง ไม่มีตัวหนังสือในภาพ"),
     imageSubject: en(IMAGE_SUBJECTS, "image: สิ่งที่อยู่ในภาพ"),
     imageLook: en(Object.keys(IMAGE_LOOKS), "image: แนวภาพ"),
+    technique: en(MOVE_TECHNIQUES, "move: punch-in=ซูมพุ่งเข้าแล้วค้าง punch-out=ถอยกลับขนาดเดิม slow-zoom=ซูมช้าตลอดช่วงคลิปนั้น reframe=ซูมแล้วเลื่อนกรอบไปที่ focusX/focusY parallax=แยกคนออกจากฉากหลังให้ภาพมีมิติ (ต้องเห็นตัวคนชัด)"),
+    strength: num("move: 0=เบา 1=กลาง 2=แรง"),
+    motionBlur: num("move: เบลอตามการเคลื่อน 0-1 (ปกติ 0, ใช้ 0.4-0.7 กับ punch-in/reframe ที่เร็ว)"),
+    beats: bool("music: true = ให้ระบบปักจุดจังหวะบนเพลงไว้ให้ผู้ใช้ตัดลงจังหวะต่อเอง"),
     frame: en(IMAGE_FRAMES, "image/overlay: กรอบ rounded=มุมโค้งมน(PiP) outline=ขอบขาวไดคัท shadow=เงา torn=กระดาษฉีก circle=วงกลม polaroid=โพลารอยด์"),
     ...(opts.pictures
       ? {
@@ -547,6 +579,7 @@ const opSchema = (opts: { pictures: boolean; overlays: boolean }) =>
           clipFrom: num("overlay: วินาทีเริ่มในคลิปฟุตเทจรอง (ค่าเริ่มต้นใช้ bestStart)"),
           clipTo: num("overlay: วินาทีจบในคลิปฟุตเทจรอง (ค่าเริ่มต้นใช้ bestEnd)"),
           muteOverlay: bool("overlay: true เพื่อปิดเสียงคลิปรองให้เสียงคนพูดหลักชัดเจน (ค่าเริ่มต้น true)"),
+          cutout: bool("overlay: true = ลบพื้นหลังของคลิปรอง เหลือแต่ตัวคน (ใช้เมื่อคลิปรองเห็นตัวคนชัดและอยากให้คนลอยอยู่บนภาพหลัก)"),
         }
       : {}),
   },
@@ -562,6 +595,7 @@ export const editScriptSchemaFor = (opts: { pictures: boolean; overlays: boolean
     aspectRatio: en(["9:16", "3:4", "1:1", "4:5", "16:9"]),
     filterPreset: str(),
     sourceVolume: num(),
+    voice: en(["none", ...VOICE_IDS], "เปลี่ยนเสียงพูดทั้งคลิป: none=เสียงจริง (ค่าเริ่มต้น ใช้ค่าอื่นเฉพาะเมื่อผู้ใช้สั่ง) high=เสียงสูง low=เสียงทุ้ม robot=หุ่นยนต์ phone=โทรศัพท์ echo=ก้อง"),
     segments: arr(
       obj({
         assetId: str(),
@@ -570,6 +604,9 @@ export const editScriptSchemaFor = (opts: { pictures: boolean; overlays: boolean
         speed: num(),
         transition: str(),
         why: str(),
+        speedCurve: en(["none", ...SPEED_CURVE_IDS], "ความเร็วที่เปลี่ยนในช่วงนี้ (ปกติ none): montage=เร็วสลับช้า hero=เร็วแล้วหน่วงตรงกลาง bullet=ช้าตรงกลางสั้น ๆ jump=เร่งตรงกลาง flash-in=เร่งตอนเข้า flash-out=เร่งตอนออก ใช้กับช่วงที่ไม่มีเสียงพูดเท่านั้น"),
+        reverse: bool("true = เล่นช่วงนี้ถอยหลัง (ปกติ false ใช้กับช็อตโชว์ของที่ไม่มีเสียงพูดเท่านั้น)"),
+        stabilize: num("กันสั่นของช่วงนี้: 0=ปิด (ค่าเริ่มต้น) 1=เบา 2=กลาง 3=แรง ใช้เมื่อกล้องถือมือสั่นจนรำคาญตา"),
       }),
       "ลำดับช่วงที่เก็บไว้บนแทร็กหลัก (ช่วงที่ไม่อยู่ในนี้ = ถูกตัดออก)",
     ),
@@ -834,6 +871,7 @@ export const PATCH_FIELDS = [
   "text", "start", "end", "x", "y", "scale", "rotation", "opacity", "size", "sizeMul", "color", "font", "weight", "background",
   "strokeColor", "strokeWidth", "highlightColor", "highlights", "preset", "animationIn", "animationOut", "volume", "volumeMul",
   "muted", "speed", "emoji", "effect", "intensity", "aspectRatio", "filterPreset", "motion", "underline", "arc", "frame",
+  "speedCurve", "reverse", "stabilize", "motionBlur", "cutout", "voice", "beats",
 ] as const;
 export type PatchField = (typeof PATCH_FIELDS)[number];
 
@@ -886,6 +924,21 @@ export interface RevisePatch {
   underline?: boolean;
   arc?: number;
   frame?: string;
+  // ---- whole-clip tools on video, picture and sound clips ----
+  /** video: a SPEED_CURVE_IDS id, or "none" to go back to one even speed */
+  speedCurve?: string;
+  /** video: true = play it backwards, false = the right way round again */
+  reverse?: boolean;
+  /** video: camera shake taken out, 0 off, 1 light, 2 medium, 3 strong */
+  stabilize?: number;
+  /** video/picture: blur along its own movement, 0..1 */
+  motionBlur?: number;
+  /** video/picture: keep only the people */
+  cutout?: boolean;
+  /** video/sound: a VOICE_IDS id */
+  voice?: string;
+  /** sound: true = mark the beats, false = clear them */
+  beats?: boolean;
   // ---- add: a tool op placed on the current timeline ----
   add?: PlanOp;
   // ---- global ----
@@ -913,7 +966,7 @@ export const REVISE_SCHEMA = obj(
           set: arr(
             obj({
               field: en(PATCH_FIELDS),
-              value: str("ค่าใหม่เป็นข้อความ: ตัวเลขเขียนตัวเลขล้วน (x=50, size=64, sizeMul=0.8), สี #ffffff, true/false, highlights คั่นด้วย |"),
+              value: str("ค่าใหม่เป็นข้อความ: ตัวเลขเขียนตัวเลขล้วน (x=50, size=64, sizeMul=0.8), สี #ffffff, true/false, highlights คั่นด้วย | · เครื่องมือทั้งคลิป (คลิปวิดีโอ/รูป/เสียง): speedCurve=none|montage|hero|bullet|jump|flash-in|flash-out, reverse=true|false (เล่นถอยหลัง), stabilize=0-3 (กันสั่น), motionBlur=0-1, cutout=true|false (ลบพื้นหลังเหลือแต่คน), voice=high|low|robot|phone|echo (เปลี่ยนเสียง), beats=true|false (ปักจุดจังหวะบนคลิปเพลง)"),
             }),
             "update/global: ใส่เฉพาะสิ่งที่เปลี่ยน ทีละฟิลด์ (ลำดับไหนก็ได้) · add/delete/cut ใส่ []",
           ),

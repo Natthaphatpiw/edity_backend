@@ -3,11 +3,12 @@
  *   timelineContext()  – what the revise LLM sees: every clip with id, time, text, style, position
  *   applyPatches()     – deterministic, validated application of the LLM's patches (one undo step)
  */
-import { PATCH_FIELDS, type PatchField, type RevisePatch, type ReviseTargetRole } from "./contracts";
-import type { AnimationType, Clip, EffectKind, ImageFrame, KeyProp, LoopMotionType, Project, TextClip, VideoClip } from "../editor/types";
+import { PATCH_FIELDS, VOICE_IDS, type PatchField, type RevisePatch, type ReviseTargetRole } from "./contracts";
+import type { AnimationType, Clip, ClipTodo, EffectKind, ImageFrame, KeyProp, LoopMotionType, Project, TextClip, VideoClip, VoiceKind } from "../editor/types";
+import { speedPreset } from "../editor/speed";
 import { scaleKeys } from "../editor/keyframes";
 import { ASPECT_SIZES } from "../editor/types";
-import { clipsOnTrack, compactMain, mainTrack, projectDuration, pruneTracks, removeClips, splitAt } from "../editor/ops";
+import { clipsOnTrack, compactMain, mainTrack, projectDuration, pruneTracks, removeClips, setSpeedCurve, splitAt } from "../editor/ops";
 import { ANIMATION_LABELS, DEFAULT_FILTER, EFFECT_LABELS, FILTER_PRESETS, FRAME_LABELS, MOTION_DEFAULTS, MOTION_LABELS, TEXT_PRESETS, presetIdOf } from "../editor/presets";
 import { FONT_META } from "../editor/font-meta";
 import { applyOps, entriesFromMain, validateScript, type CompileStats } from "./compiler";
@@ -47,7 +48,7 @@ export function timelineContext(p: Project, opts: { selection: string[]; playhea
             arc: c.style.arc || undefined,
           };
         case "video":
-          return { ...base, source: assetName(c.assetId), from: c.trimStart, to: c.trimStart + c.duration * c.speed, speed: c.speed, volume: c.volume, filter: c.filter.preset, zooms: c.zoom?.length ? c.zoom.length / 4 : undefined, transition: c.transition?.type };
+          return { ...base, source: assetName(c.assetId), from: c.trimStart, to: c.trimStart + c.duration * c.speed, speed: c.speed, volume: c.volume, filter: c.filter.preset, zooms: c.zoom?.length ? c.zoom.length / 4 : undefined, transition: c.transition?.type, speedCurve: c.speedCurve ? (c.speedCurve.preset ?? "custom") : undefined, stabilize: c.stabilize?.level, motionBlur: c.motionBlur, cutout: c.cutout || undefined };
         case "image":
           return { ...base, source: assetName(c.assetId), x: pct(c.transform.x), y: pct(c.transform.y), scale: c.transform.scale, frame: c.frame, motion: c.motion?.type };
         case "audio":
@@ -133,7 +134,7 @@ export interface PatchOutcome {
   warnings: string[];
 }
 
-const NUM_FIELDS = new Set<string>(["start", "end", "x", "y", "scale", "rotation", "opacity", "size", "sizeMul", "weight", "strokeWidth", "volume", "volumeMul", "speed", "intensity", "arc"]);
+const NUM_FIELDS = new Set<string>(["start", "end", "x", "y", "scale", "rotation", "opacity", "size", "sizeMul", "weight", "strokeWidth", "volume", "volumeMul", "speed", "intensity", "arc", "stabilize", "motionBlur"]);
 
 function parseValue(field: string, raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
@@ -144,6 +145,7 @@ function parseValue(field: string, raw: unknown): unknown {
   }
   if (field === "muted") return /^(true|1|yes|on|ปิด)/i.test(v);
   if (field === "underline") return /^(true|1|yes|on|ใส่|มี)/i.test(v);
+  if (field === "reverse" || field === "cutout" || field === "beats") return /^(true|1|yes|on|ใส่|มี|เปิด)/i.test(v);
   if (field === "highlights") return v ? v.split(/[|,]/).map((x) => x.trim()).filter(Boolean) : [];
   return v;
 }
@@ -173,6 +175,42 @@ export function normalizePatch(patch: RevisePatch): RevisePatch {
   return out as unknown as RevisePatch;
 }
 
+/**
+ * The tools that work on a whole clip. What a browser has to make (a backwards file, a measured shake, a voice,
+ * the beats) is left on the clip as a wish; the editor makes it once the change is on the timeline.
+ */
+function wholeClipTools(p: Project, ids: Set<string>, patch: RevisePatch): Project {
+  const wish = (c: Clip, more: ClipTodo): Clip => (c.type === "video" || c.type === "audio" ? { ...c, todo: { ...(c.todo ?? {}), ...more } } : c);
+  let next = p;
+  if (patch.speedCurve !== undefined) {
+    const preset = speedPreset(patch.speedCurve);
+    if (preset || patch.speedCurve === "none")
+      for (const id of ids) {
+        const c = next.clips.find((x) => x.id === id);
+        if (c?.type === "video" && (preset || c.speedCurve)) next = setSpeedCurve(next, id, preset ? { preset: preset.id, points: preset.points.map((pt) => [pt[0], pt[1]] as [number, number]) } : null);
+      }
+    next = compactMain(next);
+  }
+  const voice = (VOICE_IDS as readonly string[]).includes(patch.voice ?? "") ? (patch.voice as VoiceKind) : undefined;
+  return {
+    ...next,
+    clips: next.clips.map((c) => {
+      if (!ids.has(c.id)) return c;
+      let n = c;
+      if ((n.type === "video" || n.type === "image") && isNum(patch.motionBlur)) n = { ...n, motionBlur: patch.motionBlur > 0 ? clamp(patch.motionBlur, 0, 1) : undefined };
+      if ((n.type === "video" || n.type === "image") && typeof patch.cutout === "boolean") n = { ...n, cutout: patch.cutout || undefined };
+      if (n.type === "video" && typeof patch.reverse === "boolean") {
+        const reversed = next.assets.find((a) => a.id === (n as VideoClip).assetId)?.madeFrom?.how === "reverse";
+        if (reversed !== patch.reverse) n = wish(n, { reverse: true });
+      }
+      if (n.type === "video" && isNum(patch.stabilize)) n = patch.stabilize >= 1 ? wish(n, { stabilize: clamp(Math.round(patch.stabilize), 1, 3) }) : { ...n, stabilize: undefined };
+      if (voice) n = wish(n, { voice });
+      if (n.type === "audio" && typeof patch.beats === "boolean") n = patch.beats ? wish(n, { beats: true }) : { ...n, beats: undefined };
+      return n;
+    }),
+  };
+}
+
 export function applyPatches(base: Project, patches: RevisePatch[]): PatchOutcome {
   let p = base;
   let applied = 0;
@@ -198,6 +236,7 @@ export function applyPatches(base: Project, patches: RevisePatch[]): PatchOutcom
         const ids = new Set(ts.map((c) => c.id));
         const main = mainTrack(p);
         p = { ...p, clips: p.clips.map((c) => (ids.has(c.id) ? updateOne(c, patch, c.trackId === main.id) : c)) };
+        p = wholeClipTools(p, ids, patch);
         if (ts.some((c) => c.trackId === main.id) && (isNum(patch.speed) || isNum(patch.start) || isNum(patch.end))) p = compactMain(p);
         applied += ts.length;
         break;

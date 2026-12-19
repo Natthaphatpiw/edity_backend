@@ -39,6 +39,50 @@ export interface MediaAsset {
   overlay?: import("../ai/contracts").OverlayClipInfo;
   /** optional placement/usage instruction typed by the user when uploading this picture or overlay video */
   userPrompt?: string;
+  /** a file the editor made from another one: that file played backwards (`from`..`to` of it, seconds), or its sound with a voice put on */
+  madeFrom?: { assetId: string; how: "reverse" | "voice"; from?: number; to?: number; voice?: VoiceKind };
+}
+
+/** a voice put on a clip's sound (the sound is written to a new file, see `MediaAsset.madeFrom`) */
+export type VoiceKind = "high" | "low" | "robot" | "phone" | "echo";
+
+/** one point of a speed curve: how far along the clip on the timeline (0..1), and the speed there against the clip's average */
+export type SpeedPoint = [number, number];
+
+/**
+ * How the speed changes along a clip. The clip's `speed` stays its average, so its length and the stretch of
+ * the file it shows are worked out exactly as without a curve; only which moment shows when is different.
+ */
+export interface SpeedCurve {
+  /** the ready-made curve it came from (SPEED_PRESETS), absent once changed by hand */
+  preset?: string;
+  points: SpeedPoint[];
+}
+
+/** camera shake taken out of a video clip: where each frame is taken from, measured once from the file */
+/**
+ * Work the browser still has to do on a clip the AI placed: making a file that plays backwards, measuring camera
+ * shake, making a voice, finding the beats. Each wish is taken off the clip as its work starts.
+ */
+export interface ClipTodo {
+  reverse?: boolean;
+  /** 1 light, 2 medium, 3 strong */
+  stabilize?: number;
+  voice?: VoiceKind;
+  beats?: boolean;
+}
+
+export interface Stabilize {
+  /** 1 light, 2 medium, 3 strong */
+  level: number;
+  /** samples a second in `path` */
+  rate: number;
+  /** source second of the first sample */
+  from: number;
+  /** x,y pairs, as a share of the picture: how far the window on the file moves off centre at that moment */
+  path: number[];
+  /** how much the picture is enlarged so its edges never show (1.04 to 1.2) */
+  zoom: number;
 }
 
 export interface ImageCredit {
@@ -343,6 +387,8 @@ export interface MediaClipFields {
   muted: boolean;
   fadeIn: number; // s (audio)
   fadeOut: number; // s (audio)
+  /** speed that changes along the clip (optional: without it the clip runs at `speed` throughout) */
+  speedCurve?: SpeedCurve;
 }
 
 export interface VideoClip extends ClipBase, MediaClipFields {
@@ -365,6 +411,13 @@ export interface VideoClip extends ClipBase, MediaClipFields {
   motion?: LoopMotion;
   chroma?: ChromaKey;
   mask?: ClipMask;
+  /** 0..1: smear the picture along its own movement (keyframes, zoom, animations) */
+  motionBlur?: number;
+  stabilize?: Stabilize;
+  /** keep the people in the picture and drop what is behind them */
+  cutout?: boolean;
+  /** what the browser still has to make for this clip (set by the AI plan) */
+  todo?: ClipTodo;
 }
 
 export interface ImageClip extends ClipBase {
@@ -388,6 +441,10 @@ export interface ImageClip extends ClipBase {
   blend?: BlendMode;
   chroma?: ChromaKey;
   mask?: ClipMask;
+  /** 0..1: smear the picture along its own movement (keyframes, zoom, animations) */
+  motionBlur?: number;
+  /** keep the people in the picture and drop what is behind them */
+  cutout?: boolean;
 }
 
 export interface AudioClip extends ClipBase, MediaClipFields {
@@ -397,6 +454,10 @@ export interface AudioClip extends ClipBase, MediaClipFields {
   duck?: boolean;
   /** repeat the source when the clip is longer than the file (music beds) */
   loop?: boolean;
+  /** the beats found in the file, in source seconds: drawn on the clip, and things snap to them */
+  beats?: number[];
+  /** what the browser still has to make for this clip (set by the AI plan) */
+  todo?: ClipTodo;
 }
 
 export interface TextClip extends ClipBase {

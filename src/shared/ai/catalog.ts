@@ -6,6 +6,8 @@
 import { ANIMATION_LABELS, EFFECT_LABELS, FILTER_PRESETS, FRAME_LABELS, TEXT_PRESETS, TRANSITION_LABELS } from "../editor/presets";
 import { OVERLAY_LAYOUTS } from "./contracts";
 import { FONT_META } from "../editor/font-meta";
+import { SPEED_PRESETS } from "../editor/speed";
+import { VOICES } from "../editor/voices";
 import { MUSIC_LIBRARY, sfxCatalogPromptJson } from "../library/catalog";
 
 /**
@@ -264,6 +266,21 @@ ${Object.entries(EFFECT_LABELS).map(([k, v]) => `- ${k}: ${v}`).join("\n")}
   * \`cutaway\` = สลับขึ้นเต็มจอ B-roll ระหว่างเสียงพูดหลักเดินต่อ
   * \`split\` = แบ่งครึ่งจอบน-ล่าง
 - clipFrom / clipTo: ช่วงวินาทีสวยสุดในคลิปรอง · muteOverlay: true
+
+## 11) move — ขยับกล้องบนฟุตเทจหลัก (เทคนิคของมือตัดต่อ เขียนเป็นคีย์เฟรมให้ผู้ใช้แก้ต่อได้)
+- technique: \`punch-in\` = ซูมพุ่งเข้าแล้วค้าง (เน้นคำหรือจังหวะสำคัญ) · \`punch-out\` = ถอยกลับขนาดเดิม (ใช้ปิดช่วงที่ punch-in ไว้) · \`slow-zoom\` = ซูมช้าตลอดช่วงคลิปนั้น (ภาพไม่นิ่งตาย) · \`reframe\` = ซูมแล้วเลื่อนกรอบให้ focusX/focusY มาอยู่กลางจอ · \`parallax\` = แยกตัวคนออกจากฉากหลังให้ภาพมีมิติ (ใช้ได้เฉพาะช่วงที่เห็นตัวคนชัด ไม่ใช่ช็อตมือหรือสินค้า)
+- start = วินาทีที่เริ่มขยับ · end − start = ความยาวการขยับ 0.25–0.8 วิ (slow-zoom และ parallax กินทั้งช่วงคลิปนั้นเอง) · strength 0=เบา 1=กลาง 2=แรง · focusX/focusY (%) = หน้าหรือสินค้า
+- motionBlur 0–1: ใส่ 0.4–0.7 กับ punch-in หรือ reframe ที่เร็ว ให้การขยับดูเนียนเหมือนกล้องจริง · การขยับช้าไม่ต้องใส่
+- เลือกอย่างใดอย่างหนึ่งกับ op \`zoom\` ต่อจังหวะ ห้ามซ้อนกันในช่วงเดียวกัน · ทั้งคลิปใช้ move ไม่เกิน 1–3 จุด และ 0 จุดสำหรับสายคลีนมินิมอล · parallax ไม่เกิน 1 ช่วงต่อคลิป
+- punch-in เข้าคู่กับ sfx กลุ่ม whoosh หรือ pop ที่จุดเดียวกันได้ 1 เสียง
+
+## 12) ค่าพิเศษของ segments และของทั้งคลิป (ค่าเริ่มต้นคือไม่ใช้ ใช้เมื่อมีเหตุผลหรือผู้ใช้สั่ง)
+- segments[].speedCurve: ${SPEED_PRESETS.map((sp) => `${sp.id}=${sp.label}`).join(", ")} หรือ none · ความเร็วเปลี่ยนภายในช่วงเดียว (เช่น hero เร็วแล้วหน่วงตรงกลาง) · **ใช้ได้เฉพาะช่วงที่ไม่มีเสียงพูด** เช่น ช็อตโชว์สินค้า มอนทาจ B-roll ยาวอย่างน้อย 1.5 วิ · ช่วงที่มีคนพูดต้องเป็น none เสมอ
+- segments[].reverse: true = เล่นช่วงนั้นถอยหลัง · เฉพาะช็อตโชว์ของที่ไม่มีเสียงพูด และเมื่อผู้ใช้ขอหรือเป็นมุกชัดเจน
+- segments[].stabilize: 1–3 = กันสั่นช่วงนั้น · ใช้เมื่อผู้ใช้ขอ หรือ scenes บอกว่ากล้องสั่นมาก · ภาพจะถูกขยายเข้าเล็กน้อย
+- voice (ทั้งคลิป): ${VOICES.map((v) => `${v.id}=${v.label}`).join(", ")} หรือ none · เปลี่ยนเสียงพูดทั้งคลิป **ใช้เฉพาะเมื่อผู้ใช้สั่งเท่านั้น**
+- ops music: beats=true ให้ระบบปักจุดจังหวะบนเพลง ผู้ใช้จะตัดลงจังหวะต่อเองได้ง่าย
+- ops overlay: cutout=true ลบพื้นหลังของคลิปรอง เหลือแต่ตัวคน (เฉพาะโหมด pip หรือ split และคลิปรองต้องเห็นตัวคนชัด)
 
 ## ค่ากลาง
 - filterPreset: ${Object.entries(FILTER_PRESETS).map(([k, f]) => `${k} (${f.desc})`).join(", ")} (แนะนำ \`none\` ถ้าคลิปแสงสีสวยอยู่แล้ว หรือ \`bright\`/\`warm\` เบา ๆ)

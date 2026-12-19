@@ -246,6 +246,26 @@ Better times were not enough. With the first fix in place, two real runs on the 
 
 Six runs from the questions to the finished cut, on the saved readings of the two clips: the first run on `talk_label`, before the change to the plan check, kept both labels. In the other five the placeholder was on screen for 0 s. Then the whole flow on the phones: the saved files had no frame with the placeholder, every other text stayed, and only the two fillers of the spoken clip were gone.
 
+## The editor's newer tools (2026-12-19)
+
+The planner and the chat editor can use every clip tool the web editor has. What they write and how it is compiled is in the web repo's `docs/EDITOR_FORMAT.md` (1.15 and Appendix B); the guide the model reads is sections 11 and 12 of `toolCatalog()`.
+
+- Plan: op `move` (`punch-in`, `punch-out`, `slow-zoom`, `reframe`, `parallax`, with `strength` and `motionBlur`); per segment `speedCurve`, `reverse`, `stabilize`; per script `voice`; `beats` on the music op; `cutout` on an overlay op.
+- Chat: the same on clips that are already there, as `set` fields (`speedCurve`, `reverse`, `stabilize`, `motionBlur`, `cutout`, `voice`, `beats`), and `move` through op `add`.
+- Reverse, stabilise, voice and beats need the footage itself. The compiler leaves them on the clip as `todo`; the web editor does the work after the cut is on the timeline. `/v1/edit` returns the same `todo`, so a cut made from a phone is finished the next time it is opened on the web.
+- The prompts keep all of them off unless the user asks, or the shot is a silent product shot in a lively style. A segment with speech never gets `speedCurve` or `reverse`.
+
+Real run, 2026-12-19, two clips (14 s and 45 s), refine + analyze + plan + review + one chat edit each, about 0.95 USD in all:
+
+| Asked | Plan | Compile |
+|---|---|---|
+| "ตัดคลิปให้กระชับ พร้อมลง TikTok" | no new tool used (one `zoom`, text, sfx) | no errors, no warnings |
+| zoom in on two emphasised words with blur, steady the whole clip, robot voice, soft music with beats marked | `move punch-in` twice with `motionBlur 0.6`, `stabilize 2` on all 7 segments, `voice robot`, music `beats: true` | no errors; 7 clips with `todo`, two with scale keys and blur; in the browser all the work finished by itself (7 clips measured, one voice file shared by 7 sound clips, 36 beats) |
+| chat: "กันสั่นคลิปแรกระดับกลาง ใส่เบลอตอนขยับ…" | `set stabilize 2`, `motionBlur 0.4` | applied |
+| chat: "ซูมพุ่งเข้าที่วินาทีที่ 3 แล้วเล่นคลิปสุดท้ายถอยหลัง" | `add move punch-in` at 3 s, `set reverse true` on the last clip | applied |
+
+In one of two tries the chat editor did not put the `hero` curve on a clip and asked which part has no speech instead. Not measured: how often the planner reaches for these tools unasked across many clips and styles.
+
 ## Not verified
 
 - The final full eval rerun after the last change, `pics-ref` (pictures together with a style reference), and the planner on a cheaper model. The first stopped on the provider's 402; none was rerun afterwards, to leave the balance for production.

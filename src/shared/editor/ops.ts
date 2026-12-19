@@ -3,10 +3,11 @@
  * The UI and the AI compiler both go through these, so a human edit and an AI edit
  * behave identically.
  */
-import type { AudioClip, Clip, ImageClip, Marker, MediaAsset, Project, Track, TrackKind, VideoClip } from "./types";
+import type { AudioClip, Clip, ImageClip, Marker, MediaAsset, Project, SpeedCurve, Track, TrackKind, VideoClip } from "./types";
 import { clipEnd } from "./types";
 import { DEFAULT_FILTER, DEFAULT_TRANSFORM } from "./presets";
 import { scaleKeys, shiftKeys, transformAt } from "./keyframes";
+import { curveAverage, pieceOf, sourceOffset } from "./speed";
 
 export const uid = (p = "id") => `${p}_${crypto.randomUUID().slice(0, 8)}`;
 const EPS = 1e-4;
@@ -227,6 +228,14 @@ export function splitClip(p: Project, id: string, t: number): [Project, string |
   const left = { ...c, duration: leftDur } as Clip;
   const right = { ...c, id: uid("clp"), start: t, duration: c.duration - leftDur } as Clip;
   if ("trimStart" in right && "speed" in c) (right as VideoClip).trimStart = c.trimStart + leftDur * c.speed;
+  // a speed curve is cut where the clip is cut: each half keeps its own part and the speed that part averaged
+  if (c.type === "video" || c.type === "audio") {
+    const l = pieceOf(c, 0, leftDur), r = pieceOf(c, leftDur, c.duration);
+    if (l && r) {
+      Object.assign(left, { speed: l.speed, speedCurve: l.speedCurve });
+      Object.assign(right, r);
+    }
+  }
   // transitions & in-animations belong to the left part; out-animations to the right part
   if ("transition" in right) delete (right as VideoClip).transition;
   if ("animationIn" in right) delete (right as VideoClip).animationIn;
@@ -267,7 +276,9 @@ export function trimClip(p: Project, id: string, edge: "start" | "end", t: numbe
   const MIN = 0.1;
   if (edge === "end") {
     const dur = Math.max(MIN, Math.min(t - c.start, maxSourceDuration(p, c)));
-    return updateClip(p, id, { duration: dur });
+    // a shorter clip keeps the part of its speed curve it still shows; a longer one stretches the curve
+    const kept = (c.type === "video" || c.type === "audio") && dur < c.duration ? pieceOf(c, 0, dur) : null;
+    return updateClip(p, id, { duration: dur, ...(kept ? { speed: kept.speed, speedCurve: kept.speedCurve } : {}) } as Partial<Clip>);
   }
   const end = clipEnd(c);
   let newStart = Math.min(t, end - MIN);
@@ -280,9 +291,11 @@ export function trimClip(p: Project, id: string, edge: "start" | "end", t: numbe
       trimStart = 0;
     }
     const moved = newStart - c.start;
+    const kept = moved > 0 ? pieceOf(c, moved, c.duration) : null;
+    if (kept) trimStart = kept.trimStart;
     const zoom = c.type === "video" && c.zoom?.length ? c.zoom.map((k) => ({ ...k, t: k.t - moved })).filter((k) => k.t >= -EPS) : undefined;
     const keys = c.keys ? { keys: shiftKeys(c.keys, -moved) } : {};
-    return updateClip(p, id, { start: newStart, duration: end - newStart, trimStart, ...(zoom ? { zoom } : {}), ...keys } as Partial<Clip>);
+    return updateClip(p, id, { start: newStart, duration: end - newStart, trimStart, ...(kept ? { speed: kept.speed, speedCurve: kept.speedCurve } : {}), ...(zoom ? { zoom } : {}), ...keys } as Partial<Clip>);
   }
   // the start edge moved, what is on screen at each moment did not: keys move the other way by the same amount
   return updateClip(p, id, { start: newStart, duration: end - newStart, ...(c.keys ? { keys: shiftKeys(c.keys, c.start - newStart) } : {}) });
@@ -299,6 +312,28 @@ export function setSpeed(p: Project, id: string, speed: number): Project {
   if (c.keys) timed.keys = scaleKeys(c.keys, f);
   if (c.type === "video" && c.zoom?.length) timed.zoom = c.zoom.map((k) => ({ ...k, t: k.t * f }));
   return updateClip(p, id, { speed: s, duration: sourceLen / s, ...timed } as Partial<Clip>);
+}
+
+/**
+ * Puts a speed curve on a clip, or takes it off (null). The numbers on the curve are the speeds themselves, so the
+ * clip's average speed becomes the curve's average and its length follows; the stretch of file it shows stays.
+ * Taking the curve off leaves the clip at that average speed.
+ */
+export function setSpeedCurve(p: Project, id: string, curve: SpeedCurve | null): Project {
+  const c = p.clips.find((x) => x.id === id);
+  if (!c || (c.type !== "video" && c.type !== "audio")) return p;
+  if (!curve) {
+    const { speedCurve: _gone, ...rest } = c;
+    void _gone;
+    return { ...p, clips: p.clips.map((x) => (x.id === id ? (rest as Clip) : x)) };
+  }
+  const s = Math.max(0.1, Math.min(10, curveAverage(curve)));
+  const sourceLen = c.duration * c.speed;
+  const f = c.speed / s;
+  const timed: Partial<VideoClip> = {};
+  if (c.keys) timed.keys = scaleKeys(c.keys, f);
+  if (c.type === "video" && c.zoom?.length) timed.zoom = c.zoom.map((k) => ({ ...k, t: k.t * f }));
+  return updateClip(p, id, { speed: s, duration: sourceLen / s, speedCurve: curve, ...timed } as Partial<Clip>);
 }
 
 /** Moves every clip on a track that starts at or after `from` later by `by` seconds. */
@@ -429,8 +464,20 @@ export function pruneTracks(p: Project): Project {
 }
 
 /** Source time inside a media clip for timeline time t. */
-export function sourceTimeAt(c: { start: number; trimStart: number; speed: number }, t: number) {
+export function sourceTimeAt(c: { start: number; trimStart: number; speed: number; duration?: number; speedCurve?: SpeedCurve }, t: number) {
+  if (c.speedCurve && c.duration) return c.trimStart + sourceOffset({ speed: c.speed, duration: c.duration, speedCurve: c.speedCurve }, t - c.start);
   return c.trimStart + (t - c.start) * c.speed;
+}
+
+/** where the beats found in a sound clip fall on the timeline (only the part of the file the clip plays) */
+export function beatTimes(c: AudioClip): number[] {
+  if (!c.beats?.length || c.speed <= 0) return [];
+  const out: number[] = [];
+  for (const b of c.beats) {
+    const t = c.start + (b - c.trimStart) / c.speed;
+    if (t >= c.start - EPS && t <= c.start + c.duration + EPS) out.push(t);
+  }
+  return out;
 }
 
 export function snapPoints(p: Project, exclude: string[] = []) {
@@ -440,6 +487,28 @@ export function snapPoints(p: Project, exclude: string[] = []) {
     if (exclude.includes(c.id)) continue;
     pts.add(c.start);
     pts.add(clipEnd(c));
+    if (c.type === "audio") for (const t of beatTimes(c)) pts.add(t);
   }
   return [...pts];
+}
+
+/** how far the two layers of a parallax move apart, per strength (0 light, 1 medium, 2 strong) */
+const PARALLAX = [0.06, 0.1, 0.15];
+
+/**
+ * Depth from one clip: a copy with its background removed goes on a new row above and grows towards the viewer,
+ * while the clip itself eases back. Returns the project unchanged when the clip has no picture.
+ */
+export function makeParallax(p: Project, clipId: string, strength: number, note?: string): Project {
+  const clip = p.clips.find((c) => c.id === clipId);
+  if (!clip || (clip.type !== "video" && clip.type !== "image")) return p;
+  const a = PARALLAX[Math.max(0, Math.min(2, Math.round(strength)))];
+  const move = <C extends VideoClip | ImageClip>(c: C, from: number, to: number): C => ({ ...c, keys: { ...(c.keys ?? {}), scale: [{ t: 0, v: from }, { t: c.duration, v: to }] } });
+  const front = { ...clip, id: uid("clp"), cutout: true, transition: undefined, animationIn: undefined, animationOut: undefined, todo: undefined, aiNote: note, name: `${clip.name ?? "คลิป"} (คนด้านหน้า)` } as VideoClip | ImageClip;
+  if (front.type === "video") Object.assign(front, { muted: true, stabilize: clip.type === "video" ? clip.stabilize : undefined });
+  const r = addTrack(p, "overlay");
+  return {
+    ...r.project,
+    clips: [...r.project.clips.map((c) => (c.id === clipId ? ({ ...move(c as VideoClip | ImageClip, 1 + a, 1 + a * 0.35), cutout: undefined } as Clip) : c)), { ...move(front, 1, 1 + a), trackId: r.track.id } as Clip],
+  };
 }
