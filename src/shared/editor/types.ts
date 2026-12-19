@@ -201,11 +201,37 @@ export interface ClipAnimation {
   duration: number; // seconds
 }
 
-export type TransitionType = "none" | "fade" | "flash" | "zoom" | "slide-left" | "slide-up" | "whip" | "blur" | "dip-black";
+export type TransitionType =
+  | "none"
+  | "fade"
+  | "flash"
+  | "zoom"
+  | "slide-left"
+  | "slide-up"
+  | "whip"
+  | "blur"
+  | "dip-black"
+  // added with the two-clip transitions; an app that does not know one of these shows a straight cut
+  | "dip-white"
+  | "slide-right"
+  | "slide-down"
+  | "zoom-out"
+  | "spin"
+  | "wipe-left"
+  | "wipe-right"
+  | "wipe-up"
+  | "wipe-down"
+  | "circle"
+  | "shake";
 
+/**
+ * Belongs to the clip that comes IN and runs over its first `duration` seconds. When another picture
+ * clip ends exactly where this one starts (same row), that clip stays on screen for those seconds and
+ * the two are mixed; otherwise the clip comes in over the background. The timeline never gets shorter.
+ */
 export interface Transition {
   type: TransitionType;
-  duration: number; // seconds, applied at the START of the clip it is attached to
+  duration: number; // seconds
 }
 
 /** A keyframed zoom ("punch-in") on a media clip, times relative to clip start. */
@@ -216,14 +242,42 @@ export interface ZoomKey {
   y: number;
 }
 
-/** how a value travels from one keyframe to the next */
-export type KeyEase = "linear" | "in" | "out" | "in-out";
+/**
+ * How a value travels from one keyframe to the next (the "graph"). `in`, `out` and `in-out` are the
+ * cubic ones and keep their old names; `custom` reads the key's `curve`. An app that does not know
+ * a name moves in a straight line.
+ */
+export type KeyEase =
+  | "linear"
+  | "in"
+  | "out"
+  | "in-out"
+  | "sine-in"
+  | "sine-out"
+  | "sine-in-out"
+  | "quad-in"
+  | "quad-out"
+  | "quad-in-out"
+  | "expo-in"
+  | "expo-out"
+  | "expo-in-out"
+  | "back-in"
+  | "back-out"
+  | "back-in-out"
+  | "bounce-out"
+  | "elastic-out"
+  | "custom";
+
+/** control points of a cubic bezier from (0,0) to (1,1): [x1, y1, x2, y2], x within 0..1 (y may overshoot) */
+export type EaseCurve = [number, number, number, number];
 
 /** one keyframe of one value: `t` is seconds from the clip's start, `ease` shapes the way to the next key */
 export interface PropKey {
   t: number;
   v: number;
   ease?: KeyEase;
+  /** only with `ease: "custom"` */
+  curve?: EaseCurve;
 }
 
 /** the values of a clip that can change over time */

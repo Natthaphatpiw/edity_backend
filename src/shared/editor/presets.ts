@@ -283,15 +283,35 @@ export const FRAME_LABELS: Record<string, string> = {
 
 export const TRANSITION_LABELS: Record<string, string> = {
   none: "ตัดตรง",
-  fade: "เฟด",
+  fade: "ละลาย",
   flash: "แฟลชขาว",
-  zoom: "ซูมพุ่ง",
-  "slide-left": "สไลด์",
-  "slide-up": "ปัดขึ้น",
-  whip: "วิป (เบลอเร็ว)",
+  zoom: "ซูมเข้า",
+  "slide-left": "ดันไปซ้าย",
+  "slide-up": "ดันขึ้น",
+  whip: "วิปแพน",
   blur: "เบลอ",
-  "dip-black": "ดำ",
+  "dip-black": "จางดำ",
+  "dip-white": "จางขาว",
+  "slide-right": "ดันไปขวา",
+  "slide-down": "ดันลง",
+  "zoom-out": "ซูมออก",
+  spin: "หมุน",
+  "wipe-left": "ปาดไปซ้าย",
+  "wipe-right": "ปาดไปขวา",
+  "wipe-up": "ปาดขึ้น",
+  "wipe-down": "ปาดลง",
+  circle: "วงกลมเปิด",
+  shake: "สั่นกระแทก",
 };
+
+/** the transition shelf, in the order it is shown */
+export const TRANSITION_GROUPS: { label: string; items: string[] }[] = [
+  { label: "นุ่ม", items: ["fade", "blur", "dip-black", "dip-white"] },
+  { label: "เลื่อน", items: ["slide-left", "slide-right", "slide-up", "slide-down", "whip"] },
+  { label: "ซูมและหมุน", items: ["zoom", "zoom-out", "spin"] },
+  { label: "ปาดเปิด", items: ["wipe-left", "wipe-right", "wipe-up", "wipe-down", "circle"] },
+  { label: "แรง", items: ["flash", "shake"] },
+];
 
 export const EFFECT_LABELS: Record<string, string> = {
   flash: "แฟลช",

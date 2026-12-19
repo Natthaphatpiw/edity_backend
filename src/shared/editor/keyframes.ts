@@ -2,7 +2,8 @@
  * Keyframes: one interpolation for the preview, the exporter and the sound, plus the pure edits
  * the inspector and the timeline make. Key times are seconds from the clip's start.
  */
-import type { Clip, ClipKeys, KeyEase, KeyProp, PropKey, Transform } from "./types";
+import type { Clip, ClipKeys, EaseCurve, KeyEase, KeyProp, PropKey, Transform } from "./types";
+import { cleanCurve, easeValue } from "./easing";
 
 /** two keys closer than this are the same key (a quarter of a frame at 60 fps, so keys on neighbouring frames stay apart) */
 export const KEY_EPS = 0.004;
@@ -19,13 +20,6 @@ const LIMITS: Record<KeyProp, [number, number]> = {
   volume: [0, 2],
 };
 
-const EASE: Record<KeyEase, (p: number) => number> = {
-  linear: (p) => p,
-  in: (p) => p * p * p,
-  out: (p) => 1 - Math.pow(1 - p, 3),
-  "in-out": (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2),
-};
-
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.max(lo, Math.min(hi, v));
 const sorted = (ks: PropKey[]) => [...ks].sort((a, b) => a.t - b.t);
 
@@ -40,7 +34,7 @@ export function valueAt(keys: PropKey[] | undefined, lt: number, base: number): 
     const a = keys[i],
       b = keys[i + 1];
     if (lt >= a.t && lt <= b.t) {
-      const p = EASE[a.ease ?? "linear"]((lt - a.t) / Math.max(1e-4, b.t - a.t));
+      const p = easeValue(a.ease, a.curve, (lt - a.t) / Math.max(1e-4, b.t - a.t));
       return a.v + (b.v - a.v) * p;
     }
   }
@@ -52,17 +46,18 @@ export function transformAt(c: { transform: Transform; keys?: ClipKeys }, lt: nu
   const k = c.keys;
   if (!k || (!k.x && !k.y && !k.scale && !k.rotation && !k.opacity)) return c.transform;
   const tr = c.transform;
+  // a graph that overshoots (back, bounce, elastic, a custom curve) must not flip the picture or pass full opacity
   return {
     x: valueAt(k.x, lt, tr.x),
     y: valueAt(k.y, lt, tr.y),
-    scale: valueAt(k.scale, lt, tr.scale),
+    scale: Math.max(LIMITS.scale[0], valueAt(k.scale, lt, tr.scale)),
     rotation: valueAt(k.rotation, lt, tr.rotation),
-    opacity: valueAt(k.opacity, lt, tr.opacity),
+    opacity: clamp(valueAt(k.opacity, lt, tr.opacity), LIMITS.opacity),
   };
 }
 
 export function volumeAt(c: { volume: number; keys?: ClipKeys }, lt: number): number {
-  return c.keys?.volume ? valueAt(c.keys.volume, lt, c.volume) : c.volume;
+  return c.keys?.volume ? clamp(valueAt(c.keys.volume, lt, c.volume), LIMITS.volume) : c.volume;
 }
 
 export const hasKeys = (c: { keys?: ClipKeys }, prop: KeyProp) => !!c.keys?.[prop]?.length;
@@ -87,6 +82,7 @@ export function withKey(keys: ClipKeys | undefined, prop: KeyProp, lt: number, v
   const key: PropKey = { t: at ? at.t : Math.max(0, lt), v: value };
   const e = ease ?? at?.ease;
   if (e && e !== "linear") key.ease = e;
+  if (key.ease === "custom" && at?.curve) key.curve = at.curve;
   return put(keys, prop, [...list.filter((k) => k !== at), key]);
 }
 
@@ -199,20 +195,58 @@ export function toggleKey<C extends Clip>(c: C, prop: KeyProp, lt: number): C {
   return keys?.[prop]?.length ? next : withBase(next, prop, at.v);
 }
 
-/** sets the easing of the stretch the playhead is in (the key at or before `lt`) */
-export function setEaseAt<C extends Clip>(c: C, prop: KeyProp, lt: number, ease: KeyEase): C {
-  const list = c.keys?.[prop];
-  if (!list?.length) return c;
-  const from = [...list].reverse().find((k) => k.t <= lt + KEY_EPS) ?? list[0];
-  return { ...c, keys: put(c.keys, prop, list.map((k) => (k === from ? (ease === "linear" ? { t: k.t, v: k.v } : { ...k, ease }) : k))) };
+/** the key that starts the stretch the playhead is in (the key at or before `lt`, or the first one) */
+function stretchKey(list: PropKey[] | undefined, lt: number): PropKey | undefined {
+  if (!list?.length) return undefined;
+  return [...list].reverse().find((k) => k.t <= lt + KEY_EPS) ?? list[0];
 }
 
-/** the easing of the stretch the playhead is in */
-export function easeAt(c: { keys?: ClipKeys }, prop: KeyProp, lt: number): KeyEase {
+/** sets the graph of the stretch the playhead is in; `curve` is kept only with "custom" */
+export function setEaseAt<C extends Clip>(c: C, prop: KeyProp, lt: number, ease: KeyEase, curve?: EaseCurve): C {
   const list = c.keys?.[prop];
-  if (!list?.length) return "linear";
-  const from = [...list].reverse().find((k) => k.t <= lt + KEY_EPS) ?? list[0];
-  return from.ease ?? "linear";
+  const from = stretchKey(list, lt);
+  if (!list || !from) return c;
+  const shaped: PropKey = { t: from.t, v: from.v };
+  if (ease !== "linear") shaped.ease = ease;
+  if (ease === "custom") {
+    const cv = cleanCurve(curve ?? from.curve);
+    if (cv) shaped.curve = cv;
+    else delete shaped.ease;
+  }
+  return { ...c, keys: put(c.keys, prop, list.map((k) => (k === from ? shaped : k))) };
+}
+
+/** the same graph on every keyed value of the clip that is moving at `lt` (so position and size travel together) */
+export function setEaseAll<C extends Clip>(c: C, lt: number, ease: KeyEase, curve?: EaseCurve): C {
+  let next = c;
+  for (const prop of Object.keys(c.keys ?? {}) as KeyProp[]) if (inStretch(c.keys?.[prop], lt)) next = setEaseAt(next, prop, lt, ease, curve);
+  return next;
+}
+
+/** true when `lt` lies between two keys of the list (there is a move to shape) */
+export function inStretch(list: PropKey[] | undefined, lt: number): boolean {
+  if (!list || list.length < 2) return false;
+  return lt >= list[0].t - KEY_EPS && lt < list[list.length - 1].t - KEY_EPS;
+}
+
+/** the graph of the stretch the playhead is in */
+export function easeAt(c: { keys?: ClipKeys }, prop: KeyProp, lt: number): KeyEase {
+  return stretchKey(c.keys?.[prop], lt)?.ease ?? "linear";
+}
+
+/** the custom curve of the stretch the playhead is in, if it has one */
+export function curveAt(c: { keys?: ClipKeys }, prop: KeyProp, lt: number): EaseCurve | undefined {
+  const k = stretchKey(c.keys?.[prop], lt);
+  return k?.ease === "custom" ? k.curve : undefined;
+}
+
+/** where the stretch the playhead is in starts and ends, in clip seconds (null when there is no move there) */
+export function stretchAt(c: { keys?: ClipKeys }, prop: KeyProp, lt: number): { from: number; to: number } | null {
+  const list = c.keys?.[prop];
+  if (!inStretch(list, lt)) return null;
+  const a = stretchKey(list, lt)!;
+  const b = list!.find((k) => k.t > a.t + KEY_EPS);
+  return b ? { from: a.t, to: b.t } : null;
 }
 
 /** drops every key of `prop`, keeping the value shown at `lt` as the resting value */

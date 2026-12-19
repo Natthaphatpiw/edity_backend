@@ -397,7 +397,7 @@ export function compileScript(
     c.volume = script.sourceVolume;
     c.filter = { ...filter };
     c.aiNote = g.why || "ช่วงที่ AI เลือกเก็บไว้";
-    if (g.transition !== "none") c.transition = { type: g.transition as TransitionType, duration: g.transition === "flash" ? 0.25 : 0.35 };
+    if (g.transition !== "none") c.transition = { type: g.transition as TransitionType, duration: Math.min(TRANSITION_SECONDS[g.transition] ?? 0.35, c.duration / 2) };
     entries.push({ assetId: g.assetId, from: g.from, to: g.to, tlStart: t, speed: g.speed, clipId: c.id });
     mainClips.push(c);
     t += c.duration;
@@ -548,6 +548,9 @@ function keepInSafeArea(p: Project, area: SafeArea, added: Set<string>): Project
     }),
   };
 }
+
+/** how long each transition runs when the plan asks for one: hard ones short, soft ones a little longer */
+const TRANSITION_SECONDS: Record<string, number> = { flash: 0.25, shake: 0.3, whip: 0.3, zoom: 0.3, "zoom-out": 0.3, fade: 0.4, blur: 0.4, "dip-white": 0.4, "dip-black": 0.5 };
 
 /** Adds tool ops (text/captions/sfx/music/zoom/sticker/effect) to a project whose main track is described by ctx.entries. */
 export function applyOps(project: Project, ops: PlanOp[], ctx: OpContext, stats: CompileStats, warnings: string[]): Project {

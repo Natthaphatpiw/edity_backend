@@ -25,6 +25,7 @@ const FILES = [
   "lib/ai/plan-check.ts",
   "lib/ai/revise.ts",
   "lib/ai/settle.ts",
+  "lib/editor/easing.ts",
   "lib/editor/keyframes.ts",
   "lib/editor/ops.ts",
   "lib/editor/presets.ts",

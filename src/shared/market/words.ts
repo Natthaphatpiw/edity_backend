@@ -6,6 +6,7 @@
  * the component imports it from here.
  */
 import type { BlendMode, ClipType, KeyEase } from "../editor/types";
+import { EASE_GROUPS } from "../editor/easing";
 import type { ImageStudioAspect, StylePreset } from "../ai/contracts";
 import type { MediaInquiry, MemoryEventKind, Payout, ReviewAccessMode, TemplateSort } from "../api/types";
 
@@ -90,4 +91,4 @@ export const BLEND_MODES: Record<BlendMode, string> = {
 };
 export const TEXT_WEIGHTS: Record<number, string> = { 400: "ปกติ", 500: "กลาง", 600: "หนา", 700: "หนามาก", 800: "หนาสุด" };
 /** editor/KeyframeControls.tsx */
-export const KEY_EASES: Record<KeyEase, string> = { linear: "สม่ำเสมอ", in: "ออกตัวช้า", out: "ช้าลงตอนถึง", "in-out": "ช้าทั้งต้นและปลาย" };
+export const KEY_EASES = Object.fromEntries([...EASE_GROUPS.flatMap((g) => g.items.map((it) => [it.id, it.label])), ["custom", "กำหนดเอง"]]) as Record<KeyEase, string>;
